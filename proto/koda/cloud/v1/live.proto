@@ -1,0 +1,58 @@
+// The live connection's frame envelope. The hub arrives in a later milestone.
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+import "koda/cloud/v1/errors.proto";
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+enum FrameType {
+  FRAME_TYPE_UNSPECIFIED = 0;
+  FRAME_TYPE_HELLO = 1;
+  FRAME_TYPE_CLOCK = 2;
+  FRAME_TYPE_SYNC_HINT = 3;
+  FRAME_TYPE_SELF = 4;
+  FRAME_TYPE_MLS = 5;
+  FRAME_TYPE_CHAIN_HINT = 6;
+  FRAME_TYPE_BYE = 7;
+  FRAME_TYPE_ERROR = 8;
+}
+
+// Every WebSocket message is one LiveFrame, at most 64 KB.
+message LiveFrame {
+  FrameType type = 1;
+  // The serialized body for `type`. For self and mls frames it is ciphertext
+  // the server routes without reading.
+  bytes body = 2;
+}
+
+// The first frame from a device. The token never goes in the URL.
+message Hello {
+  string session_token = 1;
+  uint32 protocol_version = 2;
+  string sync_cursor = 3;
+}
+
+// NTP-style exchange (protocol.md section 6).
+message Clock {
+  int64 t0 = 1;
+  int64 t1 = 2;
+  int64 t2 = 3;
+}
+
+message Bye {
+  // device_removed, maintenance or superseded.
+  string reason = 1;
+}
+
+message SelfFrame {
+  // Recipient devices of this account; empty means all other online devices.
+  repeated bytes to_device_ids = 1;
+  // Encrypted with PK(e); opaque to the server.
+  bytes ciphertext = 2;
+}
+
+message ErrorFrame {
+  Error error = 1;
+}

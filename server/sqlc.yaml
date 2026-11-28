@@ -1,0 +1,22 @@
+# Generates typed query code for both dialects. Run from tools/ so the pinned
+# sqlc version is used:
+#   go tool sqlc generate -f ../server/sqlc.yaml
+version: "2"
+sql:
+  - engine: sqlite
+    schema: migrations/sqlite
+    queries: internal/store/sqlite/queries.sql
+    gen:
+      go:
+        package: sqlitedb
+        out: internal/store/sqlite/sqlitedb
+        emit_interface: false
+  - engine: postgresql
+    schema: migrations/postgres
+    queries: internal/store/postgres/queries.sql
+    gen:
+      go:
+        package: pgdb
+        out: internal/store/postgres/pgdb
+        sql_package: pgx/v5
+        emit_interface: false

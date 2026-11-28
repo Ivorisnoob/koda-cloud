@@ -1,0 +1,204 @@
+# Server
+
+The Koda Cloud server is one Go binary. It stores ciphertext, verifies who is talking to it, orders messages, and enforces limits. It holds no key that can decrypt anything it stores.
+
+---
+
+## 1. Why Go
+
+- **One static binary** with no runtime, built for amd64 and arm64 with one command. Running a server is downloading a file or pulling an image.
+- **Small and steady under many open connections.** Every online device holds a WebSocket; goroutines keep that cheap.
+- **Most of what it needs is in the standard library**: HTTP and routing, TLS, Ed25519, SHA-256, constant-time comparison, fuzzing. Fewer dependencies means less code to trust in a project whose promise is privacy.
+- **It stays buildable.** Code written now still compiles in years.
+
+---
+
+## 2. Layout
+
+```
+server/
+  cmd/koda-cloud/        main: config, wiring, signals, graceful shutdown
+  internal/config/       configuration from file and environment, validated at start
+  internal/httpapi/      routes, middleware (limits, auth, request ids, panics), error codes
+  internal/auth/         challenges, sessions, device-chain checks
+  internal/chain/        device chain verification (signatures, sequence, previous hash)
+  internal/syncstore/    feeds, ops, cursors, snapshots, compaction
+  internal/blobs/        content-addressed blob storage (database or filesystem)
+  internal/pairing/      mailboxes and their expiry
+  internal/invites/      invites and friendships
+  internal/mls/          MLS delivery: key packages, per-group epoch ordering, fan-out, offline queue
+  internal/live/         the WebSocket hub, presence routing, clock sync
+  internal/limits/       plans, quotas and rate limits
+  internal/store/        database access (generated with sqlc), migrations
+  internal/health/       /ping and /v1/status
+  internal/apierr/       the stable error codes
+  internal/ids/          128-bit ids and their base32 form
+  internal/sig/          the signature profile: contexts, strict key and signature checks
+  internal/strictpb/     strict validation of signed protobuf payloads
+  internal/wire/cloudv1/ code generated from proto/
+  migrations/            SQL migrations, numbered, forward only, one directory per database
+tools/                   a separate Go module pinning the build tools (sqlc, buf, protoc-gen-go, govulncheck)
+```
+
+`internal/syncstore`, `blobs`, `pairing`, `invites`, `mls` and `live` arrive with their milestones; their tables are already in the first migration.
+
+**Dependencies, each justified:**
+
+| Package | Why |
+|---|---|
+| `github.com/coder/websocket` | A small, maintained WebSocket implementation with context support |
+| `modernc.org/sqlite` | SQLite without cgo, so the binary stays static |
+| `github.com/jackc/pgx/v5` | PostgreSQL |
+| `google.golang.org/protobuf` | The wire format |
+| `go.yaml.in/yaml/v3` | The configuration file is YAML and the standard library has no YAML decoder; this is the maintained successor of `gopkg.in/yaml.v3`, and its `KnownFields` mode is what lets unknown keys be refused |
+| `filippo.io/edwards25519` | Checking that Ed25519 public keys are of prime order needs point arithmetic the standard library does not export; this is the same code `crypto/ed25519` uses internally |
+| `github.com/sqlc-dev/sqlc` (build time only) | Typed queries generated from SQL; no hand-built query strings |
+| `github.com/bufbuild/buf`, `google.golang.org/protobuf/cmd/protoc-gen-go` (build time only) | Lint and generate the Go code from `proto/` without a separately installed `protoc` |
+| `golang.org/x/vuln/cmd/govulncheck` (build time only) | The vulnerability check CI runs |
+
+Build-time tools are pinned in `tools/go.mod` and run with `go tool`, so they never enter the server's own module graph and every contributor gets the same versions. Generated code is checked in, so building the server needs only Go. Anything else needs a reason in the commit that adds it.
+
+---
+
+## 3. Storage
+
+- **SQLite** (WAL mode with `synchronous=FULL`, so a committed revocation survives a power loss; foreign keys on for every connection; every write transaction `BEGIN IMMEDIATE`) for a single server; **PostgreSQL** when `database_url` is set. SQL differs slightly between the two, so each has its own migration directory and query file with the same numbers, tables, columns, constraints and query names, and sqlc generates code for each. The transactional logic is written once over both; a parity test checks the two stay in step, and the store tests run against both (PostgreSQL when `KODA_CLOUD_TEST_DATABASE_URL` is set).
+- **Locking.** Every transaction that changes an account's chain, devices or sessions takes the account's lock first (`SELECT ... FOR UPDATE` on PostgreSQL; the database write lock on SQLite), so appends, removals and logins on one account are serialized.
+- **What is stored:** accounts (id, created, plan), the device chain links, device public keys, when each device last opened a session, session token hashes, spent challenge hashes until they expire, one-time registration code hashes, feeds and ops (ciphertext), snapshots (ciphertext), blobs (ciphertext, or a path to it), pairing mailboxes, invites (secret hashes), friendships, MLS key packages, MLS group epochs, commits and queued messages, usage counters, and the server's challenge MAC key.
+- **What is never stored:** plaintext of anything a device sent, session tokens, invite secrets, registration codes, IP addresses, user agents.
+- Ownership is enforced by the schema: sessions, feeds, snapshots, acknowledgements and key packages reference `(account_id, device_id)` together, so a row can never pair a device with another account. Removed devices keep their row for the account's lifetime, so a device id or key is never reused.
+- **Compaction** runs hourly: ops covered by a snapshot every active device has acknowledged, expired mailboxes, challenges and invites, restore points past the account's limit, MLS messages older than 30 days.
+- **Blobs** live in the database by default, or in a directory (`blob_dir`) for larger servers. An S3-compatible store can be added behind the same interface.
+- **Backups** of the database contain only ciphertext and public keys; an operator can back it up like any other database.
+
+---
+
+## 4. Configuration
+
+A YAML file (`--config`), with every key also settable from the environment as `KODA_CLOUD_<KEY>`: nested keys join with `_` (`KODA_CLOUD_TLS_CERT_FILE`), lists are comma separated (`KODA_CLOUD_TRUSTED_PROXIES`), plans are `KODA_CLOUD_PLANS_<PLAN>_<FIELD>` and `KODA_CLOUD_PLANS_DEFAULT`, rate limits `KODA_CLOUD_RATE_LIMITS_<NAME>_PER_MINUTE` and `_BURST`. The environment overrides the file. The server refuses to start with an invalid or unknown key, in the file or the environment, and logs the effective configuration without secrets or addresses. A `plans` section replaces the built-in plans (the example below) entirely.
+
+```yaml
+listen: "127.0.0.1:8080"                  # the default. Plain HTTP on any other address is refused
+                                          # unless public_url is https and trusted_proxies names the
+                                          # TLS proxy in front; or set tls below
+public_url: "https://cloud.example.org"   # what QR codes and invite links contain; also the server's
+                                          # identity in authentication, so it must be the URL clients use.
+                                          # https, except http://localhost for development
+database_url: ""                          # empty: SQLite at data_dir/koda-cloud.db
+data_dir: "./data"
+blob_dir: ""                              # empty: blobs in the database
+trusted_proxies: []                       # CIDRs whose X-Forwarded-For is believed
+tls:                                      # only when terminating TLS itself
+  cert_file: ""
+  key_file: ""
+registration: open                        # open | invite | closed
+metrics:
+  listen: ""                              # empty: off; otherwise a separate address (not built yet:
+  token: ""                               # a non-empty listen is refused for now)
+maintenance: false                        # true: the API answers 503 maintenance; /ping and /v1/status still answer
+log_level: info                           # debug | info | warn | error
+rate_limits:                              # optional overrides of the built-in buckets, by name
+  ip_auth: { per_minute: 30, burst: 30 }
+
+plans:
+  default: free
+  free:
+    devices: 3
+    restore_days: 7
+    blob_mb: 50
+    room_size: 2
+    open_rooms: 1
+    server_smart_features: false
+    upload_alerts_channels: 0
+  pro:
+    devices: 10
+    restore_days: 365
+    blob_mb: 1000
+    room_size: 20
+    open_rooms: 5
+    server_smart_features: true
+    upload_alerts_channels: 500
+```
+
+An account whose plan the configuration no longer defines gets the default plan, never fewer rights to its data. With `registration: invite`, `koda-cloud registration-code [--valid 168h]` prints a one-time code; the server keeps only its hash.
+
+A self-hosted server can set `default` to a plan with every limit raised. Plans are assigned to accounts by the server's admin command or by a billing integration (section 7); the apps only read the result.
+
+---
+
+## 5. Limits
+
+### Account limits
+From the account's plan, checked on every write that would cross one, answered with `403 limit_reached` and the limit's name. Going over a limit after a plan ends never deletes data: extra devices become read-only (they can pull, not push), and writes that would grow storage are refused until usage is back under.
+
+### Rate limits
+Token buckets, in memory, per key:
+
+| Key | Applies to |
+|---|---|
+| IP address | Account creation, challenges, pairing, invite lookups, `/v1/status`, and every request carrying a session token, counted before the token is looked up |
+| Device | Every authenticated request, live frames |
+| Account | Pushes, blob uploads, invites created |
+| Mailbox | Messages per pairing |
+
+A limited request gets `429 rate_limited` with `retry_after_ms`. Limits are generous for real use and tight for scripts; the numbers live in code (`internal/limits/ratelimit.go`) with a comment on each, and can be overridden in configuration under `rate_limits`. IPv6 addresses are keyed by their /64. A server-wide bucket (`server_auth`) also caps login signature checks, so a flood from many addresses cannot become unbounded work. Each limiter holds a bounded number of keys; when full it drops buckets that have refilled and, if that is not enough, refuses new keys rather than growing.
+
+### Abuse
+- Pairing codes and invite ids are long enough that guessing one is hopeless within their life and the rate limits; repeated wrong guesses from one IP are slowed further.
+- `registration: invite` makes account creation need a server invite code, for a server run for a household or a group of friends.
+- There are no public profiles, no search for people, and nothing a stranger can read.
+
+---
+
+## 6. Health and status
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /ping` | `200 text/plain "pong"`. Touches no storage and no locks, is never logged, and is exempt from authentication. It is what uptime monitors and keep-alive pings call. |
+| `GET /v1/status` | `200 application/json` with `status` (`ok`, `degraded`, `maintenance`), `version`, `commit`, `protocols`, `started_at` (ms), the default plan's limits (`limits`, named as in `GET /v1/account`), the optional features (`features.registration`), and per-check results (`checks.database.status`, `checks.blob_store.status`: `ok` or `fail`). `degraded` when a check fails, still with status 200 so a status page can show which part is down; `maintenance` when configured or while shutting down. Check results are reused for 5 s. Rate limited per IP. |
+| Metrics | Off by default. When `metrics.listen` is set, Prometheus metrics on that separate address, behind `metrics.token`: request counts and latencies by route, open connections, queue depths. No per-account labels. |
+
+A future status page reads `/v1/status` on a schedule and records the history itself; the server keeps no uptime history.
+
+---
+
+## 7. Plans and billing
+
+Billing is **not part of the server**. It is a separate service that, when a payment changes, calls the server's admin API to set an account's plan:
+
+- `POST /admin/v1/accounts/{id}/plan` on a separate listen address, authenticated with a token from configuration, never exposed on the public address.
+- The billing service knows a customer and an account id. The server never knows a name, email or payment detail, so a breach of one never joins the two.
+- A person links their account to a purchase by a one-time code the app shows, so the billing service never learns anything else about the account.
+
+---
+
+## 8. Hardening
+
+- **HTTP**: read header timeout 5 s, read timeout 30 s, write timeout 30 s, idle timeout 120 s, max header 16 KB, max body per route (section 7 of the protocol). Every handler runs under a context deadline.
+- **Headers**: `Strict-Transport-Security` (when serving TLS, or when `public_url` is https), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` and `Content-Security-Policy: default-src 'none'` on every response, and an `X-Request-Id` the server generates (never one a client sent). No CORS: there are no browser clients in `v1`.
+- **Proxies**: `X-Forwarded-For` is honoured only from `trusted_proxies`, so a client cannot forge its address to slip past rate limits.
+- **Queries** only through sqlc-generated code with parameters. No string-built SQL anywhere. The one place SQL runs without sqlc is the migration runner executing the embedded, numbered migration files at start: those files are the schema sqlc itself reads, and nothing from a request reaches them.
+- **Secrets** compared with `crypto/subtle`. Tokens and hashes never appear in logs, errors or panics; a panic handler logs the route and request id only.
+- **Logs** are structured (`log/slog`, JSON) with request id, route pattern (never the raw path), status and duration. No bodies, tokens, ids of accounts at info level, or IP addresses; the HTTP server's own error log, which can name client addresses, is reduced to a debug line without its text.
+- **Process**: runs as a non-root user, needs no capabilities, writes only to `data_dir`. The container image is distroless, read-only root filesystem, no shell.
+- **Shutdown**: on SIGTERM it stops accepting, sends `bye{maintenance}` to live connections, finishes in-flight requests for up to 20 s, then closes the database cleanly.
+
+---
+
+## 9. Testing
+
+- **Unit tests** for every package, `go test -race` in CI.
+- **Fuzz tests** for every decoder and every request handler's input parsing, run in CI for a fixed time and continuously on a schedule.
+- **Protocol vectors** from `spec/vectors/`: the server checks the same chain links, challenges and envelopes the clients produce.
+- **Adversarial tests**: forged chain links, replayed challenges, wrong sequence numbers, oversized and deeply nested messages, a second participant in a mailbox, commits racing for one MLS epoch.
+- **Integration tests** run the real binary against SQLite and PostgreSQL with clients from `core/` driving it.
+
+---
+
+## 10. Release
+
+- Versions follow semantic versioning; the protocol version is separate and changes rarely.
+- Builds are reproducible (`-trimpath`, pinned toolchain, `CGO_ENABLED=0`), for linux, macOS and Windows on amd64 and arm64.
+- Every binary and container image is signed, with an SBOM and checksums published beside it.
+- CI gates: `go vet`, `staticcheck`, `govulncheck`, `go mod verify`, tests with `-race`, fuzz smoke run, migration check against both databases.
+- Migrations are forward only and run at start; a server never starts against a database newer than itself.

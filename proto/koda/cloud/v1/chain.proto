@@ -1,0 +1,116 @@
+// The device chain. See spec/v1/chain.md for the exact verification rules;
+// that document wins over the comments here.
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+// A link as carried on the wire and stored by the server: the exact bytes the
+// AIK signed, beside the signature. Receivers verify `signature` over
+// `signed_payload` as received and never re-encode it.
+message ChainLink {
+  // A serialized ChainLinkPayload. Strictly decoded (spec/v1/encoding.md).
+  bytes signed_payload = 1;
+  // Ed25519 signature by the AIK over
+  // "koda-cloud/v1/chain-link" || 0x00 || signed_payload.
+  bytes signature = 2;
+}
+
+// What the AIK signs. Unknown fields are rejected, not forwarded.
+message ChainLinkPayload {
+  // Must be 1.
+  uint32 protocol_version = 1;
+  // 16 bytes.
+  bytes account_id = 2;
+  // 0 for genesis, then exactly one more than the previous link.
+  uint64 seq = 3;
+  // Empty for genesis; otherwise the 32-byte link hash of link seq - 1.
+  bytes prev_hash = 4;
+  // When the signing device made the link. Informational only.
+  int64 created_ms = 5;
+
+  // Exactly one is set.
+  oneof body {
+    Genesis genesis = 10;
+    AddDevice add_device = 11;
+    RemoveDevice remove_device = 12;
+    RotateEpoch rotate_epoch = 13;
+    RenameDevice rename_device = 14;
+  }
+}
+
+// Link 0. States the AIK and the first device. Key epoch starts at 0.
+message Genesis {
+  // Ed25519, 32 bytes.
+  bytes aik_public = 1;
+  DeviceEntry device = 2;
+}
+
+message AddDevice {
+  DeviceEntry device = 1;
+}
+
+// Removes a device and moves the account to a new key epoch in the same link,
+// so there is no moment when the removal is committed but the old epoch is
+// still current.
+message RemoveDevice {
+  // 16 bytes; an active device of this account.
+  bytes device_id = 1;
+  // Must be the current epoch + 1.
+  uint64 new_epoch = 2;
+}
+
+message RotateEpoch {
+  // Must be the current epoch + 1.
+  uint64 epoch = 1;
+}
+
+message RenameDevice {
+  // 16 bytes; an active device of this account.
+  bytes device_id = 1;
+  // As DeviceKeys.sealed_label.
+  bytes sealed_label = 2;
+}
+
+// A device's keys plus its proof of possession of the DSK.
+message DeviceEntry {
+  // A serialized DeviceKeys, exact bytes. Strictly decoded.
+  bytes device_keys = 1;
+  // Ed25519 signature by the device's DSK over
+  // "koda-cloud/v1/device-binding" || 0x00 || account_id (16) ||
+  // aik_public (32) || device_keys.
+  bytes device_signature = 2;
+}
+
+message DeviceKeys {
+  // 16 random bytes, never reused on a server.
+  bytes device_id = 1;
+  // Ed25519 device signing key, 32 bytes.
+  bytes dsk_public = 2;
+  // X25519 device exchange key, 32 bytes.
+  bytes dxk_public = 3;
+  // The device's name and platform, encrypted by the client under an account
+  // key. Opaque to the server. At most 512 bytes; may be empty.
+  bytes sealed_label = 4;
+}
+
+// POST /v1/chain
+message AppendChainRequest {
+  ChainLink link = 1;
+}
+
+message AppendChainResponse {
+  uint64 head_seq = 1;
+  bytes head_hash = 2;
+}
+
+// GET /v1/chain?after=<seq>
+message GetChainResponse {
+  // Ascending by seq, starting after `after` (or at genesis).
+  repeated ChainLink links = 1;
+  // True when more links follow; ask again after the last seq returned.
+  bool has_more = 2;
+  // The account's current head sequence number.
+  uint64 head_seq = 3;
+}

@@ -1,0 +1,15 @@
+# Koda Cloud protocol specification
+
+The versioned, normative description of the protocol between the Koda apps and a Koda Cloud server. Where this directory and `docs/` disagree, this directory wins; `docs/protocol.md` and `docs/security.md` are the readable outline it is written from.
+
+| Path | What it fixes |
+|---|---|
+| [v1/encoding.md](v1/encoding.md) | Protobuf on the wire, ids, errors, and the strict decoding of signed payloads |
+| [v1/signatures.md](v1/signatures.md) | The Ed25519 and X25519 profile and every signing context |
+| [v1/chain.md](v1/chain.md) | Device chain links: format, hash, and verification rules |
+| [v1/auth.md](v1/auth.md) | Challenges, the session signature, and session tokens |
+| [vectors/](vectors/) | Test vectors every client and the server run in CI |
+
+The schema is in `proto/koda/cloud/v1/`. A client that passes every vector in `vectors/v1/` produces and accepts the same bytes as the server.
+
+A change to anything here is a change to the protocol: it updates `docs/protocol.md` or `docs/security.md` in the same change, and fields are only ever added.

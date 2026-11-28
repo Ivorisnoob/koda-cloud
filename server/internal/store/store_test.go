@@ -1,0 +1,396 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"os"
+	"regexp"
+	"slices"
+	"sort"
+	"sync"
+	"testing"
+
+	"github.com/Ivorisnoob/koda-cloud/server/internal/chain"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/chain/chaintest"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/ids"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1"
+	"github.com/Ivorisnoob/koda-cloud/server/migrations"
+)
+
+// The PostgreSQL suite runs when this is set to a database the tests may
+// fill and leave behind, for example postgres://koda:koda@localhost/koda_test.
+const pgEnv = "KODA_CLOUD_TEST_DATABASE_URL"
+
+type opener func(t *testing.T) *DB
+
+func dialects(t *testing.T) map[string]opener {
+	m := map[string]opener{
+		"sqlite": func(t *testing.T) *DB {
+			db, err := OpenSQLite(context.Background(), t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			return db
+		},
+	}
+	if url := os.Getenv(pgEnv); url != "" {
+		m["postgres"] = func(t *testing.T) *DB {
+			db, err := OpenPostgres(context.Background(), url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			return db
+		}
+	}
+	return m
+}
+
+func eachDialect(t *testing.T, fn func(t *testing.T, db *DB)) {
+	for name, open := range dialects(t) {
+		t.Run(name, func(t *testing.T) { fn(t, open(t)) })
+	}
+}
+
+// newAccount creates an account whose label is unique per test, so the
+// PostgreSQL suite can share a database across runs.
+func newAccount(t *testing.T, db *DB, label string) (*chaintest.Account, *chaintest.Device) {
+	t.Helper()
+	label = t.Name() + "/" + label + "/" + ids.New().String()
+	first := chaintest.NewDevice(label + "/first")
+	acct, g := chaintest.NewAccount(label, first)
+	gl, err := chain.VerifyGenesis(acct.ID, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.CreateAccount(context.Background(), NewAccount{
+		Genesis: gl, RecoveryPublic: make([]byte, 32), RecoveryBundle: []byte("bundle"), NowMs: 1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return acct, first
+}
+
+func verifier(l *cloudv1.ChainLink) VerifyFunc {
+	return func(ctx context.Context, head chain.Head, plan string, led chain.Ledger) (*chain.Result, error) {
+		return chain.VerifyAppend(ctx, head, l, 10, led)
+	}
+}
+
+// appendLink appends as the device would: with a fresh session of its own.
+func appendLink(t *testing.T, db *DB, acct *chaintest.Account, by *chaintest.Device, l *cloudv1.ChainLink) error {
+	t.Helper()
+	tok, err := session(t, db, acct, by)
+	if err != nil {
+		return err
+	}
+	_, err = db.AppendLink(context.Background(), acct.ID, by.ID, tok, 2000, verifier(l))
+	return err
+}
+
+func newSession(acct *chaintest.Account, d *chaintest.Device, nonce []byte) NewSession {
+	tok := sha256.Sum256(ids.New().Bytes())
+	return NewSession{
+		TokenHash: tok[:], NonceHash: nonce, AcceptUntilMs: 5000, NonceExpiresMs: 9000,
+		Now:       func() int64 { return 1000 },
+		AccountID: acct.ID, DeviceID: d.ID, CreatedMs: 1000, ExpiresMs: 4000,
+	}
+}
+
+func session(t *testing.T, db *DB, acct *chaintest.Account, d *chaintest.Device) ([]byte, error) {
+	t.Helper()
+	nonce := sha256.Sum256(ids.New().Bytes())
+	s := newSession(acct, d, nonce[:])
+	return s.TokenHash, db.CreateSession(context.Background(), s)
+}
+
+func TestAccountLifecycle(t *testing.T) {
+	eachDialect(t, func(t *testing.T, db *DB) {
+		ctx := context.Background()
+		acct, first := newAccount(t, db, "life")
+		got, err := db.Account(ctx, acct.ID)
+		if err != nil || got.ChainSeq != 0 || got.Head != acct.Head {
+			t.Fatalf("account %+v, %v", got, err)
+		}
+
+		second := chaintest.NewDevice(t.Name() + ids.New().String())
+		if err := appendLink(t, db, acct, first, acct.Add(second)); err != nil {
+			t.Fatal(err)
+		}
+		tok, err := session(t, db, acct, second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := db.Session(ctx, tok)
+		if err != nil || s.DeviceID != second.ID || s.DeviceRemoved {
+			t.Fatalf("session %+v, %v", s, err)
+		}
+
+		// Removing the device deletes its sessions in the same transaction.
+		if err := appendLink(t, db, acct, first, acct.Remove(second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Session(ctx, tok); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("session survived removal: %v", err)
+		}
+		if _, err := session(t, db, acct, second); !errors.Is(err, ErrDeviceRemoved) {
+			t.Fatalf("session for removed device: %v", err)
+		}
+		// The removed device cannot append either.
+		if err := appendLink(t, db, acct, second, acct.Rotate()); !errors.Is(err, ErrDeviceRemoved) {
+			t.Fatalf("append by removed device: %v", err)
+		}
+
+		got, _ = db.Account(ctx, acct.ID)
+		if got.ChainSeq != 2 || got.Epoch != 1 {
+			t.Fatalf("head after removal: %+v", got)
+		}
+		links, err := db.Links(ctx, acct.ID, 1, got.ChainSeq, 10)
+		if err != nil || len(links) != 2 || links[0].Seq != 1 || links[1].Seq != 2 {
+			t.Fatalf("links %v %v", links, err)
+		}
+		active, err := db.ActiveDevices(ctx, acct.ID)
+		if err != nil || !slices.Equal(active, []ids.ID{first.ID}) {
+			t.Fatalf("active %v %v", active, err)
+		}
+	})
+}
+
+func TestUniqueness(t *testing.T) {
+	eachDialect(t, func(t *testing.T, db *DB) {
+		ctx := context.Background()
+		acct, first := newAccount(t, db, "one")
+
+		// The same account id again.
+		_, g := chaintest.NewAccount("other", chaintest.NewDevice(t.Name()+ids.New().String()))
+		gl, _ := chain.VerifyGenesis(chaintest.ID("account/other"), g)
+		gl.AccountID = acct.ID // as if signed for this id
+		err := db.CreateAccount(ctx, NewAccount{Genesis: gl, RecoveryPublic: make([]byte, 32), RecoveryBundle: []byte("b"), NowMs: 1})
+		if !errors.Is(err, ErrAccountExists) {
+			t.Fatalf("duplicate account: %v", err)
+		}
+
+		// A second account listing the first account's device: refused,
+		// and nothing of the second account is left behind.
+		label := t.Name() + ids.New().String()
+		acct2, g2 := chaintest.NewAccount(label, first)
+		gl2, err := chain.VerifyGenesis(acct2.ID, g2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = db.CreateAccount(ctx, NewAccount{Genesis: gl2, RecoveryPublic: make([]byte, 32), RecoveryBundle: []byte("b"), NowMs: 1})
+		if !errors.Is(err, ErrConflict) {
+			t.Fatalf("device reuse: %v", err)
+		}
+		if _, err := db.Account(ctx, acct2.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("half-created account left behind: %v", err)
+		}
+	})
+}
+
+func TestConcurrentAppendsOneWins(t *testing.T) {
+	eachDialect(t, func(t *testing.T, db *DB) {
+		acct, first := newAccount(t, db, "race")
+		const n = 8
+		links := make([]*cloudv1.ChainLink, n)
+		for i := range n {
+			saved := *acct
+			links[i] = acct.Add(chaintest.NewDevice(t.Name() + ids.New().String()))
+			*acct = saved
+		}
+		tok, err := session(t, db, acct, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		errs := make([]error, n)
+		for i := range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, errs[i] = db.AppendLink(context.Background(), acct.ID, first.ID, tok, 2000, verifier(links[i]))
+			}()
+		}
+		wg.Wait()
+		wins := 0
+		for _, err := range errs {
+			if err == nil {
+				wins++
+			}
+		}
+		if wins != 1 {
+			t.Fatalf("%d appends won the same seq: %v", wins, errs)
+		}
+	})
+}
+
+func TestReplayAndCodes(t *testing.T) {
+	eachDialect(t, func(t *testing.T, db *DB) {
+		ctx := context.Background()
+		acct, first := newAccount(t, db, "replay")
+		nonce := sha256.Sum256(ids.New().Bytes())
+		mk := func() error { return db.CreateSession(ctx, newSession(acct, first, nonce[:])) }
+		if err := mk(); err != nil {
+			t.Fatal(err)
+		}
+		if err := mk(); !errors.Is(err, ErrReplay) {
+			t.Fatalf("replayed nonce: %v", err)
+		}
+		// A challenge whose deadline passed while the request waited is
+		// refused under the lock, even if its spent row were gone.
+		late := sha256.Sum256(ids.New().Bytes())
+		s := newSession(acct, first, late[:])
+		s.Now = func() int64 { return 5001 }
+		if err := db.CreateSession(ctx, s); !errors.Is(err, ErrExpired) {
+			t.Fatalf("late challenge: %v", err)
+		}
+
+		// An append whose session ended while it waited is refused.
+		tok, err := session(t, db, acct, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.DeleteSession(ctx, tok); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 2000, verifier(acct.Rotate())); !errors.Is(err, ErrSessionGone) {
+			t.Fatalf("append after logout: %v", err)
+		}
+		tok, _ = session(t, db, acct, first)
+		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 4000, verifier(acct.Rotate())); !errors.Is(err, ErrSessionGone) {
+			t.Fatalf("append with expired session: %v", err)
+		}
+
+		code := sha256.Sum256(ids.New().Bytes())
+		if err := db.CreateRegistrationCode(ctx, code[:], 1, 10_000); err != nil {
+			t.Fatal(err)
+		}
+		create := func() error {
+			label := t.Name() + ids.New().String()
+			acct, g := chaintest.NewAccount(label, chaintest.NewDevice(label))
+			gl, _ := chain.VerifyGenesis(acct.ID, g)
+			return db.CreateAccount(ctx, NewAccount{Genesis: gl, RecoveryPublic: make([]byte, 32),
+				RecoveryBundle: []byte("b"), CodeHash: code[:], NowMs: 100})
+		}
+		if err := create(); err != nil {
+			t.Fatal(err)
+		}
+		if err := create(); !errors.Is(err, ErrBadCode) {
+			t.Fatalf("code reused: %v", err)
+		}
+
+		ns, nc, err := db.DeleteExpired(ctx, 1<<50)
+		if err != nil || ns < 1 || nc < 1 {
+			t.Fatalf("expired: %d %d %v", ns, nc, err)
+		}
+	})
+}
+
+func TestSecretStable(t *testing.T) {
+	eachDialect(t, func(t *testing.T, db *DB) {
+		a, err := db.Secret(context.Background(), "test-secret")
+		if err != nil || len(a) != SecretSize {
+			t.Fatal(err)
+		}
+		b, _ := db.Secret(context.Background(), "test-secret")
+		if string(a) != string(b) {
+			t.Fatal("secret changed")
+		}
+	})
+}
+
+func TestMigrationsReopenAndTooNew(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := OpenSQLite(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, err = OpenSQLite(ctx, dir)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	// Pretend a newer server migrated this database.
+	sb := db.b.(*sqliteBackend)
+	if err := sb.q().recordMigration(ctx, 99, 1); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, err := OpenSQLite(ctx, dir); !errors.Is(err, ErrTooNew) {
+		t.Fatalf("opened a newer database: %v", err)
+	}
+}
+
+func TestForeignKeysOn(t *testing.T) {
+	db, err := OpenSQLite(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// A session for a device that does not exist must be refused by the
+	// composite foreign key on every connection.
+	err = db.b.q().insertSession(context.Background(), make([]byte, 32), make([]byte, 16), make([]byte, 16), 1, 2)
+	if err == nil {
+		t.Fatal("foreign keys are not enforced")
+	}
+}
+
+var (
+	queryName = regexp.MustCompile(`(?m)^-- name: (\w+)`)
+	tableName = regexp.MustCompile(`(?m)^CREATE TABLE (?:IF NOT EXISTS )?(\w+)`)
+	columnDef = regexp.MustCompile(`(?m)^    (\w+)\s+(?:BLOB|BYTEA|INTEGER|BIGINT|TEXT)\b`)
+)
+
+func readFile(t *testing.T, fs interface{ ReadFile(string) ([]byte, error) }, name string) string {
+	t.Helper()
+	b, err := fs.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestDialectParity checks the two dialects declare the same queries,
+// tables and columns.
+func TestDialectParity(t *testing.T) {
+	names := func(path string) []string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, m := range queryName.FindAllStringSubmatch(string(b), -1) {
+			if m[1] != "MigrationLock" { // PostgreSQL only, documented
+				out = append(out, m[1])
+			}
+		}
+		sort.Strings(out)
+		return out
+	}
+	if a, b := names("sqlite/queries.sql"), names("postgres/queries.sql"); !slices.Equal(a, b) {
+		t.Fatalf("query names differ:\nsqlite   %v\npostgres %v", a, b)
+	}
+	for _, f := range []string{"0000_bootstrap.sql", "0001_init.sql"} {
+		s := readFile(t, migrations.SQLite, "sqlite/"+f)
+		p := readFile(t, migrations.Postgres, "postgres/"+f)
+		ts, tp := tableName.FindAllStringSubmatch(s, -1), tableName.FindAllStringSubmatch(p, -1)
+		cs, cp := columnDef.FindAllStringSubmatch(s, -1), columnDef.FindAllStringSubmatch(p, -1)
+		flat := func(m [][]string) []string {
+			var out []string
+			for _, x := range m {
+				out = append(out, x[1])
+			}
+			return out
+		}
+		if !slices.Equal(flat(ts), flat(tp)) {
+			t.Errorf("%s: tables differ:\n%v\n%v", f, flat(ts), flat(tp))
+		}
+		if !slices.Equal(flat(cs), flat(cp)) {
+			t.Errorf("%s: columns differ:\n%v\n%v", f, flat(cs), flat(cp))
+		}
+	}
+}

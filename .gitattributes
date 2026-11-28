@@ -1,0 +1,6 @@
+* text=auto eol=lf
+
+# Generated code: collapsed in diffs, counted as generated on GitHub
+server/internal/wire/cloudv1/*.pb.go linguist-generated=true
+server/internal/store/*/*db/*.go linguist-generated=true
+spec/vectors/**/*.json linguist-generated=true

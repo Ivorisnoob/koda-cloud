@@ -1,0 +1,66 @@
+// Accounts and their limits.
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+import "koda/cloud/v1/chain.proto";
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+// POST /v1/accounts
+message CreateAccountRequest {
+  // 16 random bytes, chosen by the client. Must equal the genesis link's.
+  bytes account_id = 1;
+  // Link 0 of the device chain.
+  ChainLink genesis = 2;
+  // Ed25519 public key derived from the recovery key, 32 bytes.
+  bytes recovery_public_key = 3;
+  // The account secrets bundle, encrypted under the recovery wrapping key.
+  // Opaque to the server. At most 64 KB.
+  bytes wrapped_recovery_bundle = 4;
+  // Required when the server's registration mode is "invite".
+  string registration_code = 5;
+  // Ed25519 signature by the genesis AIK over
+  // "koda-cloud/v1/registration" || 0x00 || server_id (32) ||
+  // genesis link hash (32) || recovery_public_key (32) ||
+  // SHA-256(wrapped_recovery_bundle) (32).
+  // Binds the recovery credentials and the target server to the account, so
+  // a genesis seen elsewhere cannot be registered here with other recovery
+  // data.
+  bytes registration_signature = 6;
+}
+
+message CreateAccountResponse {
+  uint64 head_seq = 1;
+  bytes head_hash = 2;
+}
+
+// The limits an account has, from the server's configuration. Apps show these
+// and never check a plan themselves.
+message Limits {
+  uint32 devices = 1;
+  uint32 restore_days = 2;
+  uint64 blob_bytes = 3;
+  uint32 room_size = 4;
+  uint32 open_rooms = 5;
+  bool server_smart_features = 6;
+  uint32 upload_alerts_channels = 7;
+}
+
+message Usage {
+  // Active devices in the chain.
+  uint32 devices = 1;
+  uint64 blob_bytes = 2;
+}
+
+// GET /v1/account
+message AccountInfo {
+  bytes account_id = 1;
+  string plan = 2;
+  Limits limits = 3;
+  Usage usage = 4;
+  uint64 head_seq = 5;
+  uint64 epoch = 6;
+  // True when this device is over the device limit and may only pull.
+  bool read_only = 7;
+}

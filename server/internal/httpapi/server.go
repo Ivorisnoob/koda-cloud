@@ -1,0 +1,213 @@
+// Package httpapi is the server's HTTP API: routes on the standard library
+// mux, middleware for request ids, panics, deadlines, body limits, rate
+// limits, authentication and security headers, and the stable error format
+// of protocol.md section 1.
+//
+// Requests and responses are protobuf (application/x-protobuf); errors are
+// always JSON, as protocol.md section 1 shows them.
+package httpapi
+
+import (
+	"mime"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/Ivorisnoob/koda-cloud/server/internal/apierr"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/auth"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/health"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/limits"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
+)
+
+// ProtobufType is the media type of request and response bodies.
+const ProtobufType = "application/x-protobuf"
+
+// Body limits per route (protocol.md section 7: 1 MB at most, smaller where
+// the message is small).
+const (
+	maxBodyDefault = 1 << 20
+	maxBodyAccount = 80 << 10 // wrapped bundle (64 KB) + genesis (8 KB) + framing
+	maxBodyAuth    = 1 << 10
+	maxBodyChain   = 16 << 10
+)
+
+// handlerTimeout bounds every handler, inside the server's write timeout.
+const handlerTimeout = 25 * time.Second
+
+// maintenanceRetry is the retry hint while in maintenance.
+const maintenanceRetry = 60 * time.Second
+
+// Deps is what the API needs.
+type Deps struct {
+	DB             *store.DB
+	Auth           *auth.Authenticator
+	Limits         *limits.Set
+	Plans          limits.Plans
+	Status         *health.Status
+	TrustedProxies []netip.Prefix
+	Registration   string
+	HSTS           bool
+	// Maintenance reports whether the API should answer 503 maintenance.
+	Maintenance func() bool
+	Now         func() time.Time
+}
+
+type api struct {
+	Deps
+}
+
+// New returns the root handler.
+func New(d Deps) http.Handler {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	a := &api{Deps: d}
+	mux := http.NewServeMux()
+	seen := map[string]bool{}
+	route := func(method, path string, h http.Handler) {
+		mux.Handle(method+" "+path, h)
+		if !seen[path] {
+			seen[path] = true
+			mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writeError(w, r, apierr.New(apierr.MethodNotAllowed, ""))
+			}))
+		}
+	}
+
+	route("GET", "/v1/status", a.limitIP(limits.IPStatus, d.Status))
+
+	route("POST", "/v1/accounts", a.gate(a.limitIP(limits.IPAccountCreate, a.handle(maxBodyAccount, a.createAccount))))
+	route("GET", "/v1/account", a.gate(a.authed(a.handle(0, a.getAccount))))
+	route("GET", "/v1/chain", a.gate(a.authed(a.handle(0, a.getChain))))
+	route("POST", "/v1/chain", a.gate(a.authed(a.handle(maxBodyChain, a.appendChain))))
+
+	route("POST", "/v1/auth/challenge", a.gate(a.limitIP(limits.IPAuth, a.handle(maxBodyAuth, a.challenge))))
+	route("POST", "/v1/auth/session", a.gate(a.limitIP(limits.IPAuth, a.limitGlobal(limits.ServerAuth, a.handle(maxBodyAuth, a.session)))))
+	route("POST", "/v1/auth/logout", a.gate(a.authed(a.handle(maxBodyAuth, a.logout))))
+
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, r, apierr.New(apierr.NotFound, ""))
+	}))
+
+	apiHandler := securityHeaders(d.HSTS, observe(handlerTimeout, mux))
+	ping := securityHeaders(d.HSTS, http.HandlerFunc(health.Ping))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// /ping bypasses logging, rate limits and storage entirely.
+		if r.URL.Path == "/ping" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			ping.ServeHTTP(w, r)
+			return
+		}
+		apiHandler.ServeHTTP(w, r)
+	})
+}
+
+// gate answers 503 maintenance while the server is in maintenance.
+func (a *api) gate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.Maintenance != nil && a.Maintenance() {
+			writeError(w, r, &apierr.Error{Code: apierr.Maintenance, RetryAfter: maintenanceRetry})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *api) limitIP(name string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := ipKey(clientIP(r, a.TrustedProxies))
+		if ok, wait := a.Limits.Allow(name, key, a.Now()); !ok {
+			writeError(w, r, apierr.RateLimit(wait))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *api) limitGlobal(name string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ok, wait := a.Limits.Allow(name, "", a.Now()); !ok {
+			writeError(w, r, apierr.RateLimit(wait))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// authed applies the per-address limit, requires a session, then applies the
+// per-device rate limit.
+func (a *api) authed(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ok, wait := a.Limits.Allow(limits.IPRequest, ipKey(clientIP(r, a.TrustedProxies)), a.Now()); !ok {
+			writeError(w, r, apierr.RateLimit(wait))
+			return
+		}
+		s, err := a.Auth.Authenticate(r.Context(), r.Header.Get("Authorization"))
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		if ok, wait := a.Limits.Allow(limits.Device, s.DeviceID.String(), a.Now()); !ok {
+			writeError(w, r, apierr.RateLimit(wait))
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), s)))
+	})
+}
+
+// handlerFunc is a handler that reads a body (when maxBody > 0) and returns
+// a response message, a status, or an error.
+type handlerFunc func(r *http.Request, body []byte) (proto.Message, int, error)
+
+// handle reads the body within maxBody, checks its type, calls fn and writes
+// the protobuf response.
+func (a *api) handle(maxBody int64, fn handlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body []byte
+		if maxBody > 0 {
+			b, err := readBody(w, r, maxBody)
+			if err != nil {
+				writeError(w, r, err)
+				return
+			}
+			if len(b) > 0 {
+				ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+				if err != nil || !strings.EqualFold(ct, ProtobufType) {
+					writeError(w, r, apierr.New(apierr.Malformed, "content type"))
+					return
+				}
+			}
+			body = b
+		}
+		msg, status, err := fn(r, body)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		if msg == nil {
+			w.WriteHeader(status)
+			return
+		}
+		out, err := proto.Marshal(msg)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		w.Header().Set("Content-Type", ProtobufType)
+		w.WriteHeader(status)
+		w.Write(out)
+	})
+}
+
+// ShuttingDown is a maintenance flag the server sets while draining.
+type ShuttingDown struct{ v atomic.Bool }
+
+// Set marks the server as shutting down.
+func (s *ShuttingDown) Set() { s.v.Store(true) }
+
+// Get reports whether the server is shutting down.
+func (s *ShuttingDown) Get() bool { return s.v.Load() }

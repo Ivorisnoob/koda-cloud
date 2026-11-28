@@ -1,0 +1,115 @@
+-- Queries for PostgreSQL. Keep the names and meaning in step with
+-- ../sqlite/queries.sql; internal/store's parity test compares the names.
+
+-- PostgreSQL only: SQLite's write transaction already excludes other
+-- migrators.
+-- name: MigrationLock :exec
+SELECT pg_advisory_xact_lock(sqlc.arg(lock_key)::bigint);
+
+-- name: SchemaVersion :one
+SELECT CAST(COALESCE(MAX(version), 0) AS BIGINT) AS version FROM schema_migrations;
+
+-- name: RecordMigration :exec
+INSERT INTO schema_migrations (version, applied_ms) VALUES (sqlc.arg(version), sqlc.arg(applied_ms));
+
+-- name: InsertSecretIfAbsent :exec
+INSERT INTO server_secrets (name, value, created_ms) VALUES (sqlc.arg(name), sqlc.arg(value), sqlc.arg(created_ms))
+ON CONFLICT (name) DO NOTHING;
+
+-- name: GetSecret :one
+SELECT value FROM server_secrets WHERE name = sqlc.arg(name);
+
+-- name: InsertAccount :exec
+INSERT INTO accounts (id, created_ms, plan, aik_public, recovery_public, recovery_bundle, chain_seq, chain_head_hash, epoch)
+VALUES (sqlc.arg(id), sqlc.arg(created_ms), NULL, sqlc.arg(aik_public), sqlc.arg(recovery_public), sqlc.arg(recovery_bundle), 0, sqlc.arg(chain_head_hash), 0);
+
+-- name: GetAccount :one
+SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes
+FROM accounts WHERE id = sqlc.arg(id);
+
+-- Serializes every transaction that changes an account's chain, devices or
+-- sessions: chain appends, removals and session creation all take this lock
+-- first.
+-- name: LockAccount :one
+SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes
+FROM accounts WHERE id = sqlc.arg(id)
+FOR UPDATE;
+
+-- name: UpdateAccountHead :execrows
+UPDATE accounts SET chain_seq = sqlc.arg(new_seq), chain_head_hash = sqlc.arg(new_hash), epoch = sqlc.arg(new_epoch)
+WHERE id = sqlc.arg(id) AND chain_seq = sqlc.arg(old_seq);
+
+-- name: InsertChainLink :exec
+INSERT INTO chain_links (account_id, seq, link_hash, signed_payload, signature, received_ms)
+VALUES (sqlc.arg(account_id), sqlc.arg(seq), sqlc.arg(link_hash), sqlc.arg(signed_payload), sqlc.arg(signature), sqlc.arg(received_ms));
+
+-- name: GetLinkHash :one
+SELECT link_hash FROM chain_links WHERE account_id = sqlc.arg(account_id) AND seq = sqlc.arg(seq);
+
+-- name: ListChainLinks :many
+SELECT seq, signed_payload, signature FROM chain_links
+WHERE account_id = sqlc.arg(account_id) AND seq >= sqlc.arg(from_seq) AND seq <= sqlc.arg(to_seq)
+ORDER BY seq
+LIMIT sqlc.arg(max_rows);
+
+-- name: InsertDevice :exec
+INSERT INTO devices (device_id, account_id, dsk_public, dxk_public, added_seq, added_ms)
+VALUES (sqlc.arg(device_id), sqlc.arg(account_id), sqlc.arg(dsk_public), sqlc.arg(dxk_public), sqlc.arg(added_seq), sqlc.arg(added_ms));
+
+-- name: GetDevice :one
+SELECT device_id, account_id, dsk_public, dxk_public, added_seq, removed_seq
+FROM devices WHERE device_id = sqlc.arg(device_id);
+
+-- name: CountDevicesWithDSK :one
+SELECT COUNT(*) FROM devices WHERE dsk_public = sqlc.arg(dsk_public);
+
+-- name: CountDevicesWithDXK :one
+SELECT COUNT(*) FROM devices WHERE dxk_public = sqlc.arg(dxk_public);
+
+-- name: ListActiveDevices :many
+SELECT device_id FROM devices
+WHERE account_id = sqlc.arg(account_id) AND removed_seq IS NULL
+ORDER BY added_seq;
+
+-- name: MarkDeviceRemoved :execrows
+UPDATE devices SET removed_seq = sqlc.arg(removed_seq), removed_ms = sqlc.arg(removed_ms)
+WHERE device_id = sqlc.arg(device_id) AND account_id = sqlc.arg(account_id) AND removed_seq IS NULL;
+
+-- name: TouchDevice :exec
+UPDATE devices SET last_seen_ms = sqlc.arg(last_seen_ms) WHERE device_id = sqlc.arg(device_id);
+
+-- name: InsertUsedChallenge :execrows
+INSERT INTO used_challenges (nonce_hash, expires_ms) VALUES (sqlc.arg(nonce_hash), sqlc.arg(expires_ms))
+ON CONFLICT (nonce_hash) DO NOTHING;
+
+-- name: InsertSession :exec
+INSERT INTO sessions (token_hash, account_id, device_id, created_ms, expires_ms)
+VALUES (sqlc.arg(token_hash), sqlc.arg(account_id), sqlc.arg(device_id), sqlc.arg(created_ms), sqlc.arg(expires_ms));
+
+-- name: GetSession :one
+SELECT s.token_hash, s.account_id, s.device_id, s.expires_ms, d.removed_seq
+FROM sessions s JOIN devices d ON d.device_id = s.device_id AND d.account_id = s.account_id
+WHERE s.token_hash = sqlc.arg(token_hash);
+
+-- name: DeleteSession :exec
+DELETE FROM sessions WHERE token_hash = sqlc.arg(token_hash);
+
+-- name: DeleteDeviceSessions :exec
+DELETE FROM sessions WHERE device_id = sqlc.arg(device_id);
+
+-- name: DeleteExpiredSessions :execrows
+DELETE FROM sessions WHERE expires_ms <= sqlc.arg(now_ms);
+
+-- name: DeleteExpiredChallenges :execrows
+DELETE FROM used_challenges WHERE expires_ms <= sqlc.arg(now_ms);
+
+-- name: InsertRegistrationCode :exec
+INSERT INTO registration_codes (code_hash, created_ms, expires_ms) VALUES (sqlc.arg(code_hash), sqlc.arg(created_ms), sqlc.arg(expires_ms));
+
+-- name: GetRegistrationCode :one
+SELECT code_hash FROM registration_codes
+WHERE code_hash = sqlc.arg(code_hash) AND used_ms IS NULL AND expires_ms > sqlc.arg(now_ms);
+
+-- name: UseRegistrationCode :execrows
+UPDATE registration_codes SET used_ms = sqlc.arg(now_ms)
+WHERE code_hash = sqlc.arg(code_hash) AND used_ms IS NULL AND expires_ms > sqlc.arg(now_ms);

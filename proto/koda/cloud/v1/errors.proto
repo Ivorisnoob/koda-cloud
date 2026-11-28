@@ -1,0 +1,17 @@
+// Errors. Over HTTP an error is always JSON with the same field names
+// (protocol.md section 1); this message carries the same thing inside live
+// frames.
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+message Error {
+  // Stable snake_case code. Part of the API.
+  string code = 1;
+  // Set for rate_limited and maintenance.
+  int64 retry_after_ms = 2;
+  // Set for limit_reached: the name of the limit, as in Limits.
+  string limit = 3;
+}

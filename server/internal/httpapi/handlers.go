@@ -1,0 +1,260 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/Ivorisnoob/koda-cloud/server/internal/apierr"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/auth"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/chain"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/config"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/ids"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/limits"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/sig"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/strictpb"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1"
+)
+
+// Bounds on request fields.
+const (
+	maxRecoveryBundle   = 64 << 10
+	maxRegistrationCode = 64
+	chainPageLinks      = 500
+	chainPageBytes      = 1 << 20
+)
+
+func withSession(ctx context.Context, s auth.Session) context.Context {
+	return context.WithValue(ctx, keySession, s)
+}
+
+var unmarshal = proto.UnmarshalOptions{RecursionLimit: strictpb.MaxDepth}
+
+// decode parses a request message. Unknown fields are kept, as protocol.md
+// section 1 says; signed payloads inside are strictly decoded elsewhere.
+func decode(body []byte, m proto.Message) error {
+	if err := unmarshal.Unmarshal(body, m); err != nil {
+		return apierr.New(apierr.Malformed, "decode")
+	}
+	return nil
+}
+
+// POST /v1/accounts
+func (a *api) createAccount(r *http.Request, body []byte) (proto.Message, int, error) {
+	if a.Registration == config.RegistrationClosed {
+		return nil, 0, apierr.New(apierr.RegistrationClosed, "closed")
+	}
+	var req cloudv1.CreateAccountRequest
+	if err := decode(body, &req); err != nil {
+		return nil, 0, err
+	}
+	accountID, err := ids.FromBytes(req.GetAccountId())
+	if err != nil || accountID.IsZero() {
+		return nil, 0, apierr.New(apierr.Malformed, "account id")
+	}
+	if err := sig.CheckPublicKey(req.GetRecoveryPublicKey()); err != nil {
+		return nil, 0, apierr.New(apierr.Malformed, "recovery key")
+	}
+	if n := len(req.GetWrappedRecoveryBundle()); n == 0 || n > maxRecoveryBundle {
+		return nil, 0, apierr.New(apierr.Malformed, "recovery bundle size")
+	}
+	var codeHash []byte
+	if a.Registration == config.RegistrationInvite {
+		code := req.GetRegistrationCode()
+		if code == "" || len(code) > maxRegistrationCode {
+			return nil, 0, apierr.New(apierr.RegistrationClosed, "no code")
+		}
+		h := sha256.Sum256([]byte(code))
+		codeHash = h[:]
+	}
+	g, err := chain.VerifyGenesis(accountID, req.GetGenesis())
+	if err != nil {
+		return nil, 0, err
+	}
+	// The AIK binds this server and the recovery credentials to the
+	// genesis, so a genesis seen elsewhere cannot be registered here with
+	// someone else's recovery data.
+	msg := auth.RegistrationMessage(a.Auth.ServerID(), g.Hash, req.GetRecoveryPublicKey(), req.GetWrappedRecoveryBundle())
+	if !sig.Verify(g.AIK, sig.ContextRegistration, msg, req.GetRegistrationSignature()) {
+		return nil, 0, apierr.New(apierr.BadSignature, "registration")
+	}
+	err = a.DB.CreateAccount(r.Context(), store.NewAccount{
+		Genesis:        g,
+		RecoveryPublic: req.GetRecoveryPublicKey(),
+		RecoveryBundle: req.GetWrappedRecoveryBundle(),
+		CodeHash:       codeHash,
+		NowMs:          a.Now().UnixMilli(),
+	})
+	switch {
+	case errors.Is(err, store.ErrAccountExists):
+		return nil, 0, apierr.New(apierr.AccountExists, "")
+	case errors.Is(err, store.ErrConflict):
+		return nil, 0, apierr.New(apierr.ChainConflict, "device id or key in use")
+	case errors.Is(err, store.ErrBadCode):
+		return nil, 0, apierr.New(apierr.RegistrationClosed, "bad code")
+	case err != nil:
+		return nil, 0, err
+	}
+	return &cloudv1.CreateAccountResponse{HeadSeq: 0, HeadHash: g.Hash[:]}, http.StatusCreated, nil
+}
+
+// GET /v1/account
+func (a *api) getAccount(r *http.Request, _ []byte) (proto.Message, int, error) {
+	s := sessionOf(r.Context())
+	acct, err := a.DB.Account(r.Context(), s.AccountID)
+	if err != nil {
+		return nil, 0, err
+	}
+	active, err := a.DB.ActiveDevices(r.Context(), s.AccountID)
+	if err != nil {
+		return nil, 0, err
+	}
+	name, plan := a.Plans.For(acct.Plan)
+	position := len(active)
+	for i, id := range active {
+		if id == s.DeviceID {
+			position = i
+		}
+	}
+	return &cloudv1.AccountInfo{
+		AccountId: acct.ID.Bytes(),
+		Plan:      name,
+		Limits:    plan.Wire(),
+		Usage:     &cloudv1.Usage{Devices: uint32(len(active)), BlobBytes: uint64(max(acct.BlobBytes, 0))},
+		HeadSeq:   acct.ChainSeq,
+		Epoch:     acct.Epoch,
+		ReadOnly:  limits.ReadOnly(position, plan),
+	}, http.StatusOK, nil
+}
+
+// parseSeq parses a decimal sequence number: digits only.
+func parseSeq(s string) (uint64, bool) {
+	if s == "" || len(s) > 20 {
+		return 0, false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+	}
+	if len(s) > 1 && s[0] == '0' {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(s, 10, 64)
+	return v, err == nil
+}
+
+// GET /v1/chain?after=<seq>
+func (a *api) getChain(r *http.Request, _ []byte) (proto.Message, int, error) {
+	s := sessionOf(r.Context())
+	// ParseQuery, not URL.Query: a malformed query is an error, never
+	// silently "no after" (which would mean "from genesis").
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, 0, apierr.New(apierr.Malformed, "query")
+	}
+	if len(q) > 1 || (len(q) == 1 && len(q["after"]) != 1) {
+		return nil, 0, apierr.New(apierr.Malformed, "query")
+	}
+	from := uint64(0)
+	if v, ok := q["after"]; ok {
+		after, ok := parseSeq(v[0])
+		if !ok {
+			return nil, 0, apierr.New(apierr.Malformed, "after")
+		}
+		if after == math.MaxUint64 {
+			from = after // nothing can follow
+		} else {
+			from = after + 1
+		}
+	}
+	acct, err := a.DB.Account(r.Context(), s.AccountID)
+	if err != nil {
+		return nil, 0, err
+	}
+	// Page only up to the head just read, so the page never runs past the
+	// head_seq it reports.
+	links, err := a.DB.Links(r.Context(), s.AccountID, from, acct.ChainSeq, chainPageLinks+1)
+	if err != nil {
+		return nil, 0, err
+	}
+	resp := &cloudv1.GetChainResponse{HeadSeq: acct.ChainSeq}
+	size := 0
+	for i, l := range links {
+		size += len(l.Payload) + len(l.Signature)
+		if i == chainPageLinks || (size > chainPageBytes && i > 0) {
+			resp.HasMore = true
+			break
+		}
+		resp.Links = append(resp.Links, &cloudv1.ChainLink{SignedPayload: l.Payload, Signature: l.Signature})
+	}
+	return resp, http.StatusOK, nil
+}
+
+// POST /v1/chain
+func (a *api) appendChain(r *http.Request, body []byte) (proto.Message, int, error) {
+	s := sessionOf(r.Context())
+	var req cloudv1.AppendChainRequest
+	if err := decode(body, &req); err != nil {
+		return nil, 0, err
+	}
+	res, err := a.DB.AppendLink(r.Context(), s.AccountID, s.DeviceID, s.TokenHash, a.Now().UnixMilli(),
+		func(ctx context.Context, head chain.Head, plan string, led chain.Ledger) (*chain.Result, error) {
+			_, p := a.Plans.For(plan)
+			return chain.VerifyAppend(ctx, head, req.GetLink(), p.Devices, led)
+		})
+	switch {
+	case errors.Is(err, store.ErrDeviceRemoved):
+		return nil, 0, apierr.New(apierr.DeviceRemoved, "submitter")
+	case errors.Is(err, store.ErrConflict):
+		return nil, 0, apierr.New(apierr.ChainConflict, "race")
+	case errors.Is(err, store.ErrSessionGone):
+		return nil, 0, apierr.New(apierr.SessionExpired, "session ended while queued")
+	case err != nil:
+		return nil, 0, err
+	}
+	return &cloudv1.AppendChainResponse{HeadSeq: res.Link.Seq, HeadHash: res.Link.Hash[:]}, http.StatusOK, nil
+}
+
+// POST /v1/auth/challenge
+func (a *api) challenge(r *http.Request, body []byte) (proto.Message, int, error) {
+	var req cloudv1.ChallengeRequest
+	if err := decode(body, &req); err != nil {
+		return nil, 0, err
+	}
+	id, err := ids.FromBytes(req.GetDeviceId())
+	if err != nil {
+		return nil, 0, apierr.New(apierr.Malformed, "device id")
+	}
+	nonce, expires := a.Auth.Challenge(auth.PurposeSession, id)
+	sid := a.Auth.ServerID()
+	return &cloudv1.ChallengeResponse{Nonce: nonce, ExpiresMs: expires.UnixMilli(), ServerId: sid[:]}, http.StatusOK, nil
+}
+
+// POST /v1/auth/session
+func (a *api) session(r *http.Request, body []byte) (proto.Message, int, error) {
+	var req cloudv1.SessionRequest
+	if err := decode(body, &req); err != nil {
+		return nil, 0, err
+	}
+	token, expires, err := a.Auth.CreateSession(r.Context(), req.GetDeviceId(), req.GetNonce(), req.GetSignature())
+	if err != nil {
+		return nil, 0, err
+	}
+	return &cloudv1.SessionResponse{Token: token, ExpiresMs: expires.UnixMilli()}, http.StatusOK, nil
+}
+
+// POST /v1/auth/logout
+func (a *api) logout(r *http.Request, _ []byte) (proto.Message, int, error) {
+	if err := a.Auth.Logout(r.Context(), sessionOf(r.Context())); err != nil {
+		return nil, 0, err
+	}
+	return nil, http.StatusNoContent, nil
+}

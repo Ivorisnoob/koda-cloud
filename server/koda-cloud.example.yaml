@@ -1,0 +1,37 @@
+# Example configuration. Every key can also be set as KODA_CLOUD_<KEY>;
+# see docs/server.md section 4. Unknown keys stop the server at start.
+
+listen: "127.0.0.1:8080"              # behind a TLS proxy on another host: ":8080" plus trusted_proxies
+public_url: "http://localhost:8080"   # https://... in production; clients sign against it
+database_url: ""                      # empty: SQLite in data_dir
+data_dir: "./data"
+blob_dir: ""
+trusted_proxies: []                   # e.g. ["10.0.0.0/8"] when behind a reverse proxy
+tls:
+  cert_file: ""
+  key_file: ""
+registration: open                    # open | invite | closed
+metrics:
+  listen: ""
+  token: ""
+maintenance: false
+log_level: info
+
+plans:
+  default: free
+  free:
+    devices: 3
+    restore_days: 7
+    blob_mb: 50
+    room_size: 2
+    open_rooms: 1
+    server_smart_features: false
+    upload_alerts_channels: 0
+  pro:
+    devices: 10
+    restore_days: 365
+    blob_mb: 1000
+    room_size: 20
+    open_rooms: 5
+    server_smart_features: true
+    upload_alerts_channels: 500

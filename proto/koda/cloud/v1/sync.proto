@@ -1,0 +1,52 @@
+// Sync envelopes. The endpoints arrive in a later milestone; the shapes are
+// fixed here so the store and the clients can be written against them.
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+// One op as pushed by its device. The ciphertext is opaque to the server.
+message Op {
+  // One of the collection names in security.md section 3.
+  string collection = 1;
+  // Continues the device's feed for this collection exactly.
+  uint64 seq = 2;
+  // The key epoch the op was encrypted under.
+  uint64 epoch = 3;
+  // Padded to a size bucket, at most 64 KB.
+  bytes ciphertext = 4;
+}
+
+// POST /v1/sync/push
+message PushRequest {
+  // At most 500.
+  repeated Op ops = 1;
+}
+
+message FeedHead {
+  bytes device_id = 1;
+  string collection = 2;
+  uint64 seq = 3;
+}
+
+message PushResponse {
+  repeated FeedHead heads = 1;
+}
+
+// An op as pulled by another device.
+message PulledOp {
+  bytes device_id = 1;
+  string collection = 2;
+  uint64 seq = 3;
+  uint64 epoch = 4;
+  bytes ciphertext = 5;
+  int64 received_ms = 6;
+}
+
+// GET /v1/sync/pull?cursor=<c>
+message PullResponse {
+  repeated PulledOp ops = 1;
+  string cursor = 2;
+  bool has_more = 3;
+}

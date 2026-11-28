@@ -1,0 +1,13 @@
+# Scratch files for local experiments
+.probe/
+
+# Local server data
+/data/
+server/data/
+
+# Build output
+/bin/
+server/bin/
+*.exe
+*.test
+*.out

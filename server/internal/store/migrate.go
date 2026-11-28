@@ -1,0 +1,97 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type migration struct {
+	version int64
+	name    string
+	sql     string
+}
+
+// loadMigrations reads NNNN_name.sql files from fsys/dir. 0000 is the
+// bootstrap; the rest must be numbered 1, 2, 3 ... with no gaps.
+func loadMigrations(fsys fs.FS, dir string) (bootstrap string, list []migration, err error) {
+	entries, err := fs.ReadDir(fsys, dir)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".sql") {
+			continue
+		}
+		num, _, ok := strings.Cut(name, "_")
+		if !ok || len(num) != 4 {
+			return "", nil, fmt.Errorf("migration %s: name must be NNNN_name.sql", name)
+		}
+		v, err := strconv.ParseInt(num, 10, 64)
+		if err != nil {
+			return "", nil, fmt.Errorf("migration %s: %w", name, err)
+		}
+		body, err := fs.ReadFile(fsys, path.Join(dir, name))
+		if err != nil {
+			return "", nil, err
+		}
+		if v == 0 {
+			bootstrap = string(body)
+			continue
+		}
+		list = append(list, migration{version: v, name: name, sql: string(body)})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].version < list[j].version })
+	for i, m := range list {
+		if m.version != int64(i+1) {
+			return "", nil, fmt.Errorf("migrations: expected %04d, found %s", i+1, m.name)
+		}
+	}
+	if bootstrap == "" {
+		return "", nil, fmt.Errorf("migrations: 0000 bootstrap missing")
+	}
+	return bootstrap, list, nil
+}
+
+// migrate brings the database to the newest schema, in one transaction, and
+// refuses a database newer than this server knows.
+func migrate(ctx context.Context, b backend, fsys fs.FS, dir string) (int64, error) {
+	bootstrap, list, err := loadMigrations(fsys, dir)
+	if err != nil {
+		return 0, err
+	}
+	latest := int64(len(list))
+	var version int64
+	err = b.writeTx(ctx, func(q queries) error {
+		if err := q.migrationLock(ctx); err != nil {
+			return err
+		}
+		if err := q.execMigration(ctx, bootstrap); err != nil {
+			return fmt.Errorf("bootstrap: %w", err)
+		}
+		current, err := q.schemaVersion(ctx)
+		if err != nil {
+			return err
+		}
+		if current > latest {
+			return fmt.Errorf("%w: schema %d, this server knows up to %d", ErrTooNew, current, latest)
+		}
+		for _, m := range list[current:] {
+			if err := q.execMigration(ctx, m.sql); err != nil {
+				return fmt.Errorf("migration %s: %w", m.name, err)
+			}
+			if err := q.recordMigration(ctx, m.version, time.Now().UnixMilli()); err != nil {
+				return err
+			}
+		}
+		version = latest
+		return nil
+	})
+	return version, err
+}

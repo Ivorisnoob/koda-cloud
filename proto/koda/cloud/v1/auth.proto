@@ -1,0 +1,41 @@
+// Device authentication. See spec/v1/auth.md for the exact byte layouts.
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+// POST /v1/auth/challenge
+message ChallengeRequest {
+  // 16 bytes.
+  bytes device_id = 1;
+}
+
+message ChallengeResponse {
+  // 32 bytes, valid until expires_ms, single use.
+  bytes nonce = 1;
+  int64 expires_ms = 2;
+  // SHA-256 identity of this server's public origin (spec/v1/auth.md). The
+  // client checks it against the origin it is configured with and refuses to
+  // sign on a mismatch.
+  bytes server_id = 3;
+}
+
+// POST /v1/auth/session
+message SessionRequest {
+  // 16 bytes.
+  bytes device_id = 1;
+  // The nonce from ChallengeResponse.
+  bytes nonce = 2;
+  // Ed25519 signature by the device's DSK over
+  // "koda-cloud/v1/auth-session" || 0x00 || server_id (32) ||
+  // account_id (16) || device_id (16) || nonce (32).
+  bytes signature = 3;
+}
+
+message SessionResponse {
+  // 256-bit token, base64url without padding. Sent as
+  // "Authorization: Bearer <token>".
+  string token = 1;
+  int64 expires_ms = 2;
+}

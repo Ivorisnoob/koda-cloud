@@ -1,0 +1,231 @@
+# Protocol
+
+How the apps and the server talk. This is the outline the versioned specification in `spec/` and the schema in `proto/` are written from; where they disagree, `spec/` wins.
+
+Cryptographic details - keys, envelopes, pairing, the device chain - are in [security.md](security.md). This document refers to them by name.
+
+---
+
+## 1. Basics
+
+- **Transport.** HTTPS for requests, one WebSocket for the live connection. TLS 1.2 minimum, 1.3 preferred; the apps refuse plain HTTP except to `localhost` in debug builds.
+- **Encoding.** Protocol Buffers (`proto/koda/cloud/v1/`), media type `application/x-protobuf`. Anything signed is carried as the exact serialized bytes (`bytes signed_payload` beside `bytes signature`), and receivers verify those bytes before decoding them, so no two implementations ever need to re-encode identically. Signed payloads are decoded strictly: no unknown or repeated fields, at most one `oneof` arm, minimal varints ([spec/v1/encoding.md](../spec/v1/encoding.md)).
+- **Versioning.** The path carries the major version (`/v1/`). A server lists the versions it speaks at `GET /v1/status`. Fields are only ever added; a removed field's number is reserved forever. Unknown fields are kept and passed on by clients, except in `youtube_accounts`, where they are rejected ([security.md, section 11](security.md#11-data-rules)), and in signed payloads, where they are rejected so every verifier gives a link one meaning.
+- **Ids.** Account, device, op, blob, mailbox, invite and room ids are random 128-bit values, encoded as unpadded lowercase base32 in URLs (26 characters, one spelling per id).
+- **Time.** Milliseconds since the Unix epoch, UTC. Ordering between devices never relies on wall clocks alone (section 4).
+- **Errors.** Every error is a status code plus a JSON body `{ "code": "<stable_snake_case>", "retry_after_ms": <optional>, "limit": <optional> }`, whatever the request's encoding. `limit` names the limit for `limit_reached`. Codes are part of the API; messages are not. The apps map codes to their own words. The full table is in [spec/v1/encoding.md](../spec/v1/encoding.md#errors).
+
+| HTTP | Typical codes |
+|---|---|
+| 400 | `malformed`, `bad_signature`, `stale_epoch` |
+| 401 | `session_expired`, `device_removed` |
+| 403 | `not_a_member`, `limit_reached`, `registration_closed` |
+| 404 | `not_found` (also for anything the caller may not know exists) |
+| 405 | `method_not_allowed` |
+| 409 | `sequence_conflict`, `chain_conflict`, `epoch_conflict`, `account_exists` |
+| 413 | `too_large` |
+| 429 | `rate_limited`, with `retry_after_ms` |
+| 500 | `internal` |
+| 503 | `maintenance`, with `retry_after_ms` |
+
+---
+
+## 2. HTTP API
+
+All endpoints except health, challenge, account creation and pairing require `Authorization: Bearer <session token>`.
+
+### Health
+| Method and path | Purpose |
+|---|---|
+| `GET /ping` | Liveness. Answers `200 pong` without touching storage, for uptime checks and keep-alive pings. Not logged. |
+| `GET /v1/status` | Readiness and the server's public facts: status (`ok`, `degraded`, `maintenance`), server version, protocol versions, the limits a new account gets, and which optional features are on. No counts of users or anything else about accounts. For a status page. |
+
+### Authentication
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/auth/challenge` | `{device_id}` returns a 32-byte nonce, valid 60 s, single use, and the server's identity `server_id`. Any well-formed id gets one; the server keeps no state until it is used. |
+| `POST /v1/auth/session` | `{device_id, nonce, signature}` returns a session token (1 h). The DSK signs `server_id \|\| account_id \|\| device_id \|\| nonce` ([spec/v1/auth.md](../spec/v1/auth.md)). |
+| `POST /v1/auth/logout` | Revokes the current session |
+
+### Accounts and devices
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/accounts` | Create: account id, chain genesis link, wrapped recovery bundle, recovery public key, an AIK signature binding those and this server's identity, and a registration code when the server's registration is `invite`. Rate limited per IP. |
+| `GET /v1/account` | The account's limits and current usage |
+| `DELETE /v1/account` | Delete everything, now. Requires a fresh challenge signed by the device. |
+| `GET /v1/chain?after=<seq>` | Device chain links after a sequence number, paged |
+| `POST /v1/chain` | Append a signed link. The server checks the signature against the AIK (`bad_signature`), the encoding (`malformed`), the sequence, the previous hash and the link's meaning (`chain_conflict`), and the device limit (`limit_reached`). An identical retry succeeds without a second effect. Rules: [spec/v1/chain.md](../spec/v1/chain.md). |
+| `GET /v1/devices/{id}/keys` | A device's public keys, as they appear in the chain |
+| `POST /v1/recovery/challenge`, `POST /v1/recovery/bundle` | Fetch the wrapped bundle by signing with the recovery key |
+| `PUT /v1/recovery/bundle` | Replace the wrapped bundle (new recovery key, new epoch) |
+
+### Pairing mailboxes
+Unauthenticated by design, because the new device has no account yet. Each mailbox has a random id, a 10-minute life, a limit of two participants and a few kilobytes of messages, and is destroyed when the pairing ends.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/pairing` | Open a mailbox; returns its id, a participant token, and an 8-character code for the no-camera flow |
+| `POST /v1/pairing/join` | `{code}` or `{mailbox_id}`; returns the second participant token |
+| `PUT /v1/pairing/{id}/messages` | Post the next message of the pairing exchange |
+| `GET /v1/pairing/{id}/messages?after=<n>` | Long-poll for the other side's message |
+| `DELETE /v1/pairing/{id}` | End it |
+
+### Sync
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/sync/push` | Up to 500 ops for one or more of the device's own feeds, each `{collection, seq, epoch, ciphertext}`. Sequence numbers must continue the feed exactly; the server answers with the accepted heads or `sequence_conflict`. |
+| `GET /v1/sync/pull?cursor=<c>` | Everything other devices appended since the cursor, across all collections, paged, with a new cursor. Ops are opaque to the server. |
+| `POST /v1/sync/snapshot` | An encrypted snapshot of one collection plus the feed heads it covers |
+| `GET /v1/sync/snapshot/{collection}` | The newest snapshot, for a new device's first sync |
+| `GET /v1/sync/restore-points` | Snapshot dates available as restore points |
+| `POST /v1/sync/ack` | The heads this device has applied, so covered ops can be compacted |
+
+### Blobs
+| Method and path | Purpose |
+|---|---|
+| `PUT /v1/blobs/{sha256}` | Upload ciphertext; the server checks the hash and the account's blob quota |
+| `GET /v1/blobs/{sha256}` | Download. Only members of the uploading account, or of a room or shared playlist that references it, may read it. |
+
+### Friends
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/invites` | Create an invite: the secret's hash, expiry, uses |
+| `GET /v1/invites/{id}` | The inviter's public AIK, so the link's fingerprint can be checked |
+| `POST /v1/invites/{id}/accept` | `{secret, sealed exchange}` |
+| `GET /v1/friends` | The account's friends: account ids and public keys |
+| `DELETE /v1/friends/{account_id}` | Unfriend. `?block=true` also refuses future invites from them. |
+
+### MLS delivery
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/mls/key-packages` | Upload one-time key packages and a last-resort one, per device |
+| `POST /v1/mls/key-packages/claim` | Claim one key package for each device of an account (a friend) |
+| `POST /v1/mls/groups/{id}/commit` | Submit a commit for the next epoch; the first wins, the rest get `epoch_conflict` |
+| `POST /v1/mls/groups/{id}/messages` | Application messages and proposals, fanned out to members |
+| `POST /v1/mls/welcome` | Deliver a Welcome to the devices being added |
+
+---
+
+## 3. Live connection
+
+`GET /v1/live` upgrades to a WebSocket after authentication (the session token is sent in the first frame, never in the URL). One connection per device; the server keeps none of its contents after delivery, except MLS messages queued for offline members.
+
+### Frames
+Every frame is a protobuf `LiveFrame` with a type and a body. Bodies the server routes are ciphertext.
+
+| Type | Direction | Body |
+|---|---|---|
+| `hello` | device to server | Session token, protocol version, sync cursor |
+| `clock` | both | NTP-style exchange (section 6) |
+| `sync_hint` | server to device | "New ops are waiting"; the device then pulls over HTTP |
+| `self` | device to devices | Encrypted with `PK(e)`, to the account's other online devices: presence, commands, handoff |
+| `mls` | both | MLS messages for friend presence and rooms |
+| `chain_hint` | server to device | "The device chain changed"; the device fetches and verifies it |
+| `bye` | server to device | Why the connection is closing (`device_removed`, `maintenance`, `superseded`) |
+
+- **Heartbeat** every 25 s each way; three missed heartbeats close the connection.
+- **Reconnect** with jittered exponential backoff from 1 s to 60 s, resetting after a minute connected.
+- **Size**: 64 KB per frame, rate limited per device.
+
+---
+
+## 4. Sync and merging
+
+### Clocks
+Every op carries a **hybrid logical clock** (HLC): wall time, a counter, and the device id as a tiebreaker. It orders changes sensibly across devices even when a clock is minutes off, and never lets one device's bad clock push a change into the future (HLC drift is capped at 5 minutes; an op claiming more is clamped to the receiver's time).
+
+### Merge types
+Each collection uses one conflict-free type. Two devices that applied the same set of ops reach the same state regardless of order.
+
+| Collection | Type | Notes |
+|---|---|---|
+| `history` | Grow-only map keyed by play id | A play's `heard_ms` merges as the maximum. Each app's existing play id becomes the op key, so a backup imported on two devices yields one play, not two. Clearing a range is a tombstone op covering a time range. |
+| `likes`, `taste`, `profile`, `settings`, `video_progress` | Last-writer-wins register per key, by HLC | `video_progress` keeps the newer position; finishing a video is a separate flag that wins over any position |
+| `subscriptions`, `blocklist`, `youtube_accounts` | Observed-remove set | Adding after a remove on another device keeps the add |
+| `playlists` | Per playlist: LWW registers for name, cover, description; a sequence CRDT (Fugue) for the song list | Concurrent inserts at one point interleave without duplication; a moved song is one move op, not a delete and insert |
+| `search_history` | Grow-only set with a clear-before tombstone | |
+
+### Flow
+1. A change becomes an op, written to the device's local log first.
+2. The device pushes pending ops when online, in order. `sequence_conflict` means another install claimed the same device id - the app stops and asks to re-pair.
+3. On `sync_hint`, a launch, or every few minutes, the device pulls from its cursor and applies ops through the merge types, verifying each op's signature and chain head.
+4. A new device restores the newest snapshot of each collection, then pulls ops after the snapshot's heads.
+5. Devices take a snapshot of a collection after about 1,000 ops or a week, whichever is first, and acknowledge heads so the server can compact.
+
+### Mapping to each app
+Each app maps its own stores onto the collections. The collections are the contract between apps; how an app stores them locally is its own. The mapping for Android, the reference, is the backup's store list, which is already the cross-platform format.
+
+---
+
+## 5. Presence, handoff and remote control
+
+### Presence
+Each device publishes its state on change and every 30 s while playing, as a `self` frame (and to the friend presence group if sharing):
+
+```
+Presence {
+  device_id, mode (music | video | idle),
+  item { kind, youtube_id, title, artist_or_channel, artwork_url, duration_ms },
+  position_ms, at_server_ms, playing, rate,
+  queue_length, volume (own devices only)
+}
+```
+
+Presence is not stored. A device that goes quiet for 90 s is shown as idle.
+
+### Handoff ("Take it here")
+1. Target T sends `handoff_request{nonce}` to source S.
+2. S replies `handoff_state`: the queue (item ids and the queue occurrence ids, so the same song twice stays two entries), current occurrence, position, shuffle order and the pre-shuffle order, the hand-queued items, repeat mode, the radio seed, `at_server_ms`.
+3. T loads it, seeks to `position + (now_server - at_server_ms)`, starts, and sends `handoff_done`.
+4. S pauses on `handoff_done`, not before, so music never stops if T fails. If T has not confirmed in 10 s, S keeps playing.
+
+### Remote control
+`command{target_device, action, args, counter, sent_server_ms, signature}` with actions `play`, `pause`, `next`, `previous`, `seek`, `set_volume`, `like`, `queue_add`, `queue_move`, `queue_remove`, `play_item`, `open_item`. The target rejects anything not signed by a current device of its account, older than 60 s, or not above the last counter from that sender.
+
+### Send to device
+A `command` with `open_item` or `play_item`. If the target is offline, the sender keeps it as a sync op in a small `inbox` collection, delivered when the target next syncs and removed once opened.
+
+---
+
+## 6. Clock and listen-together
+
+### Clock sync
+On connecting and every 60 s, a device sends `clock{t0}`; the server answers `{t0, t1, t2}` (received, sent); the device records `t3`. Offset `((t1 - t0) + (t2 - t3)) / 2`, keeping the sample with the smallest round trip of the last eight. Everything time-sensitive is expressed in server time.
+
+### Room state
+The controlling device publishes `RoomState` as an MLS application message on every change and every 10 s:
+
+```
+RoomState {
+  version, item { kind, youtube_id, duration_ms },
+  occurrence_id, position_ms, at_server_ms, playing, rate,
+  queue [next items, up to 50], controller_device, permissions
+}
+```
+
+Each member's device resolves and buffers the item itself, then plays at `position + (now_server - at_server_ms)`:
+- off by under 40 ms: nothing,
+- 40 to 500 ms: adjust playback rate by up to 3% until in step,
+- over 500 ms: seek.
+
+A member that cannot play an item (unavailable in their country, offline) shows why and rejoins at the next item.
+
+Members who may control the room send `room_command` messages; only the controlling device applies them and publishes the resulting state, so there is one order of events.
+
+---
+
+## 7. Limits on the wire
+
+| Thing | Limit |
+|---|---|
+| Request body | 1 MB, except blob uploads; smaller per route (authentication 1 KB, chain append 16 KB, account creation 80 KB) |
+| Chain link | 8 KB signed payload; 10,000 links per chain, not counting removals |
+| Wrapped recovery bundle | 64 KB |
+| Ops per push | 500 |
+| Op ciphertext | 64 KB |
+| Blob | Server limit, 5 MB default |
+| Live frame | 64 KB |
+| Pairing mailbox | 10 min, 2 participants, 16 KB |
+| Invite | 7 days and 1 use by default, at most 30 days and 20 uses |
+
+Account-level limits (devices, storage, room size, restore days) come from the server's configuration and are reported by `GET /v1/account`.
