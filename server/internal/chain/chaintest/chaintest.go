@@ -7,6 +7,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"fmt"
 
 	"google.golang.org/protobuf/proto"
 
@@ -68,11 +69,21 @@ func (d *Device) DSKPublic() []byte { return d.DSK.Public().(ed25519.PublicKey) 
 
 // Account is a client-side view of an account's chain.
 type Account struct {
+	Label string
 	ID    ids.ID
-	AIK   ed25519.PrivateKey
-	Seq   uint64
-	Head  chain.Hash
-	Epoch uint64
+	// AIK is the key in force; Remove replaces it.
+	AIK ed25519.PrivateKey
+	// AIKHistory is every AIK the account has had, oldest first.
+	AIKHistory []AIKRecord
+	Seq        uint64
+	Head       chain.Hash
+	Epoch      uint64
+}
+
+// AIKRecord is an AIK and the seq of the first link it signs.
+type AIKRecord struct {
+	FromSeq uint64
+	Key     ed25519.PrivateKey
 }
 
 // AIKPublic returns the account's public identity key.
@@ -112,7 +123,8 @@ func Entry(accountID ids.ID, aikPublic []byte, d *Device, label []byte) *cloudv1
 // NewAccount derives an account from a label and returns it with its genesis
 // link, whose first device is first.
 func NewAccount(label string, first *Device) (*Account, *cloudv1.ChainLink) {
-	a := &Account{ID: ID("account/" + label), AIK: Ed25519Key("aik/" + label)}
+	a := &Account{Label: label, ID: ID("account/" + label), AIK: Ed25519Key("aik/" + label)}
+	a.AIKHistory = []AIKRecord{{FromSeq: 0, Key: a.AIK}}
 	p := &cloudv1.ChainLinkPayload{
 		ProtocolVersion: chain.ProtocolVersion,
 		AccountId:       a.ID.Bytes(),
@@ -164,15 +176,35 @@ func (a *Account) Add(d *Device) *cloudv1.ChainLink {
 	return l
 }
 
-// Remove returns the link removing d, and advances the head and epoch.
-func (a *Account) Remove(d *Device) *cloudv1.ChainLink {
+// NextAIK derives the AIK a removal at the next seq hands over to.
+func (a *Account) NextAIK() ed25519.PrivateKey {
+	return Ed25519Key(fmt.Sprintf("aik/%s/%d", a.Label, a.Seq+1))
+}
+
+// RemovePayload returns the payload of the next link, removing d and
+// handing the account over to newAIK, with both hand-over signatures.
+func (a *Account) RemovePayload(d *Device, newAIK ed25519.PrivateKey) *cloudv1.ChainLinkPayload {
 	p := a.Next()
+	newPub := newAIK.Public().(ed25519.PublicKey)
+	msg := chain.HandoverMessage(a.ID, p.Seq, a.Head, a.AIKPublic(), newPub)
 	p.Body = &cloudv1.ChainLinkPayload_RemoveDevice{RemoveDevice: &cloudv1.RemoveDevice{
-		DeviceId: d.ID.Bytes(),
-		NewEpoch: a.Epoch + 1,
+		DeviceId:            d.ID.Bytes(),
+		NewEpoch:            a.Epoch + 1,
+		NewAikPublic:        newPub,
+		HandoverSignature:   sig.Sign(a.AIK, sig.ContextAIKHandover, msg),
+		PossessionSignature: sig.Sign(newAIK, sig.ContextAIKPossession, msg),
 	}}
-	l := a.Sign(p)
+	return p
+}
+
+// Remove returns the link removing d, signed by the AIK in force, and
+// advances the head and epoch and puts the new AIK in force.
+func (a *Account) Remove(d *Device) *cloudv1.ChainLink {
+	k := a.NextAIK()
+	l := a.Sign(a.RemovePayload(d, k))
 	a.Accept(l, true)
+	a.AIK = k
+	a.AIKHistory = append(a.AIKHistory[:len(a.AIKHistory):len(a.AIKHistory)], AIKRecord{FromSeq: a.Seq + 1, Key: k})
 	return l
 }
 
@@ -195,6 +227,19 @@ func (a *Account) Rename(d *Device, label []byte) *cloudv1.ChainLink {
 	l := a.Sign(p)
 	a.Accept(l, false)
 	return l
+}
+
+// Bundle returns the re-sealed recovery bundle a client would send with l:
+// one for a link that changes the account secrets, none otherwise.
+func Bundle(l *cloudv1.ChainLink) []byte {
+	var p cloudv1.ChainLinkPayload
+	if err := proto.Unmarshal(l.GetSignedPayload(), &p); err != nil {
+		return nil
+	}
+	if p.GetRemoveDevice() != nil || p.GetRotateEpoch() != nil {
+		return []byte(fmt.Sprintf("bundle sealed with seq %d", p.GetSeq()))
+	}
+	return nil
 }
 
 // HeadState returns the server-side head for this account.

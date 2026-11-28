@@ -22,6 +22,12 @@ type Account struct {
 	BlobBytes      int64
 }
 
+type AccountKey struct {
+	AccountID []byte
+	FromSeq   int64
+	AikPublic []byte
+}
+
 type Blob struct {
 	AccountID []byte
 	Sha256    []byte

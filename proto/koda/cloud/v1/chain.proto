@@ -51,14 +51,32 @@ message AddDevice {
   DeviceEntry device = 1;
 }
 
-// Removes a device and moves the account to a new key epoch in the same link,
-// so there is no moment when the removal is committed but the old epoch is
-// still current.
+// Removes a device, moves the account to a new key epoch and hands the
+// account over to a new AIK, all in the same link, so there is no moment when
+// the removal is committed but the old epoch or the old AIK is still current.
+// The link is signed by the outgoing AIK; every later link must be signed by
+// new_aik_public. The removed device holds the outgoing AIK, so it can sign
+// nothing that continues the chain.
 message RemoveDevice {
-  // 16 bytes; an active device of this account.
+  // 16 bytes; an active device of this account. Not the device that
+  // submits the link (the submitter would learn the new AIK).
   bytes device_id = 1;
   // Must be the current epoch + 1.
   uint64 new_epoch = 2;
+  // Ed25519, 32 bytes. Freshly generated; never an AIK this chain has had,
+  // nor the DSK of any device.
+  bytes new_aik_public = 3;
+  // Ed25519 signature by the outgoing AIK over
+  // "koda-cloud/v1/aik-handover" || 0x00 || handover statement, where the
+  // statement is account_id (16) || seq (8, big endian) || prev_hash (32) ||
+  // outgoing aik (32) || new_aik_public (32). Redundant with the link
+  // signature inside the chain; it lets the hand-over be shown on its own
+  // (to friends) without revealing the rest of the link.
+  bytes handover_signature = 4;
+  // Ed25519 signature by the new AIK over
+  // "koda-cloud/v1/aik-possession" || 0x00 || the same statement: proof that
+  // whoever wrote the link holds the new key.
+  bytes possession_signature = 5;
 }
 
 message RotateEpoch {
@@ -98,6 +116,13 @@ message DeviceKeys {
 // POST /v1/chain
 message AppendChainRequest {
   ChainLink link = 1;
+  // The account secrets bundle, re-sealed by the submitting device to the
+  // recovery sealing key (docs/security.md section 10). Required, 1 byte to
+  // 64 KB, when the link is a remove_device or rotate_epoch, because those
+  // change the secrets the bundle holds; must be empty otherwise. Opaque to
+  // the server, which replaces the stored bundle in the same transaction
+  // that stores the link.
+  bytes wrapped_recovery_bundle = 2;
 }
 
 message AppendChainResponse {

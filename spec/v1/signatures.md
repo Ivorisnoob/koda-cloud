@@ -18,12 +18,15 @@ where `context` is an ASCII string from the table. Because every context is foll
 | `koda-cloud/v1/device-binding` | the device's DSK | `account_id (16) \|\| aik_public (32) \|\| device_keys` | [chain.md](chain.md) |
 | `koda-cloud/v1/auth-session` | DSK | `server_id (32) \|\| account_id (16) \|\| device_id (16) \|\| nonce (32)` | [auth.md](auth.md) |
 | `koda-cloud/v1/registration` | AIK | `server_id (32) \|\| genesis link hash (32) \|\| recovery_public_key (32) \|\| SHA-256(wrapped_recovery_bundle) (32)` | [auth.md](auth.md#registration) |
+| `koda-cloud/v1/aik-handover` | outgoing AIK | a removal's hand-over statement | [chain.md](chain.md) |
+| `koda-cloud/v1/aik-possession` | new AIK | the same hand-over statement | [chain.md](chain.md) |
+| `koda-cloud/v1/recovery-bundle` | AIK in force | the bundle's contents, account id and chain head, inside the sealed bundle (the server never sees it) | security.md section 10 |
 
 New purposes get new contexts. Account deletion and recovery, when they are specified, each get their own.
 
 ## Ed25519 public keys
 
-An AIK, DSK or recovery public key is accepted only if it is 32 bytes and:
+An AIK (including a new one named by a hand-over), DSK or recovery public key is accepted only if it is 32 bytes and:
 
 1. its `y` coordinate (the bytes with the top bit cleared, little endian) is below `p = 2^255 - 19`: the encoding is canonical;
 2. it decodes to a point on the curve, and re-encoding that point gives the same 32 bytes;

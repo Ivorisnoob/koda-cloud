@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/binary"
 
 	"google.golang.org/protobuf/proto"
 
@@ -69,6 +70,14 @@ func (k Kind) String() string {
 	return "unknown"
 }
 
+// ChangesSecrets reports whether a link of kind k changes the account
+// secrets that the wrapped recovery bundle holds (a new epoch key, and for a
+// removal a new AIK). Such a link is appended together with the re-sealed
+// bundle (docs/security.md section 10).
+func ChangesSecrets(k Kind) bool {
+	return k == KindRemoveDevice || k == KindRotateEpoch
+}
+
 // Hash is a link hash.
 type Hash [HashSize]byte
 
@@ -93,6 +102,7 @@ type Link struct {
 	Device       *Device // genesis and add_device
 	TargetDevice ids.ID  // remove_device and rename_device
 	NewEpoch     uint64  // remove_device and rotate_epoch
+	NewAIK       []byte  // remove_device: the AIK every later link is signed by
 }
 
 // LinkHash returns SHA-256(context || 0x00 || payload).
@@ -111,8 +121,16 @@ type Head struct {
 	AccountID ids.ID
 	Seq       uint64
 	Hash      Hash
-	AIK       []byte
-	Epoch     uint64
+	// AIK is the key in force: the one that must sign the next link. It
+	// changes with every remove_device.
+	AIK   []byte
+	Epoch uint64
+	// Submitter is the device whose session submits the link, when the
+	// server knows it; otherwise the zero id, which is never a device id.
+	// A device may not submit its own removal: whoever writes a removal
+	// learns the new AIK, which is exactly what the removed device must not
+	// have.
+	Submitter ids.ID
 }
 
 // DeviceState is what the server knows about a device id.
@@ -141,6 +159,12 @@ type Ledger interface {
 	ActiveDevices(ctx context.Context) (int, error)
 	// LinkHash returns the hash of the account's stored link at seq.
 	LinkHash(ctx context.Context, seq uint64) (Hash, bool, error)
+	// AIKUsed reports whether a key has been an AIK of this account at any
+	// point, the current one included.
+	AIKUsed(ctx context.Context, aik []byte) (bool, error)
+	// SignerAIK returns the AIK that signed the account's link at seq: the
+	// one in force when that link was appended.
+	SignerAIK(ctx context.Context, seq uint64) ([]byte, bool, error)
 }
 
 func malformed(reason string) error { return apierr.New(apierr.Malformed, reason) }
@@ -194,6 +218,18 @@ func BindingMessage(accountID ids.ID, aik, deviceKeys []byte) []byte {
 	out = append(out, accountID[:]...)
 	out = append(out, aik...)
 	return append(out, deviceKeys...)
+}
+
+// HandoverMessage is the AIK hand-over statement that a removal's outgoing
+// and new AIK both sign: account_id (16) || seq (8, big endian) ||
+// prev_hash (32) || outgoing aik (32) || new aik (32).
+func HandoverMessage(accountID ids.ID, seq uint64, prev Hash, oldAIK, newAIK []byte) []byte {
+	out := make([]byte, 0, ids.Size+8+HashSize+len(oldAIK)+len(newAIK))
+	out = append(out, accountID[:]...)
+	out = binary.BigEndian.AppendUint64(out, seq)
+	out = append(out, prev[:]...)
+	out = append(out, oldAIK...)
+	return append(out, newAIK...)
 }
 
 // verifyDevice checks a device entry: its keys, and its proof of possession
@@ -292,7 +328,7 @@ func VerifyAppend(ctx context.Context, head Head, l *cloudv1.ChainLink, deviceLi
 	// The signature is verified over the received bytes before they are
 	// decoded (CLAUDE.md invariant 8).
 	if !sig.Verify(head.AIK, sig.ContextChainLink, payload, l.GetSignature()) {
-		return nil, badSig("link signature")
+		return verifyEarlierRetry(ctx, head, l, led)
 	}
 	p, err := decodePayload(payload)
 	if err != nil {
@@ -343,6 +379,13 @@ func VerifyAppend(ctx context.Context, head Head, l *cloudv1.ChainLink, deviceLi
 		if err != nil {
 			return nil, err
 		}
+		wasAIK, err := led.AIKUsed(ctx, dev.DSK)
+		if err != nil {
+			return nil, err
+		}
+		if wasAIK {
+			return nil, conflict("dsk was an aik of this account")
+		}
 		state, _, err := led.Device(ctx, dev.ID)
 		if err != nil {
 			return nil, err
@@ -392,8 +435,16 @@ func VerifyAppend(ctx context.Context, head Head, l *cloudv1.ChainLink, deviceLi
 		if b.RemoveDevice.GetNewEpoch() != head.Epoch+1 {
 			return nil, conflict("epoch")
 		}
+		newAIK, err := verifyHandover(ctx, head, link.Seq, b.RemoveDevice, led)
+		if err != nil {
+			return nil, err
+		}
+		if id == head.Submitter {
+			return nil, conflict("a device cannot remove itself")
+		}
 		link.TargetDevice = id
 		link.NewEpoch = head.Epoch + 1
+		link.NewAIK = newAIK
 
 	case *cloudv1.ChainLinkPayload_RotateEpoch:
 		link.Kind = KindRotateEpoch
@@ -423,6 +474,80 @@ func VerifyAppend(ctx context.Context, head Head, l *cloudv1.ChainLink, deviceLi
 		return nil, malformed("no body")
 	}
 	return &Result{Link: link}, nil
+}
+
+// verifyHandover checks a removal's hand-over to a new AIK and returns the
+// new key.
+func verifyHandover(ctx context.Context, head Head, seq uint64, rd *cloudv1.RemoveDevice, led Ledger) ([]byte, error) {
+	newAIK := rd.GetNewAikPublic()
+	if err := sig.CheckPublicKey(newAIK); err != nil {
+		return nil, malformed("new aik: " + err.Error())
+	}
+	msg := HandoverMessage(head.AccountID, seq, head.Hash, head.AIK, newAIK)
+	if !sig.Verify(head.AIK, sig.ContextAIKHandover, msg, rd.GetHandoverSignature()) {
+		return nil, badSig("aik handover")
+	}
+	if !sig.Verify(newAIK, sig.ContextAIKPossession, msg, rd.GetPossessionSignature()) {
+		return nil, badSig("aik possession")
+	}
+	// A key this account has had before may be held by a removed device:
+	// handing back to it would undo that removal.
+	used, err := led.AIKUsed(ctx, newAIK)
+	if err != nil {
+		return nil, err
+	}
+	if used || bytes.Equal(newAIK, head.AIK) {
+		return nil, conflict("aik used before")
+	}
+	isDevice, err := led.DSKInUse(ctx, newAIK)
+	if err != nil {
+		return nil, err
+	}
+	if isDevice {
+		return nil, conflict("aik is a device key")
+	}
+	return bytes.Clone(newAIK), nil
+}
+
+// verifyEarlierRetry handles a link that does not verify under the AIK in
+// force. The only such link accepted is an identical retry of one stored
+// before a hand-over, signed by the AIK in force at that time. The payload is
+// decoded, strictly and within the size already checked, only to learn its
+// seq; nothing in it is acted on unless it verifies under the AIK that signed
+// the stored link at that seq, and then only to answer success with no
+// effect.
+func verifyEarlierRetry(ctx context.Context, head Head, l *cloudv1.ChainLink, led Ledger) (*Result, error) {
+	payload := l.GetSignedPayload()
+	p, err := decodePayload(payload)
+	if err != nil || p.GetSeq() > head.Seq || !bytes.Equal(p.GetAccountId(), head.AccountID[:]) {
+		return nil, badSig("link signature")
+	}
+	signer, ok, err := led.SignerAIK(ctx, p.GetSeq())
+	if err != nil {
+		return nil, err
+	}
+	if !ok || bytes.Equal(signer, head.AIK) || !sig.Verify(signer, sig.ContextChainLink, payload, l.GetSignature()) {
+		return nil, badSig("link signature")
+	}
+	link := &Link{
+		AccountID: head.AccountID,
+		Seq:       p.GetSeq(),
+		Hash:      LinkHash(payload),
+		Kind:      kindOf(p),
+		Payload:   bytes.Clone(payload),
+		Signature: bytes.Clone(l.GetSignature()),
+		CreatedMs: p.GetCreatedMs(),
+	}
+	stored, ok, err := led.LinkHash(ctx, link.Seq)
+	if err != nil {
+		return nil, err
+	}
+	if ok && subtle.ConstantTimeCompare(stored[:], link.Hash[:]) == 1 {
+		return &Result{Link: link, Duplicate: true}, nil
+	}
+	// Signed by a key that was in force at that seq, but not the stored
+	// link: a fork attempted by a holder of a handed-over key.
+	return nil, conflict("seq already taken")
 }
 
 func requireActive(ctx context.Context, led Ledger, id ids.ID) error {

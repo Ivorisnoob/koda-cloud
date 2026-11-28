@@ -54,13 +54,13 @@ All endpoints except health, challenge, account creation and pairing require `Au
 | `GET /v1/account` | The account's limits and current usage |
 | `DELETE /v1/account` | Delete everything, now. Requires a fresh challenge signed by the device. |
 | `GET /v1/chain?after=<seq>` | Device chain links after a sequence number, paged |
-| `POST /v1/chain` | Append a signed link. The server checks the signature against the AIK (`bad_signature`), the encoding (`malformed`), the sequence, the previous hash and the link's meaning (`chain_conflict`), and the device limit (`limit_reached`). An identical retry succeeds without a second effect. Rules: [spec/v1/chain.md](../spec/v1/chain.md). |
+| `POST /v1/chain` | Append a signed link. The server checks the signature against the AIK in force (`bad_signature`), the encoding (`malformed`), the sequence, the previous hash and the link's meaning (`chain_conflict`), and the device limit (`limit_reached`). A removal hands the account over to a new AIK, and a device cannot submit its own removal. A removal or epoch rotation carries the re-sealed recovery bundle in the same request (`malformed` without it, or with one on any other link). An identical retry succeeds without a second effect, even one signed by an AIK since handed over. Rules: [spec/v1/chain.md](../spec/v1/chain.md). |
 | `GET /v1/devices/{id}/keys` | A device's public keys, as they appear in the chain |
 | `POST /v1/recovery/challenge`, `POST /v1/recovery/bundle` | Fetch the wrapped bundle by signing with the recovery key |
-| `PUT /v1/recovery/bundle` | Replace the wrapped bundle (new recovery key, new epoch) |
+| `PUT /v1/recovery/bundle` | Replace the wrapped bundle and the recovery public key, when the recovery key is replaced. A new AIK or epoch replaces the bundle through `POST /v1/chain` instead, in the same transaction as its link. |
 
 ### Pairing mailboxes
-Unauthenticated by design, because the new device has no account yet. Each mailbox has a random id, a 10-minute life, a limit of two participants and a few kilobytes of messages, and is destroyed when the pairing ends.
+Unauthenticated by design, because the new device has no account yet. Each mailbox has a random id, a 10-minute life, a limit of two participants and a few kilobytes of messages, and is destroyed when the pairing ends. The server only relays: the pairing secret in the QR code (after `#`) and the pairing key never reach it, and the devices authenticate everything they post to each other ([security.md, section 5](security.md#5-pairing-a-device)).
 
 | Method and path | Purpose |
 |---|---|

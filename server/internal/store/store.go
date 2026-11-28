@@ -153,7 +153,13 @@ type queries interface {
 
 	insertAccount(ctx context.Context, id, aik, recoveryPublic, recoveryBundle, head []byte, createdMs int64) error
 	getAccount(ctx context.Context, id []byte, lock bool) (accountRow, error)
-	updateAccountHead(ctx context.Context, id []byte, oldSeq, newSeq int64, newHash []byte, newEpoch int64) (int64, error)
+	updateAccountHead(ctx context.Context, id []byte, oldSeq, newSeq int64, newHash []byte, newEpoch int64, newAIK []byte) (int64, error)
+	updateRecoveryBundle(ctx context.Context, id, bundle []byte) (int64, error)
+	getRecoveryBundle(ctx context.Context, id []byte) ([]byte, error)
+
+	insertAccountKey(ctx context.Context, accountID []byte, fromSeq int64, aik []byte) error
+	countAccountKeysWithAIK(ctx context.Context, accountID, aik []byte) (int64, error)
+	getSignerAIK(ctx context.Context, accountID []byte, seq int64) ([]byte, error)
 
 	insertChainLink(ctx context.Context, accountID []byte, seq int64, hash, payload, signature []byte, receivedMs int64) error
 	getLinkHash(ctx context.Context, accountID []byte, seq int64) ([]byte, error)
@@ -295,6 +301,9 @@ func (d *DB) CreateAccount(ctx context.Context, a NewAccount) error {
 		if err := q.insertChainLink(ctx, g.AccountID[:], 0, g.Hash[:], g.Payload, g.Signature, a.NowMs); err != nil {
 			return err
 		}
+		if err := q.insertAccountKey(ctx, g.AccountID[:], 0, g.AIK); err != nil {
+			return err
+		}
 		err = q.insertDevice(ctx, g.Device.ID[:], g.AccountID[:], g.Device.DSK, g.Device.DXK, 0, a.NowMs)
 		if d.b.isUnique(err) {
 			return ErrConflict
@@ -310,6 +319,12 @@ func (d *DB) Account(ctx context.Context, id ids.ID) (Account, error) {
 		return Account{}, err
 	}
 	return toAccount(r)
+}
+
+// RecoveryBundle returns an account's wrapped recovery bundle, as last
+// replaced.
+func (d *DB) RecoveryBundle(ctx context.Context, id ids.ID) ([]byte, error) {
+	return d.b.q().getRecoveryBundle(ctx, id[:])
 }
 
 // Device returns a device.
@@ -368,8 +383,13 @@ type VerifyFunc func(ctx context.Context, head chain.Head, plan string, led chai
 // still exists and has not expired, checks that the submitting device is
 // still active in the account, calls verify with the locked head, and writes
 // the accepted link and its effects. A removal deletes the removed device's
-// sessions in the same transaction.
-func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessionHash []byte, nowMs int64, verify VerifyFunc) (*chain.Result, error) {
+// sessions and puts the new AIK in force in the same transaction.
+//
+// recoveryBundle, when not empty, replaces the account's wrapped recovery
+// bundle in the same transaction. Only a link that changes the secrets the
+// bundle holds (chain.ChangesSecrets) may carry one; verify enforces which
+// links must.
+func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessionHash []byte, nowMs int64, recoveryBundle []byte, verify VerifyFunc) (*chain.Result, error) {
 	var res *chain.Result
 	err := d.b.writeTx(ctx, func(q queries) error {
 		ar, err := q.getAccount(ctx, accountID[:], true)
@@ -407,7 +427,7 @@ func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessio
 		if dev.Removed || dev.AccountID != accountID {
 			return ErrDeviceRemoved
 		}
-		head := chain.Head{AccountID: accountID, Seq: acct.ChainSeq, Hash: acct.Head, AIK: acct.AIK, Epoch: acct.Epoch}
+		head := chain.Head{AccountID: accountID, Seq: acct.ChainSeq, Hash: acct.Head, AIK: acct.AIK, Epoch: acct.Epoch, Submitter: submitter}
 		res, err = verify(ctx, head, acct.Plan, &txLedger{q: q, account: accountID})
 		if err != nil {
 			return err
@@ -447,6 +467,35 @@ func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessio
 			if err := q.deleteDeviceSessions(ctx, l.TargetDevice[:]); err != nil {
 				return err
 			}
+			// Every link after this one is signed by the new AIK. The
+			// unique key on (account, aik) is the backstop for the
+			// verifier's refusal of a key used before.
+			if seq == math.MaxInt64 {
+				return ErrConflict
+			}
+			err = q.insertAccountKey(ctx, accountID[:], seq+1, l.NewAIK)
+			if d.b.isUnique(err) {
+				return ErrConflict
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if len(recoveryBundle) > 0 {
+			if !chain.ChangesSecrets(l.Kind) {
+				return ErrConflict
+			}
+			n, err := q.updateRecoveryBundle(ctx, accountID[:], recoveryBundle)
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrConflict
+			}
+		}
+		aik := acct.AIK
+		if l.NewAIK != nil {
+			aik = l.NewAIK
 		}
 		epoch := acct.Epoch
 		if l.NewEpoch != 0 {
@@ -456,7 +505,7 @@ func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessio
 		if err != nil {
 			return err
 		}
-		n, err := q.updateAccountHead(ctx, accountID[:], int64(acct.ChainSeq), seq, l.Hash[:], newEpoch)
+		n, err := q.updateAccountHead(ctx, accountID[:], int64(acct.ChainSeq), seq, l.Hash[:], newEpoch, aik)
 		if err != nil {
 			return err
 		}
@@ -522,6 +571,26 @@ func (l *txLedger) LinkHash(ctx context.Context, seq uint64) (chain.Hash, bool, 
 	}
 	copy(h[:], b)
 	return h, true, nil
+}
+
+func (l *txLedger) AIKUsed(ctx context.Context, aik []byte) (bool, error) {
+	n, err := l.q.countAccountKeysWithAIK(ctx, l.account[:], aik)
+	return n > 0, err
+}
+
+func (l *txLedger) SignerAIK(ctx context.Context, seq uint64) ([]byte, bool, error) {
+	s, err := toInt64(seq)
+	if err != nil {
+		return nil, false, nil
+	}
+	aik, err := l.q.getSignerAIK(ctx, l.account[:], s)
+	if errors.Is(err, ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return aik, true, nil
 }
 
 // CreateSession records a used challenge and a new session in one

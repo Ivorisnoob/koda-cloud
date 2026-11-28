@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countAccountKeysWithAIK = `-- name: CountAccountKeysWithAIK :one
+SELECT COUNT(*) FROM account_keys WHERE account_id = $1 AND aik_public = $2
+`
+
+type CountAccountKeysWithAIKParams struct {
+	AccountID []byte
+	AikPublic []byte
+}
+
+func (q *Queries) CountAccountKeysWithAIK(ctx context.Context, arg CountAccountKeysWithAIKParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAccountKeysWithAIK, arg.AccountID, arg.AikPublic)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countDevicesWithDSK = `-- name: CountDevicesWithDSK :one
 SELECT COUNT(*) FROM devices WHERE dsk_public = $1
 `
@@ -151,6 +167,17 @@ func (q *Queries) GetLinkHash(ctx context.Context, arg GetLinkHashParams) ([]byt
 	return link_hash, err
 }
 
+const getRecoveryBundle = `-- name: GetRecoveryBundle :one
+SELECT recovery_bundle FROM accounts WHERE id = $1
+`
+
+func (q *Queries) GetRecoveryBundle(ctx context.Context, id []byte) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getRecoveryBundle, id)
+	var recovery_bundle []byte
+	err := row.Scan(&recovery_bundle)
+	return recovery_bundle, err
+}
+
 const getRegistrationCode = `-- name: GetRegistrationCode :one
 SELECT code_hash FROM registration_codes
 WHERE code_hash = $1 AND used_ms IS NULL AND expires_ms > $2
@@ -206,6 +233,26 @@ func (q *Queries) GetSession(ctx context.Context, tokenHash []byte) (GetSessionR
 	return i, err
 }
 
+const getSignerAIK = `-- name: GetSignerAIK :one
+SELECT aik_public FROM account_keys
+WHERE account_id = $1 AND from_seq <= $2
+ORDER BY from_seq DESC
+LIMIT 1
+`
+
+type GetSignerAIKParams struct {
+	AccountID []byte
+	Seq       int64
+}
+
+// The AIK that signed the link at seq: the newest one in force by then.
+func (q *Queries) GetSignerAIK(ctx context.Context, arg GetSignerAIKParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getSignerAIK, arg.AccountID, arg.Seq)
+	var aik_public []byte
+	err := row.Scan(&aik_public)
+	return aik_public, err
+}
+
 const insertAccount = `-- name: InsertAccount :exec
 INSERT INTO accounts (id, created_ms, plan, aik_public, recovery_public, recovery_bundle, chain_seq, chain_head_hash, epoch)
 VALUES ($1, $2, NULL, $3, $4, $5, 0, $6, 0)
@@ -229,6 +276,22 @@ func (q *Queries) InsertAccount(ctx context.Context, arg InsertAccountParams) er
 		arg.RecoveryBundle,
 		arg.ChainHeadHash,
 	)
+	return err
+}
+
+const insertAccountKey = `-- name: InsertAccountKey :exec
+INSERT INTO account_keys (account_id, from_seq, aik_public)
+VALUES ($1, $2, $3)
+`
+
+type InsertAccountKeyParams struct {
+	AccountID []byte
+	FromSeq   int64
+	AikPublic []byte
+}
+
+func (q *Queries) InsertAccountKey(ctx context.Context, arg InsertAccountKeyParams) error {
+	_, err := q.db.Exec(ctx, insertAccountKey, arg.AccountID, arg.FromSeq, arg.AikPublic)
 	return err
 }
 
@@ -543,14 +606,16 @@ func (q *Queries) TouchDevice(ctx context.Context, arg TouchDeviceParams) error 
 }
 
 const updateAccountHead = `-- name: UpdateAccountHead :execrows
-UPDATE accounts SET chain_seq = $1, chain_head_hash = $2, epoch = $3
-WHERE id = $4 AND chain_seq = $5
+UPDATE accounts SET chain_seq = $1, chain_head_hash = $2, epoch = $3,
+    aik_public = $4
+WHERE id = $5 AND chain_seq = $6
 `
 
 type UpdateAccountHeadParams struct {
 	NewSeq   int64
 	NewHash  []byte
 	NewEpoch int64
+	NewAik   []byte
 	ID       []byte
 	OldSeq   int64
 }
@@ -560,9 +625,29 @@ func (q *Queries) UpdateAccountHead(ctx context.Context, arg UpdateAccountHeadPa
 		arg.NewSeq,
 		arg.NewHash,
 		arg.NewEpoch,
+		arg.NewAik,
 		arg.ID,
 		arg.OldSeq,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateRecoveryBundle = `-- name: UpdateRecoveryBundle :execrows
+UPDATE accounts SET recovery_bundle = $1 WHERE id = $2
+`
+
+type UpdateRecoveryBundleParams struct {
+	RecoveryBundle []byte
+	ID             []byte
+}
+
+// Replaces the wrapped recovery bundle; done in the transaction that stores a
+// link changing the secrets it holds.
+func (q *Queries) UpdateRecoveryBundle(ctx context.Context, arg UpdateRecoveryBundleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateRecoveryBundle, arg.RecoveryBundle, arg.ID)
 	if err != nil {
 		return 0, err
 	}

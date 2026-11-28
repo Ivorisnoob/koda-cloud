@@ -33,7 +33,7 @@ const (
 	maxBodyDefault = 1 << 20
 	maxBodyAccount = 80 << 10 // wrapped bundle (64 KB) + genesis (8 KB) + framing
 	maxBodyAuth    = 1 << 10
-	maxBodyChain   = 16 << 10
+	maxBodyChain   = 80 << 10 // re-sealed recovery bundle (64 KB) + link (8 KB) + framing
 )
 
 // handlerTimeout bounds every handler, inside the server's write timeout.

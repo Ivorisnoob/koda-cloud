@@ -15,7 +15,10 @@ Anything signed travels as the exact bytes that were signed (`bytes signed_paylo
 3. checks the bytes against the strict rules below,
 4. decodes them.
 
-Nothing is ever re-encoded to be verified or compared. The one exception to the order is a genesis link, whose verifying key (the AIK) is inside it: it is checked strictly and decoded first, and nothing in it is acted on until its signature verifies.
+Nothing is ever re-encoded to be verified or compared. There are two exceptions to the order:
+
+- A genesis link's verifying key (the AIK) is inside it. It is checked strictly and decoded first, and nothing in it is acted on until its signature verifies.
+- A link that does not verify under the AIK in force may be a retry of one signed before a hand-over. The server decodes it strictly only to learn its `seq`, then verifies it under the AIK in force at that `seq` ([chain.md](chain.md#appending)), and acts on nothing else in it.
 
 ### Strict rules
 

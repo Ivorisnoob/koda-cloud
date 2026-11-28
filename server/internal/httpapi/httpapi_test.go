@@ -244,7 +244,12 @@ func TestFullFlow(t *testing.T) {
 	want(t, e.call("GET", "/v1/chain?after=18446744073709551615", tok2, nil, &ch), 200, "")
 
 	// The second device removes the first.
-	want(t, e.call("POST", "/v1/chain", tok2, &cloudv1.AppendChainRequest{Link: acct.Remove(first)}, &ap), 200, "")
+	// It must send the re-sealed recovery bundle with the removal.
+	saved := *acct
+	want(t, e.call("POST", "/v1/chain", tok2, &cloudv1.AppendChainRequest{Link: acct.Remove(first)}, nil), 400, apierr.Malformed)
+	*acct = saved
+	rm := acct.Remove(first)
+	want(t, e.call("POST", "/v1/chain", tok2, &cloudv1.AppendChainRequest{Link: rm, WrappedRecoveryBundle: chaintest.Bundle(rm)}, &ap), 200, "")
 	want(t, e.call("GET", "/v1/account", tok1, nil, nil), 401, apierr.SessionExpired)
 	_, r = e.login(acct, first)
 	want(t, r, 401, apierr.DeviceRemoved)
@@ -274,20 +279,29 @@ func TestChainAdversarial(t *testing.T) {
 
 	// An identical retry succeeds without a second effect.
 	l := acct.Rotate()
-	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: l}, nil), 200, "")
-	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: l}, nil), 200, "")
+	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: l, WrappedRecoveryBundle: chaintest.Bundle(l)}, nil), 200, "")
+	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: l, WrappedRecoveryBundle: chaintest.Bundle(l)}, nil), 200, "")
 	var info cloudv1.AccountInfo
 	e.call("GET", "/v1/account", tok, nil, &info)
 	if info.Epoch != 1 || info.HeadSeq != 1 {
 		t.Fatalf("retry repeated its effect: epoch %d head %d", info.Epoch, info.HeadSeq)
 	}
 
+	// A bundle travels only with a link that changes the secrets, and is
+	// bounded.
+	saved := *acct
+	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: acct.Add(chaintest.NewDevice("adv/b")), WrappedRecoveryBundle: []byte("b")}, nil), 400, apierr.Malformed)
+	*acct = saved
+	big := acct.Rotate()
+	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: big, WrappedRecoveryBundle: make([]byte, maxRecoveryBundle+1)}, nil), 400, apierr.Malformed)
+	*acct = saved
+
 	// The device limit.
 	for i := range 2 {
 		d := chaintest.NewDevice("adv/extra" + string(rune('a'+i)))
 		want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: acct.Add(d)}, nil), 200, "")
 	}
-	saved := *acct
+	saved = *acct
 	r := e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: acct.Add(chaintest.NewDevice("adv/fourth"))}, nil)
 	want(t, r, 403, apierr.LimitReached)
 	var eb errorBody

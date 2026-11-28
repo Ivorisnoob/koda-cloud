@@ -171,8 +171,30 @@ func (s sqliteQueries) getAccount(ctx context.Context, id []byte, lock bool) (ac
 	return accountRow{r.ID, r.CreatedMs, r.Plan.String, r.AikPublic, r.ChainSeq, r.ChainHeadHash, r.Epoch, r.BlobBytes}, nil
 }
 
-func (s sqliteQueries) updateAccountHead(ctx context.Context, id []byte, oldSeq, newSeq int64, newHash []byte, newEpoch int64) (int64, error) {
-	return s.q.UpdateAccountHead(ctx, sqlitedb.UpdateAccountHeadParams{NewSeq: newSeq, NewHash: newHash, NewEpoch: newEpoch, ID: id, OldSeq: oldSeq})
+func (s sqliteQueries) updateAccountHead(ctx context.Context, id []byte, oldSeq, newSeq int64, newHash []byte, newEpoch int64, newAIK []byte) (int64, error) {
+	return s.q.UpdateAccountHead(ctx, sqlitedb.UpdateAccountHeadParams{NewSeq: newSeq, NewHash: newHash, NewEpoch: newEpoch, NewAik: newAIK, ID: id, OldSeq: oldSeq})
+}
+
+func (s sqliteQueries) updateRecoveryBundle(ctx context.Context, id, bundle []byte) (int64, error) {
+	return s.q.UpdateRecoveryBundle(ctx, sqlitedb.UpdateRecoveryBundleParams{RecoveryBundle: bundle, ID: id})
+}
+
+func (s sqliteQueries) getRecoveryBundle(ctx context.Context, id []byte) ([]byte, error) {
+	v, err := s.q.GetRecoveryBundle(ctx, id)
+	return v, notFound(err)
+}
+
+func (s sqliteQueries) insertAccountKey(ctx context.Context, accountID []byte, fromSeq int64, aik []byte) error {
+	return s.q.InsertAccountKey(ctx, sqlitedb.InsertAccountKeyParams{AccountID: accountID, FromSeq: fromSeq, AikPublic: aik})
+}
+
+func (s sqliteQueries) countAccountKeysWithAIK(ctx context.Context, accountID, aik []byte) (int64, error) {
+	return s.q.CountAccountKeysWithAIK(ctx, sqlitedb.CountAccountKeysWithAIKParams{AccountID: accountID, AikPublic: aik})
+}
+
+func (s sqliteQueries) getSignerAIK(ctx context.Context, accountID []byte, seq int64) ([]byte, error) {
+	v, err := s.q.GetSignerAIK(ctx, sqlitedb.GetSignerAIKParams{AccountID: accountID, Seq: seq})
+	return v, notFound(err)
 }
 
 func (s sqliteQueries) insertChainLink(ctx context.Context, accountID []byte, seq int64, hash, payload, signature []byte, receivedMs int64) error {
