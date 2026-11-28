@@ -239,16 +239,19 @@ func janitor(ctx context.Context, db *store.DB, lim *limits.Set, syncLog *syncst
 			lim.Sweep(now)
 			cctx, cancel := context.WithTimeout(ctx, time.Minute)
 			s, c, err := db.DeleteExpired(cctx, now.UnixMilli())
-			var m int64
+			var m, g int64
 			if err == nil {
 				m, err = db.DeleteExpiredMailboxes(cctx, now.UnixMilli())
+			}
+			if err == nil {
+				g, err = db.DeleteExpiredRecoveryGrants(cctx, now.UnixMilli())
 			}
 			cancel()
 			if err != nil {
 				slog.Warn("janitor", "error", err.Error())
 				continue
 			}
-			slog.Debug("janitor", "sessions", s, "challenges", c, "mailboxes", m)
+			slog.Debug("janitor", "sessions", s, "challenges", c, "mailboxes", m, "recovery_grants", g)
 			// Compaction takes as long as it takes, under its own deadline.
 			cctx, cancel = context.WithTimeout(ctx, janitorInterval/2)
 			comp, err := syncLog.CompactAll(cctx, now)

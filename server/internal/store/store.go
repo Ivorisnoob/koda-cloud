@@ -226,6 +226,15 @@ type queries interface {
 	sumOpBytesUpTo(ctx context.Context, accountID, deviceID []byte, collection string, maxSeq int64) (int64, error)
 	deleteOpsUpTo(ctx context.Context, accountID, deviceID []byte, collection string, maxSeq int64) (int64, error)
 	listAccountIDs(ctx context.Context, after []byte, maxRows int32) ([][]byte, error)
+
+	getAccountIDByRecoveryPublic(ctx context.Context, recoveryPublic []byte) ([]byte, error)
+	getRecoveryPublic(ctx context.Context, accountID []byte) ([]byte, error)
+	replaceRecovery(ctx context.Context, accountID, oldPublic, newPublic, bundle []byte) (int64, error)
+	insertRecoveryGrant(ctx context.Context, tokenHash, accountID []byte, createdMs, expiresMs int64) error
+	getRecoveryGrant(ctx context.Context, tokenHash []byte) (recoveryGrantRow, error)
+	deleteRecoveryGrant(ctx context.Context, tokenHash []byte) (int64, error)
+	deleteExpiredRecoveryGrants(ctx context.Context, nowMs int64) (int64, error)
+	deleteAccount(ctx context.Context, accountID []byte) (int64, error)
 }
 
 // rollbackTimeout bounds the rollback of a failed or panicking transaction,
@@ -332,6 +341,11 @@ func (d *DB) CreateAccount(ctx context.Context, a NewAccount) error {
 			if n != 1 {
 				return ErrBadCode
 			}
+		}
+		if _, err := q.getAccountIDByRecoveryPublic(ctx, a.RecoveryPublic); err == nil {
+			return ErrRecoveryInUse
+		} else if !errors.Is(err, ErrNotFound) {
+			return err
 		}
 		err := q.insertAccount(ctx, g.AccountID[:], g.AIK, a.RecoveryPublic, a.RecoveryBundle, g.Hash[:], a.NowMs)
 		if d.b.isUnique(err) {
@@ -453,89 +467,99 @@ func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessio
 		if res.Duplicate {
 			return nil
 		}
-		l := res.Link
-		seq, err := toInt64(l.Seq)
-		if err != nil {
-			return err
-		}
-		err = q.insertChainLink(ctx, accountID[:], seq, l.Hash[:], l.Payload, l.Signature, nowMs)
+		return d.storeLink(ctx, q, accountID, acct, res.Link, nowMs, recoveryBundle)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// storeLink writes an accepted link and its effects, inside the transaction
+// that verified it under the account's lock: a new device, a removal with its
+// sessions and the new AIK, a replaced recovery bundle, and the new head.
+//
+// recoveryBundle, when not empty, replaces the account's wrapped recovery
+// bundle. Only a link that changes the secrets the bundle holds
+// (chain.ChangesSecrets) may carry one.
+func (d *DB) storeLink(ctx context.Context, q queries, accountID ids.ID, acct Account, l *chain.Link, nowMs int64, recoveryBundle []byte) error {
+	seq, err := toInt64(l.Seq)
+	if err != nil {
+		return err
+	}
+	err = q.insertChainLink(ctx, accountID[:], seq, l.Hash[:], l.Payload, l.Signature, nowMs)
+	if d.b.isUnique(err) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	switch l.Kind {
+	case chain.KindAddDevice:
+		err := q.insertDevice(ctx, l.Device.ID[:], accountID[:], l.Device.DSK, l.Device.DXK, seq, nowMs)
 		if d.b.isUnique(err) {
 			return ErrConflict
 		}
 		if err != nil {
 			return err
 		}
-		switch l.Kind {
-		case chain.KindAddDevice:
-			err := q.insertDevice(ctx, l.Device.ID[:], accountID[:], l.Device.DSK, l.Device.DXK, seq, nowMs)
-			if d.b.isUnique(err) {
-				return ErrConflict
-			}
-			if err != nil {
-				return err
-			}
-		case chain.KindRemoveDevice:
-			n, err := q.markDeviceRemoved(ctx, l.TargetDevice[:], accountID[:], seq, nowMs)
-			if err != nil {
-				return err
-			}
-			if n != 1 {
-				return ErrConflict
-			}
-			if err := q.deleteDeviceSessions(ctx, l.TargetDevice[:]); err != nil {
-				return err
-			}
-			// Every link after this one is signed by the new AIK. The
-			// unique key on (account, aik) is the backstop for the
-			// verifier's refusal of a key used before.
-			if seq == math.MaxInt64 {
-				return ErrConflict
-			}
-			err = q.insertAccountKey(ctx, accountID[:], seq+1, l.NewAIK)
-			if d.b.isUnique(err) {
-				return ErrConflict
-			}
-			if err != nil {
-				return err
-			}
-		}
-		if len(recoveryBundle) > 0 {
-			if !chain.ChangesSecrets(l.Kind) {
-				return ErrConflict
-			}
-			n, err := q.updateRecoveryBundle(ctx, accountID[:], recoveryBundle)
-			if err != nil {
-				return err
-			}
-			if n != 1 {
-				return ErrConflict
-			}
-		}
-		aik := acct.AIK
-		if l.NewAIK != nil {
-			aik = l.NewAIK
-		}
-		epoch := acct.Epoch
-		if l.NewEpoch != 0 {
-			epoch = l.NewEpoch
-		}
-		newEpoch, err := toInt64(epoch)
-		if err != nil {
-			return err
-		}
-		n, err := q.updateAccountHead(ctx, accountID[:], int64(acct.ChainSeq), seq, l.Hash[:], newEpoch, aik)
+	case chain.KindRemoveDevice:
+		n, err := q.markDeviceRemoved(ctx, l.TargetDevice[:], accountID[:], seq, nowMs)
 		if err != nil {
 			return err
 		}
 		if n != 1 {
 			return ErrConflict
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		if err := q.deleteDeviceSessions(ctx, l.TargetDevice[:]); err != nil {
+			return err
+		}
+		// Every link after this one is signed by the new AIK. The
+		// unique key on (account, aik) is the backstop for the
+		// verifier's refusal of a key used before.
+		if seq == math.MaxInt64 {
+			return ErrConflict
+		}
+		err = q.insertAccountKey(ctx, accountID[:], seq+1, l.NewAIK)
+		if d.b.isUnique(err) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
 	}
-	return res, nil
+	if len(recoveryBundle) > 0 {
+		if !chain.ChangesSecrets(l.Kind) {
+			return ErrConflict
+		}
+		n, err := q.updateRecoveryBundle(ctx, accountID[:], recoveryBundle)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+	}
+	aik := acct.AIK
+	if l.NewAIK != nil {
+		aik = l.NewAIK
+	}
+	epoch := acct.Epoch
+	if l.NewEpoch != 0 {
+		epoch = l.NewEpoch
+	}
+	newEpoch, err := toInt64(epoch)
+	if err != nil {
+		return err
+	}
+	n, err := q.updateAccountHead(ctx, accountID[:], int64(acct.ChainSeq), seq, l.Hash[:], newEpoch, aik)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	return nil
 }
 
 // checkSubmitter runs inside a transaction that holds the account's lock. A

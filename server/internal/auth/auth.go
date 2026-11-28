@@ -56,6 +56,11 @@ const (
 // has its own signing context, so a signature for one is useless for another.
 const (
 	PurposeSession byte = 1
+	// PurposeRecovery tickets are bound to a recovery public key, not a
+	// device (spec/v1/recovery.md).
+	PurposeRecovery byte = 2
+	// PurposeDelete tickets confirm an account's deletion.
+	PurposeDelete byte = 3
 )
 
 // ServerID is SHA-256("koda-cloud/v1/server-id" || 0x00 || origin), where

@@ -164,11 +164,17 @@ func want(t testing.TB, r resp, code int, ec apierr.Code) {
 	}
 }
 
+// recoveryKeyFor is the recovery signing key of a test account: recovery
+// keys are unique per account.
+func recoveryKeyFor(acct *chaintest.Account) ed25519.PrivateKey {
+	return chaintest.Ed25519Key("recovery/" + acct.ID.String())
+}
+
 func createReq(acct *chaintest.Account, g *cloudv1.ChainLink) *cloudv1.CreateAccountRequest {
 	req := &cloudv1.CreateAccountRequest{
 		AccountId:             acct.ID.Bytes(),
 		Genesis:               g,
-		RecoveryPublicKey:     chaintest.Ed25519Key("recovery").Public().(ed25519.PublicKey),
+		RecoveryPublicKey:     recoveryKeyFor(acct).Public().(ed25519.PublicKey),
 		WrappedRecoveryBundle: []byte("wrapped bundle"),
 	}
 	signRegistration(acct, req)
@@ -568,6 +574,8 @@ func FuzzRequests(f *testing.F) {
 	var mb cloudv1.OpenPairingResponse
 	want(f, e.call("POST", "/v1/pairing", "", nil, &mb), 201, "")
 	msgs := mailboxPath(mb.MailboxId, "/messages")
+	rec, _ := e.recover(recoveryKeyFor(acct))
+	grantTok := rec.Token
 	var snap cloudv1.CreateSnapshotResponse
 	want(f, e.call("POST", "/v1/sync/snapshots", tok, &cloudv1.CreateSnapshotRequest{Collection: "likes", Size: 64, Parts: 1}, &snap), 201, "")
 	routes := []struct {
@@ -587,6 +595,11 @@ func FuzzRequests(f *testing.F) {
 		{"POST", "/v1/sync/ack", tok},
 		{"POST", "/v1/sync/snapshots", tok},
 		{"PUT", partPath(snap.SnapshotId, 1), tok},
+		{"POST", "/v1/recovery/challenge", ""},
+		{"POST", "/v1/recovery/bundle", ""},
+		{"PUT", "/v1/recovery/bundle", tok},
+		{"POST", "/v1/recovery/device", grantTok},
+		{"DELETE", "/v1/account", tok},
 	}
 	seed, _ := proto.Marshal(&cloudv1.AppendChainRequest{Link: acct.Rotate()})
 	f.Add(uint8(3), seed)

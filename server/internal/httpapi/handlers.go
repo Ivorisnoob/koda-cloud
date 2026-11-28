@@ -95,6 +95,8 @@ func (a *api) createAccount(r *http.Request, body []byte) (proto.Message, int, e
 	switch {
 	case errors.Is(err, store.ErrAccountExists):
 		return nil, 0, apierr.New(apierr.AccountExists, "")
+	case errors.Is(err, store.ErrRecoveryInUse):
+		return nil, 0, apierr.New(apierr.AccountExists, "recovery key in use")
 	case errors.Is(err, store.ErrConflict):
 		return nil, 0, apierr.New(apierr.ChainConflict, "device id or key in use")
 	case errors.Is(err, store.ErrBadCode):
@@ -153,7 +155,12 @@ func parseSeq(s string) (uint64, bool) {
 
 // GET /v1/chain?after=<seq>
 func (a *api) getChain(r *http.Request, _ []byte) (proto.Message, int, error) {
-	s := sessionOf(r.Context())
+	return a.chainPage(r, sessionOf(r.Context()).AccountID)
+}
+
+// chainPage answers a chain read for an account: GET /v1/chain, and
+// GET /v1/recovery/chain for a recovering device.
+func (a *api) chainPage(r *http.Request, accountID ids.ID) (proto.Message, int, error) {
 	// ParseQuery, not URL.Query: a malformed query is an error, never
 	// silently "no after" (which would mean "from genesis").
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -175,13 +182,13 @@ func (a *api) getChain(r *http.Request, _ []byte) (proto.Message, int, error) {
 			from = after + 1
 		}
 	}
-	acct, err := a.DB.Account(r.Context(), s.AccountID)
+	acct, err := a.DB.Account(r.Context(), accountID)
 	if err != nil {
 		return nil, 0, err
 	}
 	// Page only up to the head just read, so the page never runs past the
 	// head_seq it reports.
-	links, err := a.DB.Links(r.Context(), s.AccountID, from, acct.ChainSeq, chainPageLinks+1)
+	links, err := a.DB.Links(r.Context(), accountID, from, acct.ChainSeq, chainPageLinks+1)
 	if err != nil {
 		return nil, 0, err
 	}

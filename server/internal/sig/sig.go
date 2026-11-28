@@ -35,6 +35,12 @@ const (
 	// hand-over statement (spec/v1/chain.md).
 	ContextAIKHandover   = "koda-cloud/v1/aik-handover"
 	ContextAIKPossession = "koda-cloud/v1/aik-possession"
+	// Recovery and account deletion (spec/v1/recovery.md): the recovery
+	// signing key answering a recovery challenge, the AIK authorizing a new
+	// recovery key, and a device's DSK confirming its account's deletion.
+	ContextRecoverySession = "koda-cloud/v1/recovery-session"
+	ContextRecoveryReplace = "koda-cloud/v1/recovery-replace"
+	ContextAccountDelete   = "koda-cloud/v1/account-delete"
 )
 
 // Sizes.

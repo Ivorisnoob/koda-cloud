@@ -20,11 +20,14 @@ where `context` is an ASCII string from the table. Because every context is foll
 | `koda-cloud/v1/registration` | AIK | `server_id (32) \|\| genesis link hash (32) \|\| recovery_public_key (32) \|\| SHA-256(wrapped_recovery_bundle) (32)` | [auth.md](auth.md#registration) |
 | `koda-cloud/v1/aik-handover` | outgoing AIK | a removal's hand-over statement | [chain.md](chain.md) |
 | `koda-cloud/v1/aik-possession` | new AIK | the same hand-over statement | [chain.md](chain.md) |
+| `koda-cloud/v1/recovery-session` | RSK | `server_id (32) \|\| recovery_public_key (32) \|\| nonce (32)` | [recovery.md](recovery.md) |
+| `koda-cloud/v1/recovery-replace` | AIK in force | `server_id (32) \|\| account_id (16) \|\| current recovery key (32) \|\| new recovery key (32) \|\| SHA-256(new bundle) (32)` | [recovery.md](recovery.md) |
+| `koda-cloud/v1/account-delete` | DSK | `server_id (32) \|\| account_id (16) \|\| device_id (16) \|\| nonce (32)` | [recovery.md](recovery.md) |
 | `koda-cloud/v1/recovery-bundle` | AIK in force | the bundle's contents, account id and chain head, inside the sealed bundle (the server never sees it) | security.md section 10 |
 
 Pairing adds no signature context: the new device's binding is the `device-binding` signature above. Its tags and derivations have contexts of their own, listed in [pairing.md](pairing.md#the-exchange).
 
-New purposes get new contexts. Account deletion and recovery, when they are specified, each get their own.
+New purposes get new contexts.
 
 ## Ed25519 public keys
 

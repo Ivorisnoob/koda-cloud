@@ -32,7 +32,7 @@ Cryptographic details - keys, envelopes, pairing, the device chain - are in [sec
 
 ## 2. HTTP API
 
-All endpoints except health, challenge, account creation and pairing require `Authorization: Bearer <session token>`. Pairing mailbox calls carry a participant token in the same header instead.
+All endpoints except health, challenge, account creation, recovery and pairing require `Authorization: Bearer <session token>`. Pairing mailbox calls carry a participant token in the same header instead.
 
 ### Health
 | Method and path | Purpose |
@@ -52,12 +52,14 @@ All endpoints except health, challenge, account creation and pairing require `Au
 |---|---|
 | `POST /v1/accounts` | Create: account id, chain genesis link, wrapped recovery bundle, recovery public key, an AIK signature binding those and this server's identity, and a registration code when the server's registration is `invite`. Rate limited per IP. |
 | `GET /v1/account` | The account's limits and current usage |
-| `DELETE /v1/account` | Delete everything, now. Requires a fresh challenge signed by the device. |
+| `POST /v1/account/delete-challenge` | A challenge for deleting the account, for the session's device |
+| `DELETE /v1/account` | Delete everything, now. Requires the session and that challenge signed by the device's DSK. Rules: [spec/v1/recovery.md](../spec/v1/recovery.md). |
 | `GET /v1/chain?after=<seq>` | Device chain links after a sequence number, paged |
 | `POST /v1/chain` | Append a signed link. The server checks the signature against the AIK in force (`bad_signature`), the encoding (`malformed`), the sequence, the previous hash and the link's meaning (`chain_conflict`), and the device limit (`limit_reached`). A removal hands the account over to a new AIK, and a device cannot submit its own removal. A removal or epoch rotation carries the re-sealed recovery bundle in the same request (`malformed` without it, or with one on any other link). An identical retry succeeds without a second effect, even one signed by an AIK since handed over. Rules: [spec/v1/chain.md](../spec/v1/chain.md). |
 | `GET /v1/devices/{id}/keys` | A device's public keys, as they appear in the chain |
-| `POST /v1/recovery/challenge`, `POST /v1/recovery/bundle` | Fetch the wrapped bundle by signing with the recovery key |
-| `PUT /v1/recovery/bundle` | Replace the wrapped bundle and the recovery public key, when the recovery key is replaced. A new AIK or epoch replaces the bundle through `POST /v1/chain` instead, in the same transaction as its link. |
+| `POST /v1/recovery/challenge`, `POST /v1/recovery/bundle` | Fetch the wrapped bundle by signing a challenge with the recovery key; earns a 10-minute recovery grant |
+| `GET /v1/recovery/chain`, `POST /v1/recovery/device` | With the grant: read the chain, and add the recovering device with one `add_device` link, past the device limit |
+| `PUT /v1/recovery/bundle` | Replace the wrapped bundle and the recovery public key, when the recovery key is replaced; signed by the AIK, naming the key it replaces. A new AIK or epoch replaces the bundle through `POST /v1/chain` instead, in the same transaction as its link. Rules: [spec/v1/recovery.md](../spec/v1/recovery.md). |
 
 ### Pairing mailboxes
 No session, by design, because the new device has no account yet; each participant gets its own participant token when it opens or joins, and every later call carries it. Each mailbox has a random id, an 8-character code, a 10-minute life, a limit of two participants and 16 messages (72 KB), and is destroyed when the pairing ends or a third device tries to join. Rules: [spec/v1/pairing.md](../spec/v1/pairing.md). The server only relays: the pairing secret in the QR code (after `#`) and the pairing key never reach it, and the devices authenticate everything they post to each other ([security.md, section 5](security.md#5-pairing-a-device)).

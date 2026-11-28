@@ -101,6 +101,16 @@ func New(d Deps) http.Handler {
 	route("GET", "/v1/account", a.gate(a.authed(a.handle(0, a.getAccount))))
 	route("GET", "/v1/chain", a.gate(a.authed(a.handle(0, a.getChain))))
 	route("POST", "/v1/chain", a.gate(a.authed(a.handle(maxBodyChain, a.appendChain))))
+	route("DELETE", "/v1/account", a.gate(a.authed(a.handle(maxBodyAuth, a.deleteAccount))))
+	route("POST", "/v1/account/delete-challenge", a.gate(a.authed(a.handle(maxBodyAuth, a.deleteChallenge))))
+
+	// Recovery: a device with no account yet proves the recovery key, then
+	// works with the grant it earns.
+	route("POST", "/v1/recovery/challenge", a.gate(a.limitIP(limits.IPAuth, a.handle(maxBodyAuth, a.recoveryChallenge))))
+	route("POST", "/v1/recovery/bundle", a.gate(a.limitIP(limits.IPAuth, a.limitGlobal(limits.ServerAuth, a.handle(maxBodyAuth, a.recoveryBundle)))))
+	route("PUT", "/v1/recovery/bundle", a.gate(a.authed(a.handle(maxBodyAccount, a.replaceRecovery))))
+	route("GET", "/v1/recovery/chain", a.gate(a.granted(a.handle(0, a.recoveryChain))))
+	route("POST", "/v1/recovery/device", a.gate(a.granted(a.handle(maxBodyChain, a.recoveryDevice))))
 
 	route("POST", "/v1/auth/challenge", a.gate(a.limitIP(limits.IPAuth, a.handle(maxBodyAuth, a.challenge))))
 	route("POST", "/v1/auth/session", a.gate(a.limitIP(limits.IPAuth, a.limitGlobal(limits.ServerAuth, a.handle(maxBodyAuth, a.session)))))

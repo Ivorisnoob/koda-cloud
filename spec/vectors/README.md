@@ -36,6 +36,7 @@ Clients may map rejections to their own errors, but must reject every invalid ca
 | `signed_message` | `context \|\| 0x00 \|\| server_id \|\| account_id \|\| device_id \|\| nonce`: exactly what Ed25519 signs |
 | `signature` | Ed25519 over `signed_message` with `dsk_seed` (deterministic) |
 | `token_text`, `token_sha256` | A session token as sent, and the SHA-256 of its 32 decoded bytes |
+| `recovery`, `replace_recovery_key`, `delete_account` | The signatures of spec/v1/recovery.md: `context`, `signer_seed`, `signer_public`, `fields` (each part of the message, by the name the spec gives it), `signed_message` (context included) and `signature` |
 | `registration` | `context`, `aik_seed`, `aik_public`, `genesis_link_hash`, `recovery_public_key`, `wrapped_recovery_bundle`, `signed_message` (context included, over the same `server_id`) and `signature`: the registration signature of spec/v1/auth.md |
 
 ## v1/pairing.json

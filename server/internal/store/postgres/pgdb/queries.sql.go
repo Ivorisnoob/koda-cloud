@@ -126,6 +126,20 @@ func (q *Queries) CountSenderMessages(ctx context.Context, arg CountSenderMessag
 	return count, err
 }
 
+const deleteAccount = `-- name: DeleteAccount :execrows
+DELETE FROM accounts WHERE id = $1
+`
+
+// Everything of an account goes with it: every table that holds account data
+// references accounts, directly or through devices, with ON DELETE CASCADE.
+func (q *Queries) DeleteAccount(ctx context.Context, id []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAccount, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteDeviceSessions = `-- name: DeleteDeviceSessions :exec
 DELETE FROM sessions WHERE device_id = $1
 `
@@ -153,6 +167,18 @@ DELETE FROM pairing_mailboxes WHERE expires_ms <= $1
 
 func (q *Queries) DeleteExpiredMailboxes(ctx context.Context, nowMs int64) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredMailboxes, nowMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredRecoveryGrants = `-- name: DeleteExpiredRecoveryGrants :execrows
+DELETE FROM recovery_grants WHERE expires_ms <= $1
+`
+
+func (q *Queries) DeleteExpiredRecoveryGrants(ctx context.Context, nowMs int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredRecoveryGrants, nowMs)
 	if err != nil {
 		return 0, err
 	}
@@ -202,6 +228,18 @@ func (q *Queries) DeleteOpsUpTo(ctx context.Context, arg DeleteOpsUpToParams) (i
 		arg.Collection,
 		arg.MaxSeq,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteRecoveryGrant = `-- name: DeleteRecoveryGrant :execrows
+DELETE FROM recovery_grants WHERE token_hash = $1
+`
+
+func (q *Queries) DeleteRecoveryGrant(ctx context.Context, tokenHash []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRecoveryGrant, tokenHash)
 	if err != nil {
 		return 0, err
 	}
@@ -261,6 +299,19 @@ func (q *Queries) GetAccount(ctx context.Context, id []byte) (GetAccountRow, err
 		&i.SyncBytes,
 	)
 	return i, err
+}
+
+const getAccountIDByRecoveryPublic = `-- name: GetAccountIDByRecoveryPublic :one
+
+SELECT id FROM accounts WHERE recovery_public = $1
+`
+
+// Recovery and account deletion (spec/v1/recovery.md).
+func (q *Queries) GetAccountIDByRecoveryPublic(ctx context.Context, recoveryPublic []byte) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getAccountIDByRecoveryPublic, recoveryPublic)
+	var id []byte
+	err := row.Scan(&id)
+	return id, err
 }
 
 const getDevice = `-- name: GetDevice :one
@@ -425,6 +476,34 @@ func (q *Queries) GetRecoveryBundle(ctx context.Context, id []byte) ([]byte, err
 	var recovery_bundle []byte
 	err := row.Scan(&recovery_bundle)
 	return recovery_bundle, err
+}
+
+const getRecoveryGrant = `-- name: GetRecoveryGrant :one
+SELECT token_hash, account_id, expires_ms FROM recovery_grants WHERE token_hash = $1
+`
+
+type GetRecoveryGrantRow struct {
+	TokenHash []byte
+	AccountID []byte
+	ExpiresMs int64
+}
+
+func (q *Queries) GetRecoveryGrant(ctx context.Context, tokenHash []byte) (GetRecoveryGrantRow, error) {
+	row := q.db.QueryRow(ctx, getRecoveryGrant, tokenHash)
+	var i GetRecoveryGrantRow
+	err := row.Scan(&i.TokenHash, &i.AccountID, &i.ExpiresMs)
+	return i, err
+}
+
+const getRecoveryPublic = `-- name: GetRecoveryPublic :one
+SELECT recovery_public FROM accounts WHERE id = $1
+`
+
+func (q *Queries) GetRecoveryPublic(ctx context.Context, id []byte) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getRecoveryPublic, id)
+	var recovery_public []byte
+	err := row.Scan(&recovery_public)
+	return recovery_public, err
 }
 
 const getRegistrationCode = `-- name: GetRegistrationCode :one
@@ -756,6 +835,28 @@ func (q *Queries) InsertOp(ctx context.Context, arg InsertOpParams) error {
 		arg.Epoch,
 		arg.Ciphertext,
 		arg.ReceivedMs,
+	)
+	return err
+}
+
+const insertRecoveryGrant = `-- name: InsertRecoveryGrant :exec
+INSERT INTO recovery_grants (token_hash, account_id, created_ms, expires_ms)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertRecoveryGrantParams struct {
+	TokenHash []byte
+	AccountID []byte
+	CreatedMs int64
+	ExpiresMs int64
+}
+
+func (q *Queries) InsertRecoveryGrant(ctx context.Context, arg InsertRecoveryGrantParams) error {
+	_, err := q.db.Exec(ctx, insertRecoveryGrant,
+		arg.TokenHash,
+		arg.AccountID,
+		arg.CreatedMs,
+		arg.ExpiresMs,
 	)
 	return err
 }
@@ -1404,6 +1505,32 @@ type RecordMigrationParams struct {
 func (q *Queries) RecordMigration(ctx context.Context, arg RecordMigrationParams) error {
 	_, err := q.db.Exec(ctx, recordMigration, arg.Version, arg.AppliedMs)
 	return err
+}
+
+const replaceRecovery = `-- name: ReplaceRecovery :execrows
+UPDATE accounts SET recovery_public = $1, recovery_bundle = $2
+WHERE id = $3 AND recovery_public = $4
+`
+
+type ReplaceRecoveryParams struct {
+	NewPublic      []byte
+	RecoveryBundle []byte
+	ID             []byte
+	OldPublic      []byte
+}
+
+// Replaces the recovery key and its bundle, only from the key in force.
+func (q *Queries) ReplaceRecovery(ctx context.Context, arg ReplaceRecoveryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, replaceRecovery,
+		arg.NewPublic,
+		arg.RecoveryBundle,
+		arg.ID,
+		arg.OldPublic,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const schemaVersion = `-- name: SchemaVersion :one

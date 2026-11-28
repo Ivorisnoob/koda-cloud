@@ -1,0 +1,70 @@
+// Recovery and account deletion. See spec/v1/recovery.md for the rules and
+// the exact signed messages.
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+import "koda/cloud/v1/chain.proto";
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+// POST /v1/recovery/challenge. Answered with a ChallengeResponse.
+message RecoveryChallengeRequest {
+  // The recovery signing key's public half (RSK), 32 bytes.
+  bytes recovery_public_key = 1;
+}
+
+// POST /v1/recovery/bundle
+message RecoveryBundleRequest {
+  bytes recovery_public_key = 1;
+  // The nonce from the ChallengeResponse.
+  bytes nonce = 2;
+  // Ed25519 signature by the RSK over
+  // "koda-cloud/v1/recovery-session" || 0x00 || server_id (32) ||
+  // recovery_public_key (32) || nonce (32).
+  bytes signature = 3;
+}
+
+message RecoveryBundleResponse {
+  bytes account_id = 1;
+  // The account secrets bundle, sealed to the recovery sealing key, as last
+  // stored. Opaque to the server.
+  bytes wrapped_recovery_bundle = 2;
+  // The recovery grant: 32 random bytes, base64url without padding. Sent as
+  // "Authorization: Bearer <token>" to GET /v1/recovery/chain and
+  // POST /v1/recovery/device.
+  string token = 3;
+  int64 expires_ms = 4;
+}
+
+// POST /v1/recovery/device. Answered with an AppendChainResponse.
+message RecoveryAddDeviceRequest {
+  // An add_device link for the recovering device, signed by the AIK in
+  // force, which the device has from the bundle.
+  ChainLink link = 1;
+}
+
+// PUT /v1/recovery/bundle, from a linked device with a session.
+message ReplaceRecoveryRequest {
+  // The recovery key in force, 32 bytes.
+  bytes current_recovery_public_key = 1;
+  // The new recovery key, 32 bytes.
+  bytes recovery_public_key = 2;
+  // The bundle sealed to the new recovery sealing key. 1 byte to 64 KB.
+  bytes wrapped_recovery_bundle = 3;
+  // Ed25519 signature by the AIK in force over
+  // "koda-cloud/v1/recovery-replace" || 0x00 || server_id (32) ||
+  // account_id (16) || current_recovery_public_key (32) ||
+  // recovery_public_key (32) || SHA-256(wrapped_recovery_bundle) (32).
+  bytes signature = 4;
+}
+
+// DELETE /v1/account
+message DeleteAccountRequest {
+  // A nonce from POST /v1/account/delete-challenge.
+  bytes nonce = 1;
+  // Ed25519 signature by the device's DSK over
+  // "koda-cloud/v1/account-delete" || 0x00 || server_id (32) ||
+  // account_id (16) || device_id (16) || nonce (32).
+  bytes signature = 2;
+}

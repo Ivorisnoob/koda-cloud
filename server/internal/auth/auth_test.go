@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -15,6 +16,7 @@ import (
 	"github.com/Ivorisnoob/koda-cloud/server/internal/apierr"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/chain"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/chain/chaintest"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/ids"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/sig"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
 )
@@ -51,7 +53,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CreateAccount(context.Background(), store.NewAccount{Genesis: gl, RecoveryPublic: make([]byte, 32), RecoveryBundle: []byte("b"), NowMs: 1}); err != nil {
+	if err := db.CreateAccount(context.Background(), store.NewAccount{Genesis: gl, RecoveryPublic: append(ids.New().Bytes(), ids.New().Bytes()...), RecoveryBundle: []byte("b"), NowMs: 1}); err != nil {
 		t.Fatal(err)
 	}
 	return &fixture{db: db, a: New(db, key, "https://cloud.example.org", clk.now), clk: clk, acct: acct, first: first}
@@ -244,6 +246,31 @@ type authVector struct {
 	TokenSHA256   string `json:"token_sha256"`
 
 	Registration registrationVector `json:"registration"`
+	// spec/v1/recovery.md
+	Recovery      signedVector `json:"recovery"`
+	ReplaceKey    signedVector `json:"replace_recovery_key"`
+	DeleteAccount signedVector `json:"delete_account"`
+}
+
+// signedVector is one signature: its context, the signing key, the message
+// fields named in spec/v1/recovery.md, the exact bytes signed and the result.
+type signedVector struct {
+	Context       string            `json:"context"`
+	SignerSeed    string            `json:"signer_seed"`
+	SignerPublic  string            `json:"signer_public"`
+	Fields        map[string]string `json:"fields"`
+	SignedMessage string            `json:"signed_message"`
+	Signature     string            `json:"signature"`
+}
+
+func newSigned(context string, key ed25519.PrivateKey, fields map[string]string, msg []byte) signedVector {
+	return signedVector{
+		Context: context, SignerSeed: hex.EncodeToString(key.Seed()),
+		SignerPublic:  hex.EncodeToString(key.Public().(ed25519.PublicKey)),
+		Fields:        fields,
+		SignedMessage: hex.EncodeToString(sig.Message(context, msg)),
+		Signature:     hex.EncodeToString(sig.Sign(key, context, msg)),
+	}
 }
 
 type registrationVector struct {
@@ -273,6 +300,12 @@ func TestVectors(t *testing.T) {
 	recovery := chaintest.Ed25519Key("recovery/vectors-auth").Public().(ed25519.PublicKey)
 	bundle := []byte("wrapped recovery bundle (opaque to the server)")
 	regMsg := RegistrationMessage(sid, genesisHash, recovery, bundle)
+	rsk := chaintest.Ed25519Key("recovery/vectors-auth")
+	newRSK := chaintest.Ed25519Key("recovery/vectors-auth/replaced")
+	newRecovery := newRSK.Public().(ed25519.PublicKey)
+	newBundle := []byte("bundle sealed to the new recovery key")
+	newBundleHash := sha256.Sum256(newBundle)
+	h := hex.EncodeToString
 	want := authVector{
 		Comment:       "Session signature for protocol v1. See spec/v1/auth.md. The nonce is opaque to clients; this one is fixed for the vector.",
 		Context:       sig.ContextAuthSession,
@@ -297,6 +330,16 @@ func TestVectors(t *testing.T) {
 			SignedMessage:   hex.EncodeToString(sig.Message(sig.ContextRegistration, regMsg)),
 			Signature:       hex.EncodeToString(sig.Sign(regAcct.AIK, sig.ContextRegistration, regMsg)),
 		},
+		Recovery: newSigned(sig.ContextRecoverySession, rsk,
+			map[string]string{"server_id": h(sid[:]), "recovery_public_key": h(recovery), "nonce": h(nonce)},
+			RecoveryMessage(sid, recovery, nonce)),
+		ReplaceKey: newSigned(sig.ContextRecoveryReplace, regAcct.AIK,
+			map[string]string{"server_id": h(sid[:]), "account_id": h(regAcct.ID[:]), "current_recovery_public_key": h(recovery),
+				"recovery_public_key": h(newRecovery), "wrapped_recovery_bundle": h(newBundle), "wrapped_recovery_bundle_sha256": h(newBundleHash[:])},
+			ReplaceMessage(sid, regAcct.ID, recovery, newRecovery, newBundle)),
+		DeleteAccount: newSigned(sig.ContextAccountDelete, d.DSK,
+			map[string]string{"server_id": h(sid[:]), "account_id": h(acctID[:]), "device_id": h(d.ID[:]), "nonce": h(nonce)},
+			DeleteMessage(sid, acctID, d.ID, nonce)),
 	}
 	path := filepath.Join("..", "..", "..", "spec", "vectors", "v1", "auth_session.json")
 	b, _ := json.MarshalIndent(want, "", "  ")

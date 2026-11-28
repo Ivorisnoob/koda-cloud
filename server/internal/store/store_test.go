@@ -66,13 +66,16 @@ func newAccount(t *testing.T, db *DB, label string) (*chaintest.Account, *chaint
 		t.Fatal(err)
 	}
 	err = db.CreateAccount(context.Background(), NewAccount{
-		Genesis: gl, RecoveryPublic: make([]byte, 32), RecoveryBundle: []byte("bundle"), NowMs: 1000,
+		Genesis: gl, RecoveryPublic: recoveryKey(), RecoveryBundle: []byte("bundle"), NowMs: 1000,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return acct, first
 }
+
+// recoveryKey is a fresh recovery public key: they are unique per account.
+func recoveryKey() []byte { return append(ids.New().Bytes(), ids.New().Bytes()...) }
 
 func verifier(l *cloudv1.ChainLink) VerifyFunc {
 	return func(ctx context.Context, head chain.Head, plan string, led chain.Ledger) (*chain.Result, error) {
@@ -237,7 +240,7 @@ func TestUniqueness(t *testing.T) {
 		_, g := chaintest.NewAccount("other", chaintest.NewDevice(t.Name()+ids.New().String()))
 		gl, _ := chain.VerifyGenesis(chaintest.ID("account/other"), g)
 		gl.AccountID = acct.ID // as if signed for this id
-		err := db.CreateAccount(ctx, NewAccount{Genesis: gl, RecoveryPublic: make([]byte, 32), RecoveryBundle: []byte("b"), NowMs: 1})
+		err := db.CreateAccount(ctx, NewAccount{Genesis: gl, RecoveryPublic: recoveryKey(), RecoveryBundle: []byte("b"), NowMs: 1})
 		if !errors.Is(err, ErrAccountExists) {
 			t.Fatalf("duplicate account: %v", err)
 		}
@@ -250,7 +253,7 @@ func TestUniqueness(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = db.CreateAccount(ctx, NewAccount{Genesis: gl2, RecoveryPublic: make([]byte, 32), RecoveryBundle: []byte("b"), NowMs: 1})
+		err = db.CreateAccount(ctx, NewAccount{Genesis: gl2, RecoveryPublic: recoveryKey(), RecoveryBundle: []byte("b"), NowMs: 1})
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("device reuse: %v", err)
 		}
@@ -341,7 +344,7 @@ func TestReplayAndCodes(t *testing.T) {
 			label := t.Name() + ids.New().String()
 			acct, g := chaintest.NewAccount(label, chaintest.NewDevice(label))
 			gl, _ := chain.VerifyGenesis(acct.ID, g)
-			return db.CreateAccount(ctx, NewAccount{Genesis: gl, RecoveryPublic: make([]byte, 32),
+			return db.CreateAccount(ctx, NewAccount{Genesis: gl, RecoveryPublic: recoveryKey(),
 				RecoveryBundle: []byte("b"), CodeHash: code[:], NowMs: 100})
 		}
 		if err := create(); err != nil {
@@ -406,8 +409,8 @@ func TestAccountKeysBackfill(t *testing.T) {
 	acct, _ := newAccount(t, db, "backfill")
 	// Put the database back to version 1, as an older server left it.
 	// Migration 3 replaces its own tables, so it runs again cleanly; the
-	// column migration 4 adds and the tables migration 5 adds go too.
-	if err := db.b.q().execMigration(ctx, "DROP TABLE account_keys; ALTER TABLE accounts DROP COLUMN sync_bytes; DROP TABLE snapshot_parts; DROP TABLE snapshot_heads; DELETE FROM schema_migrations WHERE version >= 2;"); err != nil {
+	// column migration 4 adds and what migrations 5 and 6 add go too.
+	if err := db.b.q().execMigration(ctx, "DROP TABLE account_keys; ALTER TABLE accounts DROP COLUMN sync_bytes; DROP TABLE snapshot_parts; DROP TABLE snapshot_heads; DROP TABLE recovery_grants; DROP INDEX accounts_recovery_public; DELETE FROM schema_migrations WHERE version >= 2;"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

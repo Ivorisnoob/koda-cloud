@@ -72,7 +72,7 @@ Milliseconds since the Unix epoch, UTC, as `int64`.
 | 409 | `sequence_conflict` | A sync op that neither retries a stored one nor continues its feed (sync.md), or a pairing message that does not continue its sender's sequence (pairing.md) |
 | 409 | `chain_conflict` | A link does not continue the chain (see chain.md) |
 | 409 | `epoch_conflict` | (MLS, later) |
-| 409 | `account_exists` | An account with that id exists |
+| 409 | `account_exists` | An account with that id exists, or another account has that recovery key (recovery.md) |
 | 429 | `rate_limited` | With `retry_after_ms` |
 | 500 | `internal` | A server fault; nothing about it is returned |
 | 503 | `maintenance` | With `retry_after_ms` |

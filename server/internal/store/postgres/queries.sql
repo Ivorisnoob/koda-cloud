@@ -285,3 +285,34 @@ WHERE account_id = sqlc.arg(account_id) AND device_id = sqlc.arg(device_id) AND 
 
 -- name: ListAccountIDs :many
 SELECT id FROM accounts WHERE id > sqlc.arg(after) ORDER BY id LIMIT sqlc.arg(max_rows);
+
+-- Recovery and account deletion (spec/v1/recovery.md).
+
+-- name: GetAccountIDByRecoveryPublic :one
+SELECT id FROM accounts WHERE recovery_public = sqlc.arg(recovery_public);
+
+-- name: GetRecoveryPublic :one
+SELECT recovery_public FROM accounts WHERE id = sqlc.arg(id);
+
+-- Replaces the recovery key and its bundle, only from the key in force.
+-- name: ReplaceRecovery :execrows
+UPDATE accounts SET recovery_public = sqlc.arg(new_public), recovery_bundle = sqlc.arg(recovery_bundle)
+WHERE id = sqlc.arg(id) AND recovery_public = sqlc.arg(old_public);
+
+-- name: InsertRecoveryGrant :exec
+INSERT INTO recovery_grants (token_hash, account_id, created_ms, expires_ms)
+VALUES (sqlc.arg(token_hash), sqlc.arg(account_id), sqlc.arg(created_ms), sqlc.arg(expires_ms));
+
+-- name: GetRecoveryGrant :one
+SELECT token_hash, account_id, expires_ms FROM recovery_grants WHERE token_hash = sqlc.arg(token_hash);
+
+-- name: DeleteRecoveryGrant :execrows
+DELETE FROM recovery_grants WHERE token_hash = sqlc.arg(token_hash);
+
+-- name: DeleteExpiredRecoveryGrants :execrows
+DELETE FROM recovery_grants WHERE expires_ms <= sqlc.arg(now_ms);
+
+-- Everything of an account goes with it: every table that holds account data
+-- references accounts, directly or through devices, with ON DELETE CASCADE.
+-- name: DeleteAccount :execrows
+DELETE FROM accounts WHERE id = sqlc.arg(id);

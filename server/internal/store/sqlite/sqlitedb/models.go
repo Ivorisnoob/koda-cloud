@@ -169,6 +169,13 @@ type PairingMessage struct {
 	CreatedMs int64
 }
 
+type RecoveryGrant struct {
+	TokenHash []byte
+	AccountID []byte
+	CreatedMs int64
+	ExpiresMs int64
+}
+
 type RegistrationCode struct {
 	CodeHash  []byte
 	CreatedMs int64
