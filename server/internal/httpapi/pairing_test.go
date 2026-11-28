@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Ivorisnoob/koda-cloud/server/internal/apierr"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/auth"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/ids"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/limits"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/pairing"
@@ -42,9 +43,10 @@ func TestPairingFlow(t *testing.T) {
 	want(t, e.call("PUT", msgs, o.Token, &cloudv1.PostPairingMessageRequest{Seq: 1, Body: []byte("m_n")}, &p), 200, "")
 	want(t, e.call("PUT", msgs, o.Token, &cloudv1.PostPairingMessageRequest{Seq: 1, Body: []byte("other")}, nil), 409, apierr.SequenceConflict)
 
+	joinToken, _ := auth.NewToken()
 	var j cloudv1.JoinPairingResponse
-	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{MailboxId: o.MailboxId}, &j), 200, "")
-	if string(j.MailboxId) != string(o.MailboxId) || j.Token == o.Token || j.ExpiresMs != o.ExpiresMs {
+	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{MailboxId: o.MailboxId, Token: joinToken}, &j), 200, "")
+	if string(j.MailboxId) != string(o.MailboxId) || j.Token != joinToken || j.ExpiresMs != o.ExpiresMs {
 		t.Fatalf("join: %v", &j)
 	}
 
@@ -66,10 +68,14 @@ func TestPairingFlow(t *testing.T) {
 		t.Fatalf("expected none: %v", &g)
 	}
 
-	// A third device cannot join, and its attempt ends the pairing.
-	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: o.Code}, nil), 404, apierr.NotFound)
+	// A retried join with the same token is answered again; a third
+	// device cannot join, and the pairing carries on.
+	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: o.Code, Token: joinToken}, nil), 200, "")
+	other, _ := auth.NewToken()
+	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: o.Code, Token: other}, nil), 404, apierr.NotFound)
+	want(t, e.call("GET", msgs+"?after=2", o.Token, nil, nil), 200, "")
+	want(t, e.call("DELETE", mailboxPath(o.MailboxId, ""), j.Token, nil, nil), 204, "")
 	want(t, e.call("GET", msgs, o.Token, nil, nil), 404, apierr.NotFound)
-	want(t, e.call("DELETE", mailboxPath(o.MailboxId, ""), o.Token, nil, nil), 404, apierr.NotFound)
 }
 
 // noLimits lifts every rate limit, for tests that send many requests.
@@ -111,7 +117,10 @@ func TestPairingRefusals(t *testing.T) {
 	} {
 		want(t, e.call("POST", "/v1/pairing/join", "", req, nil), 400, apierr.Malformed)
 	}
-	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: "aaaaaaaa"}, nil), 404, apierr.NotFound)
+	fresh, _ := auth.NewToken()
+	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: "aaaaaaaa", Token: fresh}, nil), 404, apierr.NotFound)
+	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: o.Code}, nil), 400, apierr.Malformed)
+	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: o.Code, Token: "short"}, nil), 400, apierr.Malformed)
 
 	// Sizes.
 	big := &cloudv1.PostPairingMessageRequest{Seq: 1, Body: make([]byte, pairing.MaxMessage+1)}
@@ -133,7 +142,8 @@ func TestPairingJoinRateLimit(t *testing.T) {
 	e := newEnv(t, withPairing(0), func(d *Deps) {
 		d.Limits, _ = limits.NewSet(map[string]limits.Rule{limits.IPPairingJoin: {PerMinute: 1, Burst: 3}})
 	})
-	guess := &cloudv1.JoinPairingRequest{Code: "aaaaaaaa"}
+	guessToken, _ := auth.NewToken()
+	guess := &cloudv1.JoinPairingRequest{Code: "aaaaaaaa", Token: guessToken}
 	for range 3 {
 		want(t, e.call("POST", "/v1/pairing/join", "", guess, nil), 404, apierr.NotFound)
 	}
@@ -157,12 +167,13 @@ func TestPairingNothingSecretInLogs(t *testing.T) {
 	e := newEnv(t, withPairing(0))
 	var o cloudv1.OpenPairingResponse
 	want(t, e.call("POST", "/v1/pairing", "", nil, &o), 201, "")
+	logToken, _ := auth.NewToken()
 	var j cloudv1.JoinPairingResponse
-	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: o.Code}, &j), 200, "")
+	want(t, e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: o.Code, Token: logToken}, &j), 200, "")
 	msgs := mailboxPath(o.MailboxId, "/messages")
 	e.call("PUT", msgs, o.Token, &cloudv1.PostPairingMessageRequest{Seq: 1, Body: []byte("sealed-body")}, nil)
 	e.call("GET", msgs, j.Token, nil, nil)
-	e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: o.Code}, nil)
+	e.call("POST", "/v1/pairing/join", "", &cloudv1.JoinPairingRequest{Code: o.Code, Token: logToken}, nil)
 	mid, _ := ids.FromBytes(o.MailboxId)
 	out := e.log.String()
 	for _, s := range []string{o.Token, j.Token, o.Code, mid.String(), "sealed-body", "192.0.2.10"} {

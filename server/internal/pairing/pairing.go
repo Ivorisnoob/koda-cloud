@@ -6,8 +6,8 @@
 // authenticate them with a pairing key derived from a secret the server
 // never sees (security.md section 5). What the server guarantees is the
 // envelope: two participants at most, each holding its own token, a bounded
-// number of bytes and messages, a ten-minute life, and a mailbox that is
-// destroyed when a third device tries to join.
+// number of bytes and messages, and a ten-minute life. What keeps an
+// impostor out is the digits the person compares, not the mailbox.
 package pairing
 
 import (
@@ -97,7 +97,7 @@ func mapErr(err error) error {
 	case errors.Is(err, store.ErrNotFound):
 		return notFound("mailbox")
 	case errors.Is(err, store.ErrMailboxFull):
-		return notFound("third participant")
+		return notFound("mailbox has its second participant")
 	case errors.Is(err, store.ErrSequence):
 		return apierr.New(apierr.SequenceConflict, "mailbox seq")
 	case errors.Is(err, store.ErrMailboxSpace):
@@ -150,26 +150,26 @@ func (s *Service) Open(ctx context.Context) (Opened, error) {
 	return Opened{}, errors.New("pairing: no free mailbox code")
 }
 
-// JoinByCode joins the open mailbox with this code.
-func (s *Service) JoinByCode(ctx context.Context, code string) (Joined, error) {
+// JoinByCode joins the open mailbox with this code, as Join does.
+func (s *Service) JoinByCode(ctx context.Context, code, token string) (Joined, error) {
 	id, err := s.db.MailboxByCode(ctx, codeHash(code), s.now().UnixMilli())
 	if err != nil {
 		return Joined{}, mapErr(err)
 	}
-	return s.Join(ctx, id)
+	return s.Join(ctx, id, token)
 }
 
-// Join joins an open mailbox as its second participant. A mailbox that
-// already has two is destroyed instead: whoever else holds its code or id
-// must not be able to finish the pairing, and the first two devices learn
-// of it because the mailbox is gone.
-func (s *Service) Join(ctx context.Context, id ids.ID) (Joined, error) {
-	token, tokenHash := auth.NewToken()
+// Join joins an open mailbox as its second participant with the token the
+// joiner chose. Joining again with the same token is a retry and succeeds;
+// any other join to a mailbox that has its second participant is
+// not_found, and the mailbox carries on.
+func (s *Service) Join(ctx context.Context, id ids.ID, token string) (Joined, error) {
+	tokenHash, ok := auth.ParseBearer("Bearer " + token)
+	if !ok {
+		return Joined{}, apierr.New(apierr.Malformed, "participant token")
+	}
 	now := s.now()
 	if err := s.db.JoinMailbox(ctx, id, tokenHash, now.UnixMilli()); err != nil {
-		if errors.Is(err, store.ErrMailboxFull) {
-			s.wake.notify(id)
-		}
 		return Joined{}, mapErr(err)
 	}
 	s.wake.notify(id)

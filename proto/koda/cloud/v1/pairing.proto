@@ -1,10 +1,12 @@
 // Pairing mailboxes. See spec/v1/pairing.md for the rules.
 //
 // A mailbox relays a few messages between a new device and a device already
-// on the account. Message bodies are opaque to the server: the devices seal
-// and authenticate them with a key the server never sees (security.md
-// section 5). Every pairing endpoint except open and join takes the
-// participant token as "Authorization: Bearer <token>".
+// on the account. The server does not decode them. Most of what they carry
+// is public (keys, the account statement, the device binding); the account
+// secrets are sealed to the new device, and the person comparing digits on
+// both screens is what authenticates the rest (security.md section 5).
+// Every pairing endpoint except open and join takes the participant token as
+// "Authorization: Bearer <token>".
 syntax = "proto3";
 
 package koda.cloud.v1;
@@ -34,11 +36,15 @@ message JoinPairingRequest {
   string code = 1;
   // 16 bytes, from the QR code.
   bytes mailbox_id = 2;
+  // The joiner's participant token, chosen by the joiner: 32 random bytes,
+  // base64url without padding. Joining again with the same token is a
+  // retry and succeeds, so a lost answer costs nothing.
+  string token = 3;
 }
 
 message JoinPairingResponse {
   bytes mailbox_id = 1;
-  // The second participant's token, as in OpenPairingResponse.
+  // The token from the request.
   string token = 2;
   int64 expires_ms = 3;
 }
@@ -76,9 +82,9 @@ message GetPairingMessagesResponse {
 
 // ---------------------------------------------------------------------------
 // The pairing exchange: what the two devices post to each other through the
-// mailbox. The server never decodes these; to it every body is opaque. Each
-// mailbox message body is one serialized PairingStep. Byte layouts, keys,
-// tags and the order of steps are in spec/v1/pairing.md, "The exchange".
+// mailbox. The server never decodes these. Each mailbox message body is one
+// serialized PairingStep. Byte layouts, keys, tags and the order of steps
+// are in spec/v1/pairing.md, "The exchange".
 // Every message here is decoded under the strict rules of
 // spec/v1/encoding.md, and hashes and tags are over the bytes as received.
 
@@ -87,11 +93,14 @@ message PairingStep {
     DeviceOfferStep device_offer = 1;
     CommitmentStep commitment = 2;
     KeyShareStep key_share = 3;
-    AccountOfferStep account_offer = 4;
     DeviceBindingStep device_binding = 5;
     AccountSecretsStep account_secrets = 6;
     FinishedStep finished = 7;
   }
+  // account_offer: the camera flows no longer authenticate the account
+  // with a secret from the QR code; every flow compares digits.
+  reserved 4;
+  reserved "account_offer";
 }
 
 // The new device's public keys: M_N.
@@ -104,6 +113,9 @@ message DeviceOffer {
   bytes dxk_public = 3;
   // X25519 ephemeral key e_N, 32 bytes, used for this pairing only.
   bytes ephemeral_public = 4;
+  // 32 fresh random bytes, so the commitment hides M_N whatever else about
+  // the device is known.
+  bytes nonce = 5;
 }
 
 // The existing device's account statement: A.
@@ -121,8 +133,9 @@ message AccountStatement {
 message DeviceOfferStep {
   // A serialized DeviceOffer (M_N), exact bytes.
   bytes offer = 1;
-  // 32 bytes when the existing device showed the code; empty otherwise.
-  bytes tag = 2;
+  // tag: the offer is authenticated by the digits.
+  reserved 2;
+  reserved "tag";
 }
 
 message CommitmentStep {
@@ -137,17 +150,12 @@ message KeyShareStep {
   bytes statement = 2;
 }
 
-message AccountOfferStep {
-  // A serialized AccountStatement (A), exact bytes.
-  bytes statement = 1;
-  // 32 bytes.
-  bytes tag = 2;
-}
-
 message DeviceBindingStep {
   // The new device's entry for the add_device link, as chain.proto defines
   // it, with an empty sealed_label.
   DeviceEntry entry = 1;
+  // 32 bytes: binds the entry to this pairing.
+  bytes tag = 2;
 }
 
 message AccountSecretsStep {

@@ -78,13 +78,13 @@ func (a *api) joinPairing(r *http.Request, body []byte) (proto.Message, int, err
 		if !pairing.ValidCode(code) {
 			return nil, 0, apierr.New(apierr.Malformed, "code")
 		}
-		j, err = a.Pairing.JoinByCode(r.Context(), code)
+		j, err = a.Pairing.JoinByCode(r.Context(), code, req.GetToken())
 	case code == "" && raw != nil:
 		id, idErr := ids.FromBytes(raw)
 		if idErr != nil {
 			return nil, 0, apierr.New(apierr.Malformed, "mailbox id")
 		}
-		j, err = a.Pairing.Join(r.Context(), id)
+		j, err = a.Pairing.Join(r.Context(), id, req.GetToken())
 	default:
 		return nil, 0, apierr.New(apierr.Malformed, "code or mailbox id")
 	}

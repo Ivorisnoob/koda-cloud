@@ -23,6 +23,11 @@ import (
 // of the schema the server was generated from.
 var pairingVectorPath = filepath.Join("..", "..", "..", "spec", "vectors", "v1", "pairing.json")
 
+type pairingBody struct {
+	Step string `json:"step"`
+	Body string `json:"body"`
+}
+
 type pairingVectorFile struct {
 	AccountID string `json:"account_id"`
 	Chain     []struct {
@@ -36,17 +41,13 @@ type pairingVectorFile struct {
 		DSKPublic string `json:"dsk_public"`
 		DXKPublic string `json:"dxk_public"`
 	} `json:"new_device"`
-	DeviceOffer string `json:"device_offer"`
-	Statement   string `json:"account_statement"`
-	DeviceEntry string `json:"device_entry"`
-	Secrets     string `json:"account_secrets"`
-	Flows       []struct {
-		Name  string `json:"name"`
-		Steps []struct {
-			Step string `json:"step"`
-			Body string `json:"body"`
-		} `json:"steps"`
-	} `json:"flows"`
+	DeviceOffer     string        `json:"device_offer"`
+	Statement       string        `json:"account_statement"`
+	DeviceKeys      string        `json:"device_keys"`
+	DeviceSignature string        `json:"device_signature"`
+	Secrets         string        `json:"account_secrets"`
+	Steps           []pairingBody `json:"steps"`
+	Rejects         []pairingBody `json:"rejects"`
 }
 
 func TestPairingVectorChain(t *testing.T) {
@@ -66,7 +67,7 @@ func TestPairingVectorChain(t *testing.T) {
 		t.Fatalf("%d links", len(vf.Chain))
 	}
 
-	// The chain: E's genesis, then the link adding N.
+	// The chain: E's genesis, then the link adding N at the next seq.
 	led := newMemLedger(accountID)
 	var head chain.Head
 	var added *chain.Link
@@ -97,6 +98,15 @@ func TestPairingVectorChain(t *testing.T) {
 		hex.EncodeToString(added.Device.DSK) != vf.NewDevice.DSKPublic || hex.EncodeToString(added.Device.DXK) != vf.NewDevice.DXKPublic {
 		t.Fatalf("the added device is not the new device")
 	}
+	// The link carries exactly the entry N posted, byte for byte.
+	var payload cloudv1.ChainLinkPayload
+	if err := proto.Unmarshal(unhex(t, vf.Chain[1].SignedPayload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	e := payload.GetAddDevice().GetDevice()
+	if hex.EncodeToString(e.GetDeviceKeys()) != vf.DeviceKeys || hex.EncodeToString(e.GetDeviceSignature()) != vf.DeviceSignature {
+		t.Fatal("the link's entry is not the posted one")
+	}
 
 	// Every message decodes under the schema and encodes back to the same
 	// bytes, so the generator's encoding is the schema's.
@@ -113,19 +123,27 @@ func TestPairingVectorChain(t *testing.T) {
 			t.Fatalf("%s: does not round-trip", name)
 		}
 	}
-	same("device_offer", unhex(t, vf.DeviceOffer), &cloudv1.DeviceOffer{})
+	offer := &cloudv1.DeviceOffer{}
+	same("device_offer", unhex(t, vf.DeviceOffer), offer)
+	if len(offer.GetNonce()) != 32 {
+		t.Fatal("offer has no 32-byte nonce")
+	}
 	same("account_statement", unhex(t, vf.Statement), &cloudv1.AccountStatement{})
-	same("device_entry", unhex(t, vf.DeviceEntry), &cloudv1.DeviceEntry{})
+	same("device_keys", unhex(t, vf.DeviceKeys), &cloudv1.DeviceKeys{})
 	same("account_secrets", unhex(t, vf.Secrets), &cloudv1.AccountSecrets{})
-	for _, f := range vf.Flows {
-		for i, s := range f.Steps {
-			var st cloudv1.PairingStep
-			same(f.Name+"/"+s.Step, unhex(t, s.Body), &st)
-			od := st.ProtoReflect().Descriptor().Oneofs().ByName("step")
-			fd := st.ProtoReflect().WhichOneof(od)
-			if fd == nil || string(fd.Name()) != s.Step {
-				t.Fatalf("%s step %d: arm %v, want %s", f.Name, i, fd, s.Step)
-			}
+	order := []string{"commitment", "key_share", "device_offer", "device_binding", "account_secrets", "finished"}
+	if len(vf.Steps) != len(order) {
+		t.Fatalf("%d steps", len(vf.Steps))
+	}
+	for i, s := range append(vf.Steps, vf.Rejects...) {
+		var st cloudv1.PairingStep
+		same(s.Step, unhex(t, s.Body), &st)
+		fd := st.ProtoReflect().WhichOneof(st.ProtoReflect().Descriptor().Oneofs().ByName("step"))
+		if fd == nil || string(fd.Name()) != s.Step {
+			t.Fatalf("message %d: arm %v, want %s", i, fd, s.Step)
+		}
+		if i < len(order) && s.Step != order[i] {
+			t.Fatalf("step %d is %s, want %s", i, s.Step, order[i])
 		}
 	}
 }

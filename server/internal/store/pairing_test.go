@@ -107,22 +107,31 @@ func TestMailboxLifecycle(t *testing.T) {
 	})
 }
 
-func TestMailboxThirdJoinDestroys(t *testing.T) {
+func TestMailboxJoinRetryAndThird(t *testing.T) {
 	eachDialect(t, func(t *testing.T, db *DB) {
 		ctx := context.Background()
 		id := ids.New()
-		t1 := hash32("t1" + id.String())
+		t1, t2 := hash32("t1"+id.String()), hash32("t2"+id.String())
 		if err := db.CreateMailbox(ctx, id, hash32("c"+id.String()), t1, 0, 600_000); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.JoinMailbox(ctx, id, hash32("t2"+id.String()), 1); err != nil {
+		// The opener's token cannot also be the joiner's.
+		if err := db.JoinMailbox(ctx, id, t1, 1); !errors.Is(err, ErrMailboxFull) {
+			t.Fatalf("join with the opener's token: %v", err)
+		}
+		if err := db.JoinMailbox(ctx, id, t2, 1); err != nil {
 			t.Fatal(err)
+		}
+		// A retry with the same token succeeds; any other join is refused,
+		// and the mailbox carries on.
+		if err := db.JoinMailbox(ctx, id, t2, 2); err != nil {
+			t.Fatalf("retried join: %v", err)
 		}
 		if err := db.JoinMailbox(ctx, id, hash32("t3"+id.String()), 2); !errors.Is(err, ErrMailboxFull) {
 			t.Fatalf("third join: %v", err)
 		}
-		if _, err := db.MailboxMessages(ctx, id, t1, 0, 3); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("mailbox survived a third join: %v", err)
+		if v, err := db.MailboxMessages(ctx, id, t1, 0, 3); err != nil || !v.PeerJoined {
+			t.Fatalf("mailbox after a third join: %+v %v", v, err)
 		}
 	})
 }

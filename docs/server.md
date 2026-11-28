@@ -148,7 +148,7 @@ Token buckets, in memory, per key:
 A limited request gets `429 rate_limited` with `retry_after_ms`. Limits are generous for real use and tight for scripts; the numbers live in code (`internal/limits/ratelimit.go`) with a comment on each, and can be overridden in configuration under `rate_limits`. IPv6 addresses are keyed by their /64. Server-wide buckets also cap login signature checks (`server_auth`) and new pairing mailboxes (`server_pairing_open`), so a flood from many addresses cannot become unbounded work or rows. Each limiter holds a bounded number of keys; when full it drops buckets that have refilled and, if that is not enough, refuses new keys rather than growing.
 
 ### Abuse
-- Pairing codes (40 bits, 10 minutes) and invite ids are long enough that guessing one is hopeless within their life and the rate limits; joins have their own tighter per-IP limit (`ip_pairing_join`). A code guessed anyway only lets the guesser join a mailbox whose messages it cannot read, and the real device's join then destroys it (spec/v1/pairing.md).
+- Pairing codes (40 bits, 10 minutes) and invite ids are long enough that guessing one is hopeless within their life and the rate limits; joins have their own tighter per-IP limit (`ip_pairing_join`). A code guessed or seen anyway only gives a place in the mailbox: pairing in place of a device still needs the digits the person compares to match (spec/v1/pairing.md).
 - `registration: invite` makes account creation need a server invite code, for a server run for a household or a group of friends.
 - There are no public profiles, no search for people, and nothing a stranger can read.
 

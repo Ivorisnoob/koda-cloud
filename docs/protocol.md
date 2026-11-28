@@ -62,12 +62,12 @@ All endpoints except health, challenge, account creation, recovery and pairing r
 | `PUT /v1/recovery/bundle` | Replace the wrapped bundle and the recovery public key, when the recovery key is replaced; signed by the AIK, naming the key it replaces. A new AIK or epoch replaces the bundle through `POST /v1/chain` instead, in the same transaction as its link. Rules: [spec/v1/recovery.md](../spec/v1/recovery.md). |
 
 ### Pairing mailboxes
-No session, by design, because the new device has no account yet; each participant gets its own participant token when it opens or joins, and every later call carries it. Each mailbox has a random id, an 8-character code, a 10-minute life, a limit of two participants and 16 messages (72 KB), and is destroyed when the pairing ends or a third device tries to join. Rules: [spec/v1/pairing.md](../spec/v1/pairing.md). The server only relays: the pairing secret in the QR code (after `#`) and the pairing key never reach it, and the devices authenticate everything they post to each other ([security.md, section 5](security.md#5-pairing-a-device)).
+No session, by design, because the new device has no account yet; each participant has its own participant token, and every later call carries it. Each mailbox has a random id, an 8-character code, a 10-minute life, a limit of two participants and 16 messages (72 KB), and is closed when the pairing ends. Rules: [spec/v1/pairing.md](../spec/v1/pairing.md). The server only relays: the devices derive the pairing key from their own key exchange, and the person comparing digits on both screens authenticates everything they post to each other ([security.md, section 5](security.md#5-pairing-a-device)).
 
 | Method and path | Purpose |
 |---|---|
 | `POST /v1/pairing` | Open a mailbox; returns its id, a participant token, an 8-character code for the no-camera flow, and its expiry |
-| `POST /v1/pairing/join` | `{code}` or `{mailbox_id}`; returns the second participant token. A join to a mailbox that already has two participants destroys it |
+| `POST /v1/pairing/join` | `{code}` or `{mailbox_id}`, with the joiner's own participant token; joining again with the same token is a safe retry, and any other join to a mailbox with two participants is refused |
 | `PUT /v1/pairing/{id}/messages` | Post the sender's next message, numbered by the sender (`seq`); an identical retry changes nothing |
 | `GET /v1/pairing/{id}/messages?after=<n>` | The other side's messages after `n`, waiting up to 20 s for one; also says whether the other side has joined |
 | `DELETE /v1/pairing/{id}` | End it (either participant) |

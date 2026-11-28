@@ -46,14 +46,21 @@ func TestPairingVectors(t *testing.T) {
 	if err := json.Unmarshal(stored, &file); err != nil {
 		t.Fatal(err)
 	}
-	sealed := mustHex(t, file.SealedSecrets)
-	// The stored sealed secrets must open, under the suite, to exactly the
-	// plaintext the generator builds; everything else must match byte for
-	// byte.
+	// Each stored sealed value, picked by its associated data, must open
+	// under the suite to exactly the plaintext the generator builds;
+	// everything else must match byte for byte.
+	sealedByAAD := map[string][]byte{
+		file.SecretsAAD: mustHex(t, file.SealedSecrets),
+		file.OtherAAD:   mustHex(t, file.SealedOther),
+	}
 	reuse := func(recipient *ecdh.PublicKey, info string, aad, plaintext []byte) []byte {
 		eN, err := ecdh.X25519().NewPrivateKey(mustHex(t, file.ENPrivate))
 		if err != nil || !bytes.Equal(eN.PublicKey().Bytes(), recipient.Bytes()) {
 			t.Fatalf("e_N in the file does not match the generator")
+		}
+		sealed, ok := sealedByAAD[hex.EncodeToString(aad)]
+		if !ok {
+			t.Fatalf("no stored sealed value for associated data %x", aad)
 		}
 		got, err := openSealed(eN, info, aad, sealed)
 		if err != nil {
@@ -86,6 +93,16 @@ func TestSealedSecretsBound(t *testing.T) {
 	}
 	if _, err := openSealed(eN, "koda-cloud/v1/other", aad, sealed); err == nil {
 		t.Fatal("opened under other info")
+	}
+	// The reject case's secrets open only under the other mailbox's data,
+	// so a receiver that checks confirm and then opens with its own
+	// mailbox's data refuses them.
+	sealedOther := mustHex(t, v.SealedOther)
+	if _, err := openSealed(eN, v.SecretsInfo, aad, sealedOther); err == nil {
+		t.Fatal("secrets sealed for another mailbox opened here")
+	}
+	if _, err := openSealed(eN, v.SecretsInfo, mustHex(t, v.OtherAAD), sealedOther); err != nil {
+		t.Fatalf("secrets sealed for another mailbox do not open there: %v", err)
 	}
 }
 

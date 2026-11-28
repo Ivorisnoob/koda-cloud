@@ -8,25 +8,24 @@ import (
 	"crypto/hpke"
 	"crypto/sha256"
 	"encoding/base32"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"net/url"
 )
 
-// Contexts of spec/v1/pairing.md, "The exchange". Every one is followed by
-// 0x00 where it is used.
+// Labels of spec/v1/pairing.md, "The exchange". Hash and HMAC contexts are
+// written as ctx(c): the ASCII string followed by one 0x00 byte. HKDF info
+// and HPKE info are the ASCII strings alone, with no 0x00.
 const (
-	ctxPairKey      = "koda-cloud/v1/pair-key"
-	ctxPairDevice   = "koda-cloud/v1/pair-device"
-	ctxPairAccount  = "koda-cloud/v1/pair-account"
-	ctxPairCommit   = "koda-cloud/v1/pair-commit"
-	ctxTranscript   = "koda-cloud/v1/pair-transcript"
-	ctxDigits       = "koda-cloud/v1/pair-digits"
-	ctxPairSecrets  = "koda-cloud/v1/pair-secrets"
-	ctxPairConfirm  = "koda-cloud/v1/pair-confirm"
-	ctxPairFinished = "koda-cloud/v1/pair-finished"
+	ctxPairCommit   = "koda-cloud/v1/pair-commit"     // hash context
+	ctxTranscript   = "koda-cloud/v1/pair-transcript" // hash context
+	ctxPairBinding  = "koda-cloud/v1/pair-binding"    // HMAC context
+	ctxPairConfirm  = "koda-cloud/v1/pair-confirm"    // HMAC context
+	ctxPairFinished = "koda-cloud/v1/pair-finished"   // HMAC context
+	infoPairKey     = "koda-cloud/v1/pair-key"        // HKDF info
+	infoDigits      = "koda-cloud/v1/pair-digits"     // HKDF info
+	infoPairSecrets = "koda-cloud/v1/pair-secrets"    // HPKE info
 
 	// From spec/v1/signatures.md and chain.md.
 	ctxChainLink     = "koda-cloud/v1/chain-link"
@@ -92,8 +91,6 @@ func sign(k ed25519.PrivateKey, context string, m []byte) []byte {
 
 func pub(k ed25519.PrivateKey) []byte { return k.Public().(ed25519.PublicKey) }
 
-func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-
 // device is a device's keys.
 type device struct {
 	id  []byte
@@ -109,11 +106,12 @@ func (d device) keys() []byte {
 	return msg(nil).bytes(1, d.id).bytes(2, pub(d.dsk)).bytes(3, d.dxk.PublicKey().Bytes())
 }
 
-// entry is the device's DeviceEntry, bound to an account and its AIK.
-func (d device) entry(accountID, aikPublic []byte) []byte {
-	dk := d.keys()
-	sig := sign(d.dsk, ctxBinding, append(append(append([]byte{}, accountID...), aikPublic...), dk...))
-	return msg(nil).bytes(1, dk).bytes(2, sig)
+// entry is the device's DeviceKeys and binding signature, bound to an
+// account and its AIK.
+func (d device) entry(accountID, aikPublic []byte) (keys, signature []byte) {
+	keys = d.keys()
+	signature = sign(d.dsk, ctxBinding, append(append(append([]byte{}, accountID...), aikPublic...), keys...))
+	return keys, signature
 }
 
 // link is a signed chain link and its hash.
@@ -175,25 +173,13 @@ type step struct {
 	Body string `json:"body"`
 }
 
-type flow struct {
-	Name  string `json:"name"`
-	QR    string `json:"qr,omitempty"`
-	Key   string `json:"pairing_key"`
-	Steps []step `json:"steps"`
-	// Per-flow tags.
-	DeviceTag   string `json:"device_tag,omitempty"`
-	AccountTag  string `json:"account_tag,omitempty"`
-	Confirm     string `json:"confirm"`
-	FinishedTag string `json:"finished_tag"`
-}
-
-type numeric struct {
-	EphemeralPrivate string `json:"e_e_private"`
-	EphemeralPublic  string `json:"e_e_public"`
-	Commitment       string `json:"commitment"`
-	Transcript       string `json:"transcript_hash"`
-	SharedSecret     string `json:"x25519_shared"`
-	Digits           string `json:"digits"`
+// reject is a mailbox body a receiver must refuse at the step it stands in
+// for, and why.
+type reject struct {
+	Name   string `json:"name"`
+	Step   string `json:"step"`
+	Reason string `json:"reason"`
+	Body   string `json:"body"`
 }
 
 type vectorLink struct {
@@ -203,6 +189,14 @@ type vectorLink struct {
 	LinkHash      string `json:"link_hash"`
 }
 
+type vectorDevice struct {
+	DeviceID   string `json:"device_id"`
+	DSKSeed    string `json:"dsk_seed"`
+	DSKPublic  string `json:"dsk_public"`
+	DXKPrivate string `json:"dxk_private"`
+	DXKPublic  string `json:"dxk_public"`
+}
+
 // PairingVectors is spec/vectors/v1/pairing.json; spec/vectors/README.md
 // documents each field.
 type PairingVectors struct {
@@ -210,39 +204,49 @@ type PairingVectors struct {
 	Contexts map[string]string `json:"contexts"`
 	Origin   string            `json:"origin"`
 
-	MailboxID     string `json:"mailbox_id"`
-	PairingSecret string `json:"pairing_secret"`
+	MailboxID   string `json:"mailbox_id"`
+	MailboxText string `json:"mailbox_id_text"`
+	QR          string `json:"qr"`
 
-	AccountID     string       `json:"account_id"`
-	AIKSeed       string       `json:"aik_seed"`
-	AIKPublic     string       `json:"aik_public"`
-	Chain         []vectorLink `json:"chain"`
-	DeviceE       vectorDevice `json:"existing_device"`
-	DeviceN       vectorDevice `json:"new_device"`
-	ENPrivate     string       `json:"e_n_private"`
-	ENPublic      string       `json:"e_n_public"`
-	DeviceOffer   string       `json:"device_offer"`
-	OfferHash     string       `json:"device_offer_hash"`
-	Statement     string       `json:"account_statement"`
-	StatementHash string       `json:"account_statement_hash"`
-	AIKHash       string       `json:"aik_hash"`
-	DeviceEntry   string       `json:"device_entry"`
+	AccountID string       `json:"account_id"`
+	AIKSeed   string       `json:"aik_seed"`
+	AIKPublic string       `json:"aik_public"`
+	Chain     []vectorLink `json:"chain"`
+	DeviceE   vectorDevice `json:"existing_device"`
+	DeviceN   vectorDevice `json:"new_device"`
+
+	ENPrivate     string `json:"e_n_private"`
+	ENPublic      string `json:"e_n_public"`
+	EEPrivate     string `json:"e_e_private"`
+	EEPublic      string `json:"e_e_public"`
+	OfferNonce    string `json:"offer_nonce"`
+	DeviceOffer   string `json:"device_offer"`
+	OfferHash     string `json:"device_offer_hash"`
+	Commitment    string `json:"commitment"`
+	Statement     string `json:"account_statement"`
+	StatementHash string `json:"account_statement_hash"`
+	Transcript    string `json:"transcript_hash"`
+	SharedSecret  string `json:"x25519_shared"`
+	Digits        string `json:"digits"`
+	PairingKey    string `json:"pairing_key"`
+
+	DeviceKeys      string `json:"device_keys"`
+	DeviceSignature string `json:"device_signature"`
+	BindingTag      string `json:"binding_tag"`
 
 	Secrets       string `json:"account_secrets"`
 	SecretsInfo   string `json:"hpke_info"`
 	SecretsAAD    string `json:"hpke_aad"`
 	SealedSecrets string `json:"sealed_secrets"`
+	// The same secrets sealed with another mailbox's associated data, for
+	// the reject case that uses them.
+	SealedOther string `json:"sealed_secrets_other_mailbox"`
+	OtherAAD    string `json:"hpke_aad_other_mailbox"`
+	Confirm     string `json:"confirm"`
+	FinishedTag string `json:"finished_tag"`
 
-	Numeric numeric `json:"digits_flow"`
-	Flows   []flow  `json:"flows"`
-}
-
-type vectorDevice struct {
-	DeviceID   string `json:"device_id"`
-	DSKSeed    string `json:"dsk_seed"`
-	DSKPublic  string `json:"dsk_public"`
-	DXKPrivate string `json:"dxk_private"`
-	DXKPublic  string `json:"dxk_public"`
+	Steps   []step   `json:"steps"`
+	Rejects []reject `json:"rejects"`
 }
 
 func describe(d device) vectorDevice {
@@ -254,163 +258,153 @@ func describe(d device) vectorDevice {
 
 func pairingStep(arm int, body []byte) []byte { return msg(nil).bytes(arm, body) }
 
-// Step arms of PairingStep.
+// Step arms of PairingStep. 4 is reserved.
 const (
 	armDeviceOffer    = 1
 	armCommitment     = 2
 	armKeyShare       = 3
-	armAccountOffer   = 4
 	armDeviceBinding  = 5
 	armAccountSecrets = 6
 	armFinished       = 7
 )
 
-// BuildPairing builds every pairing vector. seal seals the account secrets.
+// BuildPairing builds every pairing vector. seal seals the account secrets;
+// it is called first for the real secrets, then for the reject case with
+// another mailbox's associated data.
 func BuildPairing(seal sealer) PairingVectors {
 	h := hex.EncodeToString
 	mailbox := id("mailbox")
-	secret := seed("pairing-secret")
+	otherMailbox := id("other mailbox")
 
 	// The account, with the existing device E as its genesis device.
 	accountID := id("account")
 	aik := edKey("aik")
 	e := newDevice("existing")
-	genesisBody := msg(nil).bytes(1, pub(aik)).bytes(2, e.entry(accountID, pub(aik)))
+	ek, es := e.entry(accountID, pub(aik))
+	genesisBody := msg(nil).bytes(1, pub(aik)).bytes(2, msg(nil).bytes(1, ek).bytes(2, es))
 	genesis := newLink(aik, msg(nil).uint(1, 1).bytes(2, accountID).uint(5, uint64(baseTimeMs)).bytes(10, genesisBody))
 
-	// N's keys and opening message M_N.
+	// Step 1: N commits to its offer M_N.
 	n := newDevice("new")
 	eN := xKey("e_n")
-	offer := msg(nil).bytes(1, n.id).bytes(2, pub(n.dsk)).bytes(3, n.dxk.PublicKey().Bytes()).bytes(4, eN.PublicKey().Bytes())
+	nonce := seed("offer nonce")
+	offer := msg(nil).bytes(1, n.id).bytes(2, pub(n.dsk)).bytes(3, n.dxk.PublicKey().Bytes()).
+		bytes(4, eN.PublicKey().Bytes()).bytes(5, nonce)
 	hN := sum(offer)
+	commitment := sum(ctx(ctxPairCommit), offer)
 
-	// E's account statement A, at the head it verified (genesis).
+	// Step 2: E's key share and account statement A, at the head it has
+	// verified (genesis).
+	eE := xKey("e_e")
 	statement := msg(nil).bytes(1, accountID).bytes(2, pub(aik)).uint(3, 0).bytes(4, genesis.hash)
 	hA := sum(statement)
 
-	// N's entry, and the link E appends with it.
-	entry := n.entry(accountID, pub(aik))
-	add := newLink(aik, msg(nil).uint(1, 1).bytes(2, accountID).uint(3, 1).bytes(4, genesis.hash).
-		uint(5, uint64(baseTimeMs+60_000)).bytes(11, msg(nil).bytes(1, entry)))
-
-	// The account secrets, sealed to e_N.
-	axk := xKey("axk")
-	secrets := msg(nil).bytes(1, accountID).bytes(2, aik.Seed()).bytes(3, axk.Bytes()).
-		bytes(4, msg(nil).uint(1, 0).bytes(2, seed("ark/0"))).
-		bytes(5, xKey("rxk").PublicKey().Bytes()).bytes(6, pub(edKey("rsk")))
-	aad := append(append([]byte{}, mailbox...), hN...)
-	sealed := seal(eN.PublicKey(), ctxPairSecrets, aad, secrets)
-
-	mailboxText := idText.EncodeToString(mailbox)
-	qr := func(param string, v []byte) string {
-		return "koda-cloud://pair?v=1&s=" + url.QueryEscape(origin) + "&m=" + mailboxText + "&" + param + "=" + b64(v) + "#" + b64(secret)
-	}
-
-	// The two camera flows share the pairing key from the secret.
-	camKey := kdf(secret, nil, ctxPairKey, 32)
-	accountTag := mac(camKey, ctxPairAccount, mailbox, hN, hA)
-	deviceTag := mac(camKey, ctxPairDevice, mailbox, hN)
-
-	// The digits flow.
-	eE := xKey("e_e")
-	commitment := sum(ctx(ctxPairCommit), offer)
+	// Step 3, then the digits and the pairing key.
 	transcript := sum(ctx(ctxTranscript), mailbox, commitment, eE.PublicKey().Bytes(), hA, hN)
+	digits := fmt.Sprintf("%06d", binary.BigEndian.Uint64(kdf(transcript, nil, infoDigits, 8))%1_000_000)
 	shared, err := eN.ECDH(eE.PublicKey())
 	if err != nil {
 		panic(err)
 	}
-	digitBytes := kdf(transcript, nil, ctxDigits, 8)
-	digits := fmt.Sprintf("%06d", binary.BigEndian.Uint64(digitBytes)%1_000_000)
-	numKey := kdf(shared, transcript, ctxPairKey, 32)
+	key := kdf(shared, transcript, infoPairKey, 32)
 
-	secretsStep := func(key []byte) ([]byte, []byte) {
-		confirm := mac(key, ctxPairConfirm, mailbox, hN, hA, add.hash, sum(sealed))
-		return pairingStep(armAccountSecrets, msg(nil).bytes(1, add.hash).bytes(2, sealed).bytes(3, confirm)), confirm
+	// Step 4: N's binding, tied to this pairing.
+	nk, ns := n.entry(accountID, pub(aik))
+	entry := msg(nil).bytes(1, nk).bytes(2, ns)
+	bindingTag := mac(key, ctxPairBinding, mailbox, hN, hA, sum(nk), sum(ns))
+
+	// Step 5: E appends the link adding N at head_seq + 1 and seals the
+	// account secrets to e_N.
+	add := newLink(aik, msg(nil).uint(1, 1).bytes(2, accountID).uint(3, 1).bytes(4, genesis.hash).
+		uint(5, uint64(baseTimeMs+60_000)).bytes(11, msg(nil).bytes(1, entry)))
+	secrets := msg(nil).bytes(1, accountID).bytes(2, aik.Seed()).bytes(3, xKey("axk").Bytes()).
+		bytes(4, msg(nil).uint(1, 0).bytes(2, seed("ark/0"))).
+		bytes(5, xKey("rxk").PublicKey().Bytes()).bytes(6, pub(edKey("rsk")))
+	aad := append(append([]byte{}, mailbox...), hN...)
+	sealed := seal(eN.PublicKey(), infoPairSecrets, aad, secrets)
+	confirm := mac(key, ctxPairConfirm, mailbox, hN, hA, add.hash, sum(sealed))
+	secretsStep := func(sealed, confirm []byte) []byte {
+		return pairingStep(armAccountSecrets, msg(nil).bytes(1, add.hash).bytes(2, sealed).bytes(3, confirm))
 	}
-	finishedStep := func(key []byte) ([]byte, []byte) {
-		tag := mac(key, ctxPairFinished, mailbox, hN, add.hash)
-		return pairingStep(armFinished, msg(nil).bytes(1, tag)), tag
-	}
-	binding := pairingStep(armDeviceBinding, msg(nil).bytes(1, entry))
 
-	camSecrets, camConfirm := secretsStep(camKey)
-	camFinished, camFinishedTag := finishedStep(camKey)
-	numSecrets, numConfirm := secretsStep(numKey)
-	numFinished, numFinishedTag := finishedStep(numKey)
+	// Step 6.
+	finished := mac(key, ctxPairFinished, mailbox, hN, add.hash)
 
-	accountOffer := pairingStep(armAccountOffer, msg(nil).bytes(1, statement).bytes(2, accountTag))
-	flows := []flow{
-		{
-			Name: "new_device_shows", QR: qr("d", hN), Key: h(camKey), AccountTag: h(accountTag),
-			Confirm: h(camConfirm), FinishedTag: h(camFinishedTag),
-			Steps: []step{
-				{"new", "device_offer", h(pairingStep(armDeviceOffer, msg(nil).bytes(1, offer)))},
-				{"existing", "account_offer", h(accountOffer)},
-				{"new", "device_binding", h(binding)},
-				{"existing", "account_secrets", h(camSecrets)},
-				{"new", "finished", h(camFinished)},
-			},
-		},
-		{
-			Name: "existing_device_shows", QR: qr("a", sum(pub(aik))), Key: h(camKey), DeviceTag: h(deviceTag),
-			AccountTag: h(accountTag), Confirm: h(camConfirm), FinishedTag: h(camFinishedTag),
-			Steps: []step{
-				{"new", "device_offer", h(pairingStep(armDeviceOffer, msg(nil).bytes(1, offer).bytes(2, deviceTag)))},
-				{"existing", "account_offer", h(accountOffer)},
-				{"new", "device_binding", h(binding)},
-				{"existing", "account_secrets", h(camSecrets)},
-				{"new", "finished", h(camFinished)},
-			},
-		},
-		{
-			Name: "digits", Key: h(numKey), Confirm: h(numConfirm), FinishedTag: h(numFinishedTag),
-			Steps: []step{
-				{"new", "commitment", h(pairingStep(armCommitment, msg(nil).bytes(1, commitment)))},
-				{"existing", "key_share", h(pairingStep(armKeyShare, msg(nil).bytes(1, eE.PublicKey().Bytes()).bytes(2, statement)))},
-				{"new", "device_offer", h(pairingStep(armDeviceOffer, msg(nil).bytes(1, offer)))},
-				{"new", "device_binding", h(binding)},
-				{"existing", "account_secrets", h(numSecrets)},
-				{"new", "finished", h(numFinished)},
-			},
-		},
+	// Rejects: values transplanted from another mailbox, or not matching
+	// what was committed. Each must be refused at its step.
+	otherAAD := append(append([]byte{}, otherMailbox...), hN...)
+	sealedOther := seal(eN.PublicKey(), infoPairSecrets, otherAAD, secrets)
+	changedOffer := msg(nil).bytes(1, n.id).bytes(2, pub(n.dsk)).bytes(3, n.dxk.PublicKey().Bytes()).
+		bytes(4, eN.PublicKey().Bytes()).bytes(5, seed("another nonce"))
+	rejects := []reject{
+		{"offer_not_committed", "device_offer", "H(ctx(pair-commit) || offer) differs from the commitment",
+			h(pairingStep(armDeviceOffer, msg(nil).bytes(1, changedOffer)))},
+		{"binding_tag_other_mailbox", "device_binding", "tag computed with another mailbox id",
+			h(pairingStep(armDeviceBinding, msg(nil).bytes(1, entry).bytes(2, mac(key, ctxPairBinding, otherMailbox, hN, hA, sum(nk), sum(ns)))))},
+		{"binding_without_tag", "device_binding", "no tag: an entry signed for another pairing could be replayed",
+			h(pairingStep(armDeviceBinding, msg(nil).bytes(1, entry)))},
+		{"confirm_other_mailbox", "account_secrets", "confirm computed with another mailbox id",
+			h(secretsStep(sealed, mac(key, ctxPairConfirm, otherMailbox, hN, hA, add.hash, sum(sealed))))},
+		{"secrets_sealed_for_other_mailbox", "account_secrets", "confirm verifies, but HPKE open fails: sealed with another mailbox's associated data",
+			h(secretsStep(sealedOther, mac(key, ctxPairConfirm, mailbox, hN, hA, add.hash, sum(sealedOther))))},
+		{"finished_other_mailbox", "finished", "tag computed with another mailbox id",
+			h(pairingStep(armFinished, msg(nil).bytes(1, mac(key, ctxPairFinished, otherMailbox, hN, add.hash))))},
 	}
 
 	return PairingVectors{
 		Comment: "Pairing exchange vectors (spec/v1/pairing.md). Generated by spec/gen; do not edit.",
 		Contexts: map[string]string{
-			"pair_key": ctxPairKey, "pair_device": ctxPairDevice, "pair_account": ctxPairAccount,
-			"pair_commit": ctxPairCommit, "pair_transcript": ctxTranscript, "pair_digits": ctxDigits,
-			"pair_secrets": ctxPairSecrets, "pair_confirm": ctxPairConfirm, "pair_finished": ctxPairFinished,
+			"pair_commit": ctxPairCommit, "pair_transcript": ctxTranscript, "pair_binding": ctxPairBinding,
+			"pair_confirm": ctxPairConfirm, "pair_finished": ctxPairFinished,
+			"pair_key_info": infoPairKey, "pair_digits_info": infoDigits, "pair_secrets_info": infoPairSecrets,
 			"chain_link": ctxChainLink, "chain_link_hash": ctxChainLinkHash, "device_binding": ctxBinding,
 		},
 		Origin:        origin,
 		MailboxID:     h(mailbox),
-		PairingSecret: h(secret),
+		MailboxText:   idText.EncodeToString(mailbox),
+		QR:            "koda-cloud://pair?v=1&s=" + url.QueryEscape(origin) + "&m=" + idText.EncodeToString(mailbox),
 		AccountID:     h(accountID),
 		AIKSeed:       h(aik.Seed()),
 		AIKPublic:     h(pub(aik)),
-		Chain: []vectorLink{
-			{0, h(genesis.payload), h(genesis.signature), h(genesis.hash)},
-			{1, h(add.payload), h(add.signature), h(add.hash)},
-		},
+		Chain:         []vectorLink{{0, h(genesis.payload), h(genesis.signature), h(genesis.hash)}, {1, h(add.payload), h(add.signature), h(add.hash)}},
 		DeviceE:       describe(e),
 		DeviceN:       describe(n),
 		ENPrivate:     h(eN.Bytes()),
 		ENPublic:      h(eN.PublicKey().Bytes()),
+		EEPrivate:     h(eE.Bytes()),
+		EEPublic:      h(eE.PublicKey().Bytes()),
+		OfferNonce:    h(nonce),
 		DeviceOffer:   h(offer),
 		OfferHash:     h(hN),
+		Commitment:    h(commitment),
 		Statement:     h(statement),
 		StatementHash: h(hA),
-		AIKHash:       h(sum(pub(aik))),
-		DeviceEntry:   h(entry),
+		Transcript:    h(transcript),
+		SharedSecret:  h(shared),
+		Digits:        digits,
+		PairingKey:    h(key),
+
+		DeviceKeys:      h(nk),
+		DeviceSignature: h(ns),
+		BindingTag:      h(bindingTag),
+
 		Secrets:       h(secrets),
-		SecretsInfo:   ctxPairSecrets,
+		SecretsInfo:   infoPairSecrets,
 		SecretsAAD:    h(aad),
 		SealedSecrets: h(sealed),
-		Numeric: numeric{
-			EphemeralPrivate: h(eE.Bytes()), EphemeralPublic: h(eE.PublicKey().Bytes()),
-			Commitment: h(commitment), Transcript: h(transcript), SharedSecret: h(shared), Digits: digits,
+		SealedOther:   h(sealedOther),
+		OtherAAD:      h(otherAAD),
+		Confirm:       h(confirm),
+		FinishedTag:   h(finished),
+
+		Steps: []step{
+			{"new", "commitment", h(pairingStep(armCommitment, msg(nil).bytes(1, commitment)))},
+			{"existing", "key_share", h(pairingStep(armKeyShare, msg(nil).bytes(1, eE.PublicKey().Bytes()).bytes(2, statement)))},
+			{"new", "device_offer", h(pairingStep(armDeviceOffer, msg(nil).bytes(1, offer)))},
+			{"new", "device_binding", h(pairingStep(armDeviceBinding, msg(nil).bytes(1, entry).bytes(2, bindingTag)))},
+			{"existing", "account_secrets", h(secretsStep(sealed, confirm))},
+			{"new", "finished", h(pairingStep(armFinished, msg(nil).bytes(1, finished)))},
 		},
-		Flows: flows,
+		Rejects: rejects,
 	}
 }

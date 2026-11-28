@@ -42,6 +42,12 @@ func newService(t *testing.T) (*Service, *clock) {
 	return s, c
 }
 
+// tok is a fresh participant token, as a joiner chooses one.
+func tok() string {
+	t, _ := auth.NewToken()
+	return t
+}
+
 func hashOf(t *testing.T, token string) []byte {
 	t.Helper()
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
@@ -86,7 +92,7 @@ func TestExchange(t *testing.T) {
 	if _, err := s.Post(ctx, o.ID, n, 1, []byte("commitment")); err != nil {
 		t.Fatal(err)
 	}
-	j, err := s.JoinByCode(ctx, o.Code)
+	j, err := s.JoinByCode(ctx, o.Code, tok())
 	if err != nil || j.ID != o.ID || !j.Expires.Equal(o.Expires) {
 		t.Fatalf("join: %+v %v", j, err)
 	}
@@ -134,19 +140,31 @@ func TestPostRules(t *testing.T) {
 	wantCode(t, err, apierr.TooLarge)
 }
 
-func TestThirdJoinEndsPairing(t *testing.T) {
+func TestJoinRetryAndThird(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newService(t)
 	o, _ := s.Open(ctx)
-	if _, err := s.Join(ctx, o.ID); err != nil {
-		t.Fatal(err)
+	mine := tok()
+	j, err := s.Join(ctx, o.ID, mine)
+	if err != nil || j.Token != mine {
+		t.Fatalf("join: %+v %v", j, err)
 	}
-	_, err := s.JoinByCode(ctx, o.Code)
+	// The answer was lost: the same token joins again.
+	if _, err := s.JoinByCode(ctx, o.Code, mine); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	// Anyone else is refused, and the pairing carries on.
+	_, err = s.JoinByCode(ctx, o.Code, tok())
 	wantCode(t, err, apierr.NotFound)
-	_, err = s.Messages(ctx, o.ID, hashOf(t, o.Token), 0)
+	if _, err := s.Messages(ctx, o.ID, hashOf(t, o.Token), 0); err != nil {
+		t.Fatalf("mailbox after a third join: %v", err)
+	}
+	_, err = s.JoinByCode(ctx, "aaaaaaaa", tok())
 	wantCode(t, err, apierr.NotFound)
-	_, err = s.JoinByCode(ctx, "aaaaaaaa")
-	wantCode(t, err, apierr.NotFound)
+	for _, bad := range []string{"", "short", o.Token + "x"} {
+		_, err = s.Join(ctx, o.ID, bad)
+		wantCode(t, err, apierr.Malformed)
+	}
 }
 
 func TestExpiry(t *testing.T) {
@@ -154,9 +172,9 @@ func TestExpiry(t *testing.T) {
 	s, c := newService(t)
 	o, _ := s.Open(ctx)
 	c.add(Life)
-	_, err := s.JoinByCode(ctx, o.Code)
+	_, err := s.JoinByCode(ctx, o.Code, tok())
 	wantCode(t, err, apierr.NotFound)
-	_, err = s.Join(ctx, o.ID)
+	_, err = s.Join(ctx, o.ID, tok())
 	wantCode(t, err, apierr.NotFound)
 	_, err = s.Post(ctx, o.ID, hashOf(t, o.Token), 1, []byte("x"))
 	wantCode(t, err, apierr.NotFound)
@@ -174,7 +192,7 @@ func TestMessagesWaits(t *testing.T) {
 	joined := make(chan Joined, 1)
 	go func() {
 		time.Sleep(50 * time.Millisecond)
-		j, _ := s.Join(ctx, o.ID)
+		j, _ := s.Join(ctx, o.ID, tok())
 		joined <- j
 	}()
 	v, err := s.Messages(ctx, o.ID, n, 0)

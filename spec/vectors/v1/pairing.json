@@ -4,19 +4,19 @@
     "chain_link": "koda-cloud/v1/chain-link",
     "chain_link_hash": "koda-cloud/v1/chain-link-hash",
     "device_binding": "koda-cloud/v1/device-binding",
-    "pair_account": "koda-cloud/v1/pair-account",
+    "pair_binding": "koda-cloud/v1/pair-binding",
     "pair_commit": "koda-cloud/v1/pair-commit",
     "pair_confirm": "koda-cloud/v1/pair-confirm",
-    "pair_device": "koda-cloud/v1/pair-device",
-    "pair_digits": "koda-cloud/v1/pair-digits",
+    "pair_digits_info": "koda-cloud/v1/pair-digits",
     "pair_finished": "koda-cloud/v1/pair-finished",
-    "pair_key": "koda-cloud/v1/pair-key",
-    "pair_secrets": "koda-cloud/v1/pair-secrets",
+    "pair_key_info": "koda-cloud/v1/pair-key",
+    "pair_secrets_info": "koda-cloud/v1/pair-secrets",
     "pair_transcript": "koda-cloud/v1/pair-transcript"
   },
   "origin": "https://cloud.example.org",
   "mailbox_id": "57b4aaa1df1dcc690da7b15b7344bfc5",
-  "pairing_secret": "92ea4ec4f7548bb52eda94fd818c98ef72d5de16012f6f7140296a15b9e848f3",
+  "mailbox_id_text": "k62kvio7dxggsdnhwfnxgrf7yu",
+  "qr": "koda-cloud://pair?v=1\u0026s=https%3A%2F%2Fcloud.example.org\u0026m=k62kvio7dxggsdnhwfnxgrf7yu",
   "account_id": "d66b78c9f42bb6694035e918c0d8b70a",
   "aik_seed": "ba1866486e6efbc98f5bf0af9430fcfe1429af2b8f2eedf1dbb99ac282e9cd51",
   "aik_public": "4e542eaac1693bb32f6610b8110208b5aca59f41fe90b4dd9d99ffb76f7205cc",
@@ -50,133 +50,97 @@
   },
   "e_n_private": "7d2e0284f23f949f2fb490df615826f915732582612a3df6b01ec9f3ee31d51c",
   "e_n_public": "268cf40e558409b3414d1c99ef2bbcbbee5d855e71c4859a80a77b21fd22a626",
-  "device_offer": "0a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d2220268cf40e558409b3414d1c99ef2bbcbbee5d855e71c4859a80a77b21fd22a626",
-  "device_offer_hash": "3dabcdee6c3e4b63d6469568da9568d731780d6ee3274c82c5b5f818a8f70052",
+  "e_e_private": "e70492195d51c8e98e7098d11906c4beea389f5e085c3a86343ca08ba46f959d",
+  "e_e_public": "f2e1651521c38125a46b0fb49069209e056e22aa4b7c8398853b1be8b070cb5d",
+  "offer_nonce": "7898570aa10cb310956a0dae7185fb55e70df59ef67e6e29d87d8428e840cb6d",
+  "device_offer": "0a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d2220268cf40e558409b3414d1c99ef2bbcbbee5d855e71c4859a80a77b21fd22a6262a207898570aa10cb310956a0dae7185fb55e70df59ef67e6e29d87d8428e840cb6d",
+  "device_offer_hash": "acc1b274978bf23bce8346398789a3adaad4f5e8f99fd1dbbe5e773f9854eeda",
+  "commitment": "f97775021248b3ebd74896e5b4cfb5547a24149cfeb2ebec05560d2c651cdc5e",
   "account_statement": "0a10d66b78c9f42bb6694035e918c0d8b70a12204e542eaac1693bb32f6610b8110208b5aca59f41fe90b4dd9d99ffb76f7205cc22206447b7fb98c2da538a3f98f2b1d56ea2ec673d585cb7e336d3d0527eb6494708",
   "account_statement_hash": "3977c08ad08d653b11c1bad63a87c798524d363fefd075fc79de76667831be44",
-  "aik_hash": "ea3eb13ca31391dceab8ffd33e25461e9905e8ee8ed77901a8d4b2b72b997e36",
-  "device_entry": "0a560a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d12403bf376c5a21743ebd3ff8e377288d2d364dac1c8cf46a03a0d06325ab5ab8c04d0471379cd8f85857ed023cb2bb12c1d7bdbe3cfaa23ee358ef949ae9128d106",
+  "transcript_hash": "3ef6d81c5f1f89fbaff060fae0fe6cd141f4247b3420a5abb587da548651a754",
+  "x25519_shared": "4e31d7de74f3e08ef192562ec1fd6bb232fe9d3b32cef32618c5771aaa1e9775",
+  "digits": "444787",
+  "pairing_key": "ecc163a4134c7e4a6f61f1692a437c3392058b582e8ff4b008015e5587742776",
+  "device_keys": "0a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d",
+  "device_signature": "3bf376c5a21743ebd3ff8e377288d2d364dac1c8cf46a03a0d06325ab5ab8c04d0471379cd8f85857ed023cb2bb12c1d7bdbe3cfaa23ee358ef949ae9128d106",
+  "binding_tag": "174ceb89b2f392c1b4c20c3ddfdc6ad66931695537269d422964cd28f4cc6dc8",
   "account_secrets": "0a10d66b78c9f42bb6694035e918c0d8b70a1220ba1866486e6efbc98f5bf0af9430fcfe1429af2b8f2eedf1dbb99ac282e9cd511a20ad4e5a02450eff8dbf0fe3c1ac8492fdde6694b3ca91a1ef3d20940bd5250e8922221220fb21a6355c82f9c566b6a2c4801ee2cceff084648793ca6f53101452b85480282a20bf9203c66a8cdc2f74b8355d185e9f8a1dc65392514eb38614f0da0ba718a0233220ed6c46af83a35cf024e0693e2d7b37dd263205bf455b114702554cdac46830be",
   "hpke_info": "koda-cloud/v1/pair-secrets",
-  "hpke_aad": "57b4aaa1df1dcc690da7b15b7344bfc53dabcdee6c3e4b63d6469568da9568d731780d6ee3274c82c5b5f818a8f70052",
-  "sealed_secrets": "2a92b7344e112cbbc2c1674b413a5a35399a978e14abc40dfd36b4affbe24264ba3d7801d3842a929b9fbd3f1d6d9ff7a9fdfb2905c00ad4df6a0560b92e3a62eeffb05a2f9285f87c4c47dfb285e4b5c798248eceae147aca0953ff694f91ce430bfc9e1aefd8f004f3b906b28055c989a25f32e08c1847037a8dd455765bc5f60922fbe56feb5ffc38b57d071c991504d968e0239927acd57f86141ae7936e83b7bd44a273c92b2269ca9181bcc019a44de634f2ce70e3f7cc4cb74bc4d618d76a9b73e7263a8960aebe90e1f64a8da2195c5f074d87a203a7d6cd490a21ab65b8c2e7615ac14796632ef5367a",
-  "digits_flow": {
-    "e_e_private": "e70492195d51c8e98e7098d11906c4beea389f5e085c3a86343ca08ba46f959d",
-    "e_e_public": "f2e1651521c38125a46b0fb49069209e056e22aa4b7c8398853b1be8b070cb5d",
-    "commitment": "6287d1a7c7f90d4295a6fa8355adc2804ed5d4883360f96abe145ac32909e111",
-    "transcript_hash": "a4ebdf577a49e27fc51cbd5eaeb2aafd91657fc511ebb2f6a830703b6fc61759",
-    "x25519_shared": "4e31d7de74f3e08ef192562ec1fd6bb232fe9d3b32cef32618c5771aaa1e9775",
-    "digits": "860258"
-  },
-  "flows": [
+  "hpke_aad": "57b4aaa1df1dcc690da7b15b7344bfc5acc1b274978bf23bce8346398789a3adaad4f5e8f99fd1dbbe5e773f9854eeda",
+  "sealed_secrets": "2a92b7344e112cbbc2c1674b413a5a35399a978e14abc40dfd36b4affbe24264ba3d7801d3842a929b9fbd3f1d6d9ff7a9fdfb2905c00ad4df6a0560b92e3a62eeffb05a2f9285f87c4c47dfb285e4b5c798248eceae147aca0953ff694f91ce430bfc9e1aefd8f004f3b906b28055c989a25f32e08c1847037a8dd455765bc5f60922fbe56feb5ffc38b57d071c991504d968e0239927acd57f86141ae7936e83b7bd44a273c92b2269ca9181bcc019a44de634f2ce70e3f7cc4cb74bc4d618d76a9b73e7263a8960aebe90e1f64a8da2195c5f074d87a203a7d6cd490a3b511286567a925be87ae9c61939095a",
+  "sealed_secrets_other_mailbox": "b01f3c3dc7584842cfaebe4cc5f2a732651c4ae6043ebac31a7aa0ae2fd16d02bafc9bf0ea4237fb133a5427d4186f105a39e3d65cea0b62ae01df29546ad0365d717e4acf939e25712cd19aac7568d6c4dc8480ac22bcf2c13a25a66592d8bea5d6d02eede6f3deef50024344fcaa8385a9cfbef4dbb9e2237bd0f5ebdec4615f35c1cc1d5f23cdfe8036f9f5284a5657e50c39cab7fa95aa6dea2f30d1b28058ab9bb09cbca39ce32543b399bff0ce878a79ac60a1cbd67aebbc92e28159dd22653261c54c53898db0002f127d4b2387110c442ef2ce631bcd9a1b181d903dae2c41e6a0660ffdfc0d6989bedb",
+  "hpke_aad_other_mailbox": "00eb0cc6c6cd3f783d4e2364ac4e7f40acc1b274978bf23bce8346398789a3adaad4f5e8f99fd1dbbe5e773f9854eeda",
+  "confirm": "2efce31ed83322c347364b4e3983864ecbaf142e9d274e4df6f2715941424e51",
+  "finished_tag": "0637bcdc2429593faa433a5550c442523d3a80a6522d294ec29fadbe44928da7",
+  "steps": [
     {
-      "name": "new_device_shows",
-      "qr": "koda-cloud://pair?v=1\u0026s=https%3A%2F%2Fcloud.example.org\u0026m=k62kvio7dxggsdnhwfnxgrf7yu\u0026d=PavN7mw-S2PWRpVo2pVo1zF4DW7jJ0yCxbX4GKj3AFI#kupOxPdUi7Uu2pT9gYyY73LV3hYBL29xQClqFbnoSPM",
-      "pairing_key": "67ed8da5b4f64470bd697a393cdd637e02a0d92e8565ac788d8de6c1cc2656e1",
-      "steps": [
-        {
-          "from": "new",
-          "step": "device_offer",
-          "body": "0a7a0a780a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d2220268cf40e558409b3414d1c99ef2bbcbbee5d855e71c4859a80a77b21fd22a626"
-        },
-        {
-          "from": "existing",
-          "step": "account_offer",
-          "body": "227a0a560a10d66b78c9f42bb6694035e918c0d8b70a12204e542eaac1693bb32f6610b8110208b5aca59f41fe90b4dd9d99ffb76f7205cc22206447b7fb98c2da538a3f98f2b1d56ea2ec673d585cb7e336d3d0527eb64947081220b3e86c69a0cd817a51e320541172f4d5ecf0bd9c09667868f1302e4fc7660a50"
-        },
-        {
-          "from": "new",
-          "step": "device_binding",
-          "body": "2a9d010a9a010a560a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d12403bf376c5a21743ebd3ff8e377288d2d364dac1c8cf46a03a0d06325ab5ab8c04d0471379cd8f85857ed023cb2bb12c1d7bdbe3cfaa23ee358ef949ae9128d106"
-        },
-        {
-          "from": "existing",
-          "step": "account_secrets",
-          "body": "32b5020a203c12e17df8b57695c62055761ea7364dc0567676b92785ee3c53ef51ec9bb2d312ee012a92b7344e112cbbc2c1674b413a5a35399a978e14abc40dfd36b4affbe24264ba3d7801d3842a929b9fbd3f1d6d9ff7a9fdfb2905c00ad4df6a0560b92e3a62eeffb05a2f9285f87c4c47dfb285e4b5c798248eceae147aca0953ff694f91ce430bfc9e1aefd8f004f3b906b28055c989a25f32e08c1847037a8dd455765bc5f60922fbe56feb5ffc38b57d071c991504d968e0239927acd57f86141ae7936e83b7bd44a273c92b2269ca9181bcc019a44de634f2ce70e3f7cc4cb74bc4d618d76a9b73e7263a8960aebe90e1f64a8da2195c5f074d87a203a7d6cd490a21ab65b8c2e7615ac14796632ef5367a1a2014f2dfd001fe0f1b67f9b220ba7a4cddf79d064eabd15a8704e963fe1cdbdd93"
-        },
-        {
-          "from": "new",
-          "step": "finished",
-          "body": "3a220a20e8c3f3e8bac7c468c85b7cbe66ccdd9f56e543826aea01c2bc9fc79a5675df7c"
-        }
-      ],
-      "account_tag": "b3e86c69a0cd817a51e320541172f4d5ecf0bd9c09667868f1302e4fc7660a50",
-      "confirm": "14f2dfd001fe0f1b67f9b220ba7a4cddf79d064eabd15a8704e963fe1cdbdd93",
-      "finished_tag": "e8c3f3e8bac7c468c85b7cbe66ccdd9f56e543826aea01c2bc9fc79a5675df7c"
+      "from": "new",
+      "step": "commitment",
+      "body": "12220a20f97775021248b3ebd74896e5b4cfb5547a24149cfeb2ebec05560d2c651cdc5e"
     },
     {
-      "name": "existing_device_shows",
-      "qr": "koda-cloud://pair?v=1\u0026s=https%3A%2F%2Fcloud.example.org\u0026m=k62kvio7dxggsdnhwfnxgrf7yu\u0026a=6j6xPKMTkdzquP_TPiVGHpkF6O6O13kBqNSytyuZfjY#kupOxPdUi7Uu2pT9gYyY73LV3hYBL29xQClqFbnoSPM",
-      "pairing_key": "67ed8da5b4f64470bd697a393cdd637e02a0d92e8565ac788d8de6c1cc2656e1",
-      "steps": [
-        {
-          "from": "new",
-          "step": "device_offer",
-          "body": "0a9c010a780a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d2220268cf40e558409b3414d1c99ef2bbcbbee5d855e71c4859a80a77b21fd22a62612204c130bbf4e8df04ccb93313f8dd599aa5804a240d136604bb7efe4b81917e900"
-        },
-        {
-          "from": "existing",
-          "step": "account_offer",
-          "body": "227a0a560a10d66b78c9f42bb6694035e918c0d8b70a12204e542eaac1693bb32f6610b8110208b5aca59f41fe90b4dd9d99ffb76f7205cc22206447b7fb98c2da538a3f98f2b1d56ea2ec673d585cb7e336d3d0527eb64947081220b3e86c69a0cd817a51e320541172f4d5ecf0bd9c09667868f1302e4fc7660a50"
-        },
-        {
-          "from": "new",
-          "step": "device_binding",
-          "body": "2a9d010a9a010a560a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d12403bf376c5a21743ebd3ff8e377288d2d364dac1c8cf46a03a0d06325ab5ab8c04d0471379cd8f85857ed023cb2bb12c1d7bdbe3cfaa23ee358ef949ae9128d106"
-        },
-        {
-          "from": "existing",
-          "step": "account_secrets",
-          "body": "32b5020a203c12e17df8b57695c62055761ea7364dc0567676b92785ee3c53ef51ec9bb2d312ee012a92b7344e112cbbc2c1674b413a5a35399a978e14abc40dfd36b4affbe24264ba3d7801d3842a929b9fbd3f1d6d9ff7a9fdfb2905c00ad4df6a0560b92e3a62eeffb05a2f9285f87c4c47dfb285e4b5c798248eceae147aca0953ff694f91ce430bfc9e1aefd8f004f3b906b28055c989a25f32e08c1847037a8dd455765bc5f60922fbe56feb5ffc38b57d071c991504d968e0239927acd57f86141ae7936e83b7bd44a273c92b2269ca9181bcc019a44de634f2ce70e3f7cc4cb74bc4d618d76a9b73e7263a8960aebe90e1f64a8da2195c5f074d87a203a7d6cd490a21ab65b8c2e7615ac14796632ef5367a1a2014f2dfd001fe0f1b67f9b220ba7a4cddf79d064eabd15a8704e963fe1cdbdd93"
-        },
-        {
-          "from": "new",
-          "step": "finished",
-          "body": "3a220a20e8c3f3e8bac7c468c85b7cbe66ccdd9f56e543826aea01c2bc9fc79a5675df7c"
-        }
-      ],
-      "device_tag": "4c130bbf4e8df04ccb93313f8dd599aa5804a240d136604bb7efe4b81917e900",
-      "account_tag": "b3e86c69a0cd817a51e320541172f4d5ecf0bd9c09667868f1302e4fc7660a50",
-      "confirm": "14f2dfd001fe0f1b67f9b220ba7a4cddf79d064eabd15a8704e963fe1cdbdd93",
-      "finished_tag": "e8c3f3e8bac7c468c85b7cbe66ccdd9f56e543826aea01c2bc9fc79a5675df7c"
+      "from": "existing",
+      "step": "key_share",
+      "body": "1a7a0a20f2e1651521c38125a46b0fb49069209e056e22aa4b7c8398853b1be8b070cb5d12560a10d66b78c9f42bb6694035e918c0d8b70a12204e542eaac1693bb32f6610b8110208b5aca59f41fe90b4dd9d99ffb76f7205cc22206447b7fb98c2da538a3f98f2b1d56ea2ec673d585cb7e336d3d0527eb6494708"
     },
     {
-      "name": "digits",
-      "pairing_key": "05c3c523aa62cbed856ddb82240fef0fec0fbaccfa4cfeab5632e6b6bd6607c5",
-      "steps": [
-        {
-          "from": "new",
-          "step": "commitment",
-          "body": "12220a206287d1a7c7f90d4295a6fa8355adc2804ed5d4883360f96abe145ac32909e111"
-        },
-        {
-          "from": "existing",
-          "step": "key_share",
-          "body": "1a7a0a20f2e1651521c38125a46b0fb49069209e056e22aa4b7c8398853b1be8b070cb5d12560a10d66b78c9f42bb6694035e918c0d8b70a12204e542eaac1693bb32f6610b8110208b5aca59f41fe90b4dd9d99ffb76f7205cc22206447b7fb98c2da538a3f98f2b1d56ea2ec673d585cb7e336d3d0527eb6494708"
-        },
-        {
-          "from": "new",
-          "step": "device_offer",
-          "body": "0a7a0a780a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d2220268cf40e558409b3414d1c99ef2bbcbbee5d855e71c4859a80a77b21fd22a626"
-        },
-        {
-          "from": "new",
-          "step": "device_binding",
-          "body": "2a9d010a9a010a560a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d12403bf376c5a21743ebd3ff8e377288d2d364dac1c8cf46a03a0d06325ab5ab8c04d0471379cd8f85857ed023cb2bb12c1d7bdbe3cfaa23ee358ef949ae9128d106"
-        },
-        {
-          "from": "existing",
-          "step": "account_secrets",
-          "body": "32b5020a203c12e17df8b57695c62055761ea7364dc0567676b92785ee3c53ef51ec9bb2d312ee012a92b7344e112cbbc2c1674b413a5a35399a978e14abc40dfd36b4affbe24264ba3d7801d3842a929b9fbd3f1d6d9ff7a9fdfb2905c00ad4df6a0560b92e3a62eeffb05a2f9285f87c4c47dfb285e4b5c798248eceae147aca0953ff694f91ce430bfc9e1aefd8f004f3b906b28055c989a25f32e08c1847037a8dd455765bc5f60922fbe56feb5ffc38b57d071c991504d968e0239927acd57f86141ae7936e83b7bd44a273c92b2269ca9181bcc019a44de634f2ce70e3f7cc4cb74bc4d618d76a9b73e7263a8960aebe90e1f64a8da2195c5f074d87a203a7d6cd490a21ab65b8c2e7615ac14796632ef5367a1a20b51ebd69b884d056690166c709e4e33df8cfea3830076e037c97db7b14a43f13"
-        },
-        {
-          "from": "new",
-          "step": "finished",
-          "body": "3a220a20bc3ec111aac2a2faf0c14b2e0c343788ae280fd5ef74f13e4d656c997436e913"
-        }
-      ],
-      "confirm": "b51ebd69b884d056690166c709e4e33df8cfea3830076e037c97db7b14a43f13",
-      "finished_tag": "bc3ec111aac2a2faf0c14b2e0c343788ae280fd5ef74f13e4d656c997436e913"
+      "from": "new",
+      "step": "device_offer",
+      "body": "0a9d010a9a010a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d2220268cf40e558409b3414d1c99ef2bbcbbee5d855e71c4859a80a77b21fd22a6262a207898570aa10cb310956a0dae7185fb55e70df59ef67e6e29d87d8428e840cb6d"
+    },
+    {
+      "from": "new",
+      "step": "device_binding",
+      "body": "2abf010a9a010a560a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d12403bf376c5a21743ebd3ff8e377288d2d364dac1c8cf46a03a0d06325ab5ab8c04d0471379cd8f85857ed023cb2bb12c1d7bdbe3cfaa23ee358ef949ae9128d1061220174ceb89b2f392c1b4c20c3ddfdc6ad66931695537269d422964cd28f4cc6dc8"
+    },
+    {
+      "from": "existing",
+      "step": "account_secrets",
+      "body": "32b5020a203c12e17df8b57695c62055761ea7364dc0567676b92785ee3c53ef51ec9bb2d312ee012a92b7344e112cbbc2c1674b413a5a35399a978e14abc40dfd36b4affbe24264ba3d7801d3842a929b9fbd3f1d6d9ff7a9fdfb2905c00ad4df6a0560b92e3a62eeffb05a2f9285f87c4c47dfb285e4b5c798248eceae147aca0953ff694f91ce430bfc9e1aefd8f004f3b906b28055c989a25f32e08c1847037a8dd455765bc5f60922fbe56feb5ffc38b57d071c991504d968e0239927acd57f86141ae7936e83b7bd44a273c92b2269ca9181bcc019a44de634f2ce70e3f7cc4cb74bc4d618d76a9b73e7263a8960aebe90e1f64a8da2195c5f074d87a203a7d6cd490a3b511286567a925be87ae9c61939095a1a202efce31ed83322c347364b4e3983864ecbaf142e9d274e4df6f2715941424e51"
+    },
+    {
+      "from": "new",
+      "step": "finished",
+      "body": "3a220a200637bcdc2429593faa433a5550c442523d3a80a6522d294ec29fadbe44928da7"
+    }
+  ],
+  "rejects": [
+    {
+      "name": "offer_not_committed",
+      "step": "device_offer",
+      "reason": "H(ctx(pair-commit) || offer) differs from the commitment",
+      "body": "0a9d010a9a010a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d2220268cf40e558409b3414d1c99ef2bbcbbee5d855e71c4859a80a77b21fd22a6262a20548543a59ca3588fd80ba4126ebf7ffcd252dac3173d1e4f2dd59deccce436e8"
+    },
+    {
+      "name": "binding_tag_other_mailbox",
+      "step": "device_binding",
+      "reason": "tag computed with another mailbox id",
+      "body": "2abf010a9a010a560a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d12403bf376c5a21743ebd3ff8e377288d2d364dac1c8cf46a03a0d06325ab5ab8c04d0471379cd8f85857ed023cb2bb12c1d7bdbe3cfaa23ee358ef949ae9128d1061220e329d50a32fa154dc376487200d52bef857c104ae9100f1be400095fcc7736e7"
+    },
+    {
+      "name": "binding_without_tag",
+      "step": "device_binding",
+      "reason": "no tag: an entry signed for another pairing could be replayed",
+      "body": "2a9d010a9a010a560a10671aa7a22bbc3cc26f907a02d35f386512207e716f2053169a730cea9b1677781636e66311655001b2daf45462c6ad88ae4a1a202040ae29db98bbbf05de9652075a651904026b51a2fa29ab5fec9e64e1ace26d12403bf376c5a21743ebd3ff8e377288d2d364dac1c8cf46a03a0d06325ab5ab8c04d0471379cd8f85857ed023cb2bb12c1d7bdbe3cfaa23ee358ef949ae9128d106"
+    },
+    {
+      "name": "confirm_other_mailbox",
+      "step": "account_secrets",
+      "reason": "confirm computed with another mailbox id",
+      "body": "32b5020a203c12e17df8b57695c62055761ea7364dc0567676b92785ee3c53ef51ec9bb2d312ee012a92b7344e112cbbc2c1674b413a5a35399a978e14abc40dfd36b4affbe24264ba3d7801d3842a929b9fbd3f1d6d9ff7a9fdfb2905c00ad4df6a0560b92e3a62eeffb05a2f9285f87c4c47dfb285e4b5c798248eceae147aca0953ff694f91ce430bfc9e1aefd8f004f3b906b28055c989a25f32e08c1847037a8dd455765bc5f60922fbe56feb5ffc38b57d071c991504d968e0239927acd57f86141ae7936e83b7bd44a273c92b2269ca9181bcc019a44de634f2ce70e3f7cc4cb74bc4d618d76a9b73e7263a8960aebe90e1f64a8da2195c5f074d87a203a7d6cd490a3b511286567a925be87ae9c61939095a1a20692a1d2db5639a5f7342ceb2fb033603aa644199286dea9d06afb60ad263dccf"
+    },
+    {
+      "name": "secrets_sealed_for_other_mailbox",
+      "step": "account_secrets",
+      "reason": "confirm verifies, but HPKE open fails: sealed with another mailbox's associated data",
+      "body": "32b5020a203c12e17df8b57695c62055761ea7364dc0567676b92785ee3c53ef51ec9bb2d312ee01b01f3c3dc7584842cfaebe4cc5f2a732651c4ae6043ebac31a7aa0ae2fd16d02bafc9bf0ea4237fb133a5427d4186f105a39e3d65cea0b62ae01df29546ad0365d717e4acf939e25712cd19aac7568d6c4dc8480ac22bcf2c13a25a66592d8bea5d6d02eede6f3deef50024344fcaa8385a9cfbef4dbb9e2237bd0f5ebdec4615f35c1cc1d5f23cdfe8036f9f5284a5657e50c39cab7fa95aa6dea2f30d1b28058ab9bb09cbca39ce32543b399bff0ce878a79ac60a1cbd67aebbc92e28159dd22653261c54c53898db0002f127d4b2387110c442ef2ce631bcd9a1b181d903dae2c41e6a0660ffdfc0d6989bedb1a20418de5a1b311d8197f109428324fbe4ca8b1d09ed40cc231cac51be823ed8daa"
+    },
+    {
+      "name": "finished_other_mailbox",
+      "step": "finished",
+      "reason": "tag computed with another mailbox id",
+      "body": "3a220a20cb5dff3c2d5073286b3cbe5754518c0cef73f8ef979658bfc0caed62552dd88a"
     }
   ]
 }

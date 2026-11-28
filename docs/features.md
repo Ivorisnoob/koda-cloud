@@ -12,7 +12,7 @@ The minimum worth releasing: sign up, add devices, and have your library follow 
 
 ### Account and devices
 - **A Koda Cloud account is a Koda profile**, not a Google account and not an email address. Creating one needs no personal details at all.
-- **Add a device by scanning a code.** The new device shows a QR code; a device already on the account scans it. When neither has a camera (two computers), both show six digits and you confirm they match.
+- **Add a device by scanning a code.** One device shows a QR code and the other scans it, or you type its 8 characters where there is no camera. Then both screens show six digits and you confirm they match, which is what stops anyone who saw the code from pairing in your device's place.
 - **A device list** on every device: name, platform, when it was added, when it was last seen. Remove any device from any other; the removed one is signed out at once, cannot read anything written after it left, and can no longer add devices.
 - **A notice on every device when one is added**, so a device you did not add cannot join unseen.
 - **A recovery key**, 24 words shown once when the account is made. With it you can get back in after losing every device. No device keeps a copy, so it cannot be shown again; a device on the account can replace it with new words. Without it and without any device, the data is gone - the server cannot reset it, because it never had it. The app says so plainly before you skip writing it down.

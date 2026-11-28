@@ -11,8 +11,8 @@ import (
 
 // Pairing mailbox errors.
 var (
-	// ErrMailboxFull: a third device tried to join. The mailbox has been
-	// destroyed by the call that returns it.
+	// ErrMailboxFull: a mailbox already has its second participant, and
+	// the join is not a retry of that participant's.
 	ErrMailboxFull = errors.New("store: mailbox already has two participants")
 	// ErrSequence: a message does not continue its sender's sequence.
 	ErrSequence = errors.New("store: mailbox message out of sequence")
@@ -107,19 +107,26 @@ func (d *DB) MailboxByCode(ctx context.Context, codeHash []byte, nowMs int64) (i
 }
 
 // JoinMailbox makes token2Hash the second participant of an open mailbox.
-// When the mailbox already has one, it is destroyed and ErrMailboxFull is
-// returned: someone else knows the code or id, so the pairing must end.
+// The joiner chooses its own token, so a join whose answer was lost is
+// retried with the same one and succeeds again. A join with any other token
+// to a mailbox that has its second participant is ErrMailboxFull, and the
+// mailbox carries on: the digits the person compares, not the mailbox, are
+// what keeps an impostor out (spec/v1/pairing.md).
 func (d *DB) JoinMailbox(ctx context.Context, id ids.ID, token2Hash []byte, nowMs int64) error {
-	full := false
-	err := d.b.writeTx(ctx, func(q queries) error {
+	return d.b.writeTx(ctx, func(q queries) error {
 		m, err := q.lockMailbox(ctx, id[:], nowMs)
 		if err != nil {
 			return err
 		}
 		if m.Token2Hash != nil {
-			full = true
-			_, err := q.deleteMailbox(ctx, id[:])
-			return err
+			if participant(m, token2Hash) == Joiner {
+				return nil
+			}
+			return ErrMailboxFull
+		}
+		// The two participants must hold different tokens.
+		if participant(m, token2Hash) == Opener {
+			return ErrMailboxFull
 		}
 		n, err := q.setMailboxPeer(ctx, id[:], token2Hash, nowMs)
 		if err != nil {
@@ -130,13 +137,6 @@ func (d *DB) JoinMailbox(ctx context.Context, id ids.ID, token2Hash []byte, nowM
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	if full {
-		return ErrMailboxFull
-	}
-	return nil
 }
 
 // PostMailboxMessage appends a participant's message and returns its number
