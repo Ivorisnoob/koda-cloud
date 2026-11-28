@@ -441,6 +441,391 @@ func (x *AckRequest) GetHeads() []*FeedHead {
 	return nil
 }
 
+// POST /v1/sync/snapshots: start a snapshot of one collection. Its
+// ciphertext then goes up in parts.
+type CreateSnapshotRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Collection string                 `protobuf:"bytes,1,opt,name=collection,proto3" json:"collection,omitempty"`
+	// The key epoch the snapshot is encrypted under: the account's current
+	// one.
+	Epoch uint64 `protobuf:"varint,2,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// The feeds of this collection the snapshot covers, each up to seq. The
+	// collection field of each is ignored.
+	Heads []*FeedHead `protobuf:"bytes,3,rep,name=heads,proto3" json:"heads,omitempty"`
+	// Total ciphertext bytes, 1 byte to 64 MB.
+	Size uint64 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	// Number of parts, 1 to 64, each 1 byte to 1 MB.
+	Parts         uint32 `protobuf:"varint,5,opt,name=parts,proto3" json:"parts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateSnapshotRequest) Reset() {
+	*x = CreateSnapshotRequest{}
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateSnapshotRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateSnapshotRequest) ProtoMessage() {}
+
+func (x *CreateSnapshotRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateSnapshotRequest.ProtoReflect.Descriptor instead.
+func (*CreateSnapshotRequest) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_sync_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *CreateSnapshotRequest) GetCollection() string {
+	if x != nil {
+		return x.Collection
+	}
+	return ""
+}
+
+func (x *CreateSnapshotRequest) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *CreateSnapshotRequest) GetHeads() []*FeedHead {
+	if x != nil {
+		return x.Heads
+	}
+	return nil
+}
+
+func (x *CreateSnapshotRequest) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *CreateSnapshotRequest) GetParts() uint32 {
+	if x != nil {
+		return x.Parts
+	}
+	return 0
+}
+
+type CreateSnapshotResponse struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	SnapshotId []byte                 `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
+	// The parts must all arrive before this.
+	ExpiresMs     int64 `protobuf:"varint,2,opt,name=expires_ms,json=expiresMs,proto3" json:"expires_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateSnapshotResponse) Reset() {
+	*x = CreateSnapshotResponse{}
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateSnapshotResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateSnapshotResponse) ProtoMessage() {}
+
+func (x *CreateSnapshotResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateSnapshotResponse.ProtoReflect.Descriptor instead.
+func (*CreateSnapshotResponse) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_sync_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *CreateSnapshotResponse) GetSnapshotId() []byte {
+	if x != nil {
+		return x.SnapshotId
+	}
+	return nil
+}
+
+func (x *CreateSnapshotResponse) GetExpiresMs() int64 {
+	if x != nil {
+		return x.ExpiresMs
+	}
+	return 0
+}
+
+// PUT /v1/sync/snapshots/{id}/parts/{n}, and the answer to
+// GET /v1/sync/snapshots/{id}/parts/{n}.
+type SnapshotPart struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 1 byte to 1 MB.
+	Data          []byte `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SnapshotPart) Reset() {
+	*x = SnapshotPart{}
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SnapshotPart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SnapshotPart) ProtoMessage() {}
+
+func (x *SnapshotPart) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SnapshotPart.ProtoReflect.Descriptor instead.
+func (*SnapshotPart) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_sync_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *SnapshotPart) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type PutSnapshotPartResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True once the last part is stored.
+	Complete      bool `protobuf:"varint,1,opt,name=complete,proto3" json:"complete,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutSnapshotPartResponse) Reset() {
+	*x = PutSnapshotPartResponse{}
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutSnapshotPartResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutSnapshotPartResponse) ProtoMessage() {}
+
+func (x *PutSnapshotPartResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutSnapshotPartResponse.ProtoReflect.Descriptor instead.
+func (*PutSnapshotPartResponse) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_sync_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *PutSnapshotPartResponse) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
+}
+
+type SnapshotInfo struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	SnapshotId []byte                 `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
+	// The device that wrote it.
+	DeviceId      []byte      `protobuf:"bytes,2,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	Collection    string      `protobuf:"bytes,3,opt,name=collection,proto3" json:"collection,omitempty"`
+	Epoch         uint64      `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Heads         []*FeedHead `protobuf:"bytes,5,rep,name=heads,proto3" json:"heads,omitempty"`
+	Size          uint64      `protobuf:"varint,6,opt,name=size,proto3" json:"size,omitempty"`
+	Parts         uint32      `protobuf:"varint,7,opt,name=parts,proto3" json:"parts,omitempty"`
+	CreatedMs     int64       `protobuf:"varint,8,opt,name=created_ms,json=createdMs,proto3" json:"created_ms,omitempty"`
+	CompletedMs   int64       `protobuf:"varint,9,opt,name=completed_ms,json=completedMs,proto3" json:"completed_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SnapshotInfo) Reset() {
+	*x = SnapshotInfo{}
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SnapshotInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SnapshotInfo) ProtoMessage() {}
+
+func (x *SnapshotInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SnapshotInfo.ProtoReflect.Descriptor instead.
+func (*SnapshotInfo) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_sync_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *SnapshotInfo) GetSnapshotId() []byte {
+	if x != nil {
+		return x.SnapshotId
+	}
+	return nil
+}
+
+func (x *SnapshotInfo) GetDeviceId() []byte {
+	if x != nil {
+		return x.DeviceId
+	}
+	return nil
+}
+
+func (x *SnapshotInfo) GetCollection() string {
+	if x != nil {
+		return x.Collection
+	}
+	return ""
+}
+
+func (x *SnapshotInfo) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *SnapshotInfo) GetHeads() []*FeedHead {
+	if x != nil {
+		return x.Heads
+	}
+	return nil
+}
+
+func (x *SnapshotInfo) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *SnapshotInfo) GetParts() uint32 {
+	if x != nil {
+		return x.Parts
+	}
+	return 0
+}
+
+func (x *SnapshotInfo) GetCreatedMs() int64 {
+	if x != nil {
+		return x.CreatedMs
+	}
+	return 0
+}
+
+func (x *SnapshotInfo) GetCompletedMs() int64 {
+	if x != nil {
+		return x.CompletedMs
+	}
+	return 0
+}
+
+// GET /v1/sync/snapshots?collection=<c>
+type ListSnapshotsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Complete snapshots, newest first. The first of each collection is its
+	// current snapshot; the rest are restore points.
+	Snapshots     []*SnapshotInfo `protobuf:"bytes,1,rep,name=snapshots,proto3" json:"snapshots,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSnapshotsResponse) Reset() {
+	*x = ListSnapshotsResponse{}
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSnapshotsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSnapshotsResponse) ProtoMessage() {}
+
+func (x *ListSnapshotsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_sync_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSnapshotsResponse.ProtoReflect.Descriptor instead.
+func (*ListSnapshotsResponse) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_sync_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ListSnapshotsResponse) GetSnapshots() []*SnapshotInfo {
+	if x != nil {
+		return x.Snapshots
+	}
+	return nil
+}
+
 var File_koda_cloud_v1_sync_proto protoreflect.FileDescriptor
 
 const file_koda_cloud_v1_sync_proto_rawDesc = "" +
@@ -483,7 +868,40 @@ const file_koda_cloud_v1_sync_proto_rawDesc = "" +
 	"\bhas_more\x18\x03 \x01(\bR\ahasMore\";\n" +
 	"\n" +
 	"AckRequest\x12-\n" +
-	"\x05heads\x18\x01 \x03(\v2\x17.koda.cloud.v1.FeedHeadR\x05headsBGZEgithub.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1b\x06proto3"
+	"\x05heads\x18\x01 \x03(\v2\x17.koda.cloud.v1.FeedHeadR\x05heads\"\xa6\x01\n" +
+	"\x15CreateSnapshotRequest\x12\x1e\n" +
+	"\n" +
+	"collection\x18\x01 \x01(\tR\n" +
+	"collection\x12\x14\n" +
+	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12-\n" +
+	"\x05heads\x18\x03 \x03(\v2\x17.koda.cloud.v1.FeedHeadR\x05heads\x12\x12\n" +
+	"\x04size\x18\x04 \x01(\x04R\x04size\x12\x14\n" +
+	"\x05parts\x18\x05 \x01(\rR\x05parts\"X\n" +
+	"\x16CreateSnapshotResponse\x12\x1f\n" +
+	"\vsnapshot_id\x18\x01 \x01(\fR\n" +
+	"snapshotId\x12\x1d\n" +
+	"\n" +
+	"expires_ms\x18\x02 \x01(\x03R\texpiresMs\"\"\n" +
+	"\fSnapshotPart\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"5\n" +
+	"\x17PutSnapshotPartResponse\x12\x1a\n" +
+	"\bcomplete\x18\x01 \x01(\bR\bcomplete\"\x9d\x02\n" +
+	"\fSnapshotInfo\x12\x1f\n" +
+	"\vsnapshot_id\x18\x01 \x01(\fR\n" +
+	"snapshotId\x12\x1b\n" +
+	"\tdevice_id\x18\x02 \x01(\fR\bdeviceId\x12\x1e\n" +
+	"\n" +
+	"collection\x18\x03 \x01(\tR\n" +
+	"collection\x12\x14\n" +
+	"\x05epoch\x18\x04 \x01(\x04R\x05epoch\x12-\n" +
+	"\x05heads\x18\x05 \x03(\v2\x17.koda.cloud.v1.FeedHeadR\x05heads\x12\x12\n" +
+	"\x04size\x18\x06 \x01(\x04R\x04size\x12\x14\n" +
+	"\x05parts\x18\a \x01(\rR\x05parts\x12\x1d\n" +
+	"\n" +
+	"created_ms\x18\b \x01(\x03R\tcreatedMs\x12!\n" +
+	"\fcompleted_ms\x18\t \x01(\x03R\vcompletedMs\"R\n" +
+	"\x15ListSnapshotsResponse\x129\n" +
+	"\tsnapshots\x18\x01 \x03(\v2\x1b.koda.cloud.v1.SnapshotInfoR\tsnapshotsBGZEgithub.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1b\x06proto3"
 
 var (
 	file_koda_cloud_v1_sync_proto_rawDescOnce sync.Once
@@ -497,26 +915,35 @@ func file_koda_cloud_v1_sync_proto_rawDescGZIP() []byte {
 	return file_koda_cloud_v1_sync_proto_rawDescData
 }
 
-var file_koda_cloud_v1_sync_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_koda_cloud_v1_sync_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_koda_cloud_v1_sync_proto_goTypes = []any{
-	(*Op)(nil),           // 0: koda.cloud.v1.Op
-	(*PushRequest)(nil),  // 1: koda.cloud.v1.PushRequest
-	(*FeedHead)(nil),     // 2: koda.cloud.v1.FeedHead
-	(*PushResponse)(nil), // 3: koda.cloud.v1.PushResponse
-	(*PulledOp)(nil),     // 4: koda.cloud.v1.PulledOp
-	(*PullResponse)(nil), // 5: koda.cloud.v1.PullResponse
-	(*AckRequest)(nil),   // 6: koda.cloud.v1.AckRequest
+	(*Op)(nil),                      // 0: koda.cloud.v1.Op
+	(*PushRequest)(nil),             // 1: koda.cloud.v1.PushRequest
+	(*FeedHead)(nil),                // 2: koda.cloud.v1.FeedHead
+	(*PushResponse)(nil),            // 3: koda.cloud.v1.PushResponse
+	(*PulledOp)(nil),                // 4: koda.cloud.v1.PulledOp
+	(*PullResponse)(nil),            // 5: koda.cloud.v1.PullResponse
+	(*AckRequest)(nil),              // 6: koda.cloud.v1.AckRequest
+	(*CreateSnapshotRequest)(nil),   // 7: koda.cloud.v1.CreateSnapshotRequest
+	(*CreateSnapshotResponse)(nil),  // 8: koda.cloud.v1.CreateSnapshotResponse
+	(*SnapshotPart)(nil),            // 9: koda.cloud.v1.SnapshotPart
+	(*PutSnapshotPartResponse)(nil), // 10: koda.cloud.v1.PutSnapshotPartResponse
+	(*SnapshotInfo)(nil),            // 11: koda.cloud.v1.SnapshotInfo
+	(*ListSnapshotsResponse)(nil),   // 12: koda.cloud.v1.ListSnapshotsResponse
 }
 var file_koda_cloud_v1_sync_proto_depIdxs = []int32{
-	0, // 0: koda.cloud.v1.PushRequest.ops:type_name -> koda.cloud.v1.Op
-	2, // 1: koda.cloud.v1.PushResponse.heads:type_name -> koda.cloud.v1.FeedHead
-	4, // 2: koda.cloud.v1.PullResponse.ops:type_name -> koda.cloud.v1.PulledOp
-	2, // 3: koda.cloud.v1.AckRequest.heads:type_name -> koda.cloud.v1.FeedHead
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	0,  // 0: koda.cloud.v1.PushRequest.ops:type_name -> koda.cloud.v1.Op
+	2,  // 1: koda.cloud.v1.PushResponse.heads:type_name -> koda.cloud.v1.FeedHead
+	4,  // 2: koda.cloud.v1.PullResponse.ops:type_name -> koda.cloud.v1.PulledOp
+	2,  // 3: koda.cloud.v1.AckRequest.heads:type_name -> koda.cloud.v1.FeedHead
+	2,  // 4: koda.cloud.v1.CreateSnapshotRequest.heads:type_name -> koda.cloud.v1.FeedHead
+	2,  // 5: koda.cloud.v1.SnapshotInfo.heads:type_name -> koda.cloud.v1.FeedHead
+	11, // 6: koda.cloud.v1.ListSnapshotsResponse.snapshots:type_name -> koda.cloud.v1.SnapshotInfo
+	7,  // [7:7] is the sub-list for method output_type
+	7,  // [7:7] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_koda_cloud_v1_sync_proto_init() }
@@ -530,7 +957,7 @@ func file_koda_cloud_v1_sync_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koda_cloud_v1_sync_proto_rawDesc), len(file_koda_cloud_v1_sync_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

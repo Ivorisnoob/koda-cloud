@@ -22,7 +22,7 @@ server/
   internal/httpapi/      routes, middleware (limits, auth, request ids, panics), error codes
   internal/auth/         challenges, sessions, device-chain checks
   internal/chain/        device chain verification (signatures, sequence, previous hash)
-  internal/syncstore/    feeds, ops, cursors, acknowledgements; snapshots and compaction next
+  internal/syncstore/    feeds, ops, cursors, acknowledgements, snapshots, compaction
   internal/blobs/        content-addressed blob storage (database or filesystem)
   internal/pairing/      pairing mailboxes: codes, participant tokens, waiting reads
   internal/invites/      invites and friendships
@@ -40,7 +40,7 @@ server/
 tools/                   a separate Go module pinning the build tools (sqlc, buf, protoc-gen-go, govulncheck)
 ```
 
-`internal/blobs`, `invites`, `mls` and `live` arrive with their milestones, and sync's snapshots and compaction with theirs; their tables are already in the first migration. Pairing replaced its placeholder tables in migration 3.
+`internal/blobs`, `invites`, `mls` and `live` arrive with their milestones; their tables are already in the first migration. Pairing replaced its placeholder tables in migration 3, snapshots theirs in migration 5.
 
 **Dependencies, each justified:**
 
@@ -67,7 +67,7 @@ Build-time tools are pinned in `tools/go.mod` and run with `go tool`, so they ne
 - **What is stored:** accounts (id, created, plan, the wrapped recovery bundle and recovery public key), every AIK public key each account has had, the device chain links, device public keys, when each device last opened a session, session token hashes, spent challenge hashes until they expire, one-time registration code hashes, pairing mailboxes (code and participant token hashes, opaque message bodies, for 10 minutes at most), feeds and ops (ciphertext), snapshots (ciphertext), blobs (ciphertext, or a path to it), invites (secret hashes), friendships, MLS key packages, MLS group epochs, commits and queued messages, usage counters, and the server's challenge MAC key.
 - **What is never stored:** plaintext of anything a device sent, session tokens, invite secrets, registration codes, IP addresses, user agents.
 - Ownership is enforced by the schema: sessions, feeds, snapshots, acknowledgements and key packages reference `(account_id, device_id)` together, so a row can never pair a device with another account. Removed devices keep their row for the account's lifetime, so a device id or key is never reused.
-- **Compaction** runs hourly: ops covered by a snapshot every active device has acknowledged, expired mailboxes, challenges and invites, restore points past the account's limit, MLS messages older than 30 days.
+- **Compaction** runs with the janitor, every 10 minutes, and for one account after it acknowledges or completes a snapshot: ops covered by the newest snapshot of their collection that every other active device has acknowledged, unfinished snapshots past their hour, restore points past the account's restore days, and, while an account is over its sync storage, its oldest restore points (spec/v1/sync.md). Also expired mailboxes, challenges and invites, and MLS messages older than 30 days.
 - **Blobs** live in the database by default, or in a directory (`blob_dir`) for larger servers. An S3-compatible store can be added behind the same interface.
 - **Backups** of the database contain only ciphertext and public keys; an operator can back it up like any other database.
 

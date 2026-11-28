@@ -75,9 +75,10 @@ No session, by design, because the new device has no account yet; each participa
 |---|---|
 | `POST /v1/sync/push` | Up to 500 ops for one or more of the device's own feeds, each `{collection, seq, epoch, ciphertext}`, all or none. Sequence numbers must continue the feed exactly, and an identical retry of a stored op changes nothing; the server answers with the heads or `sequence_conflict`. New ops must be under the account's current epoch (`stale_epoch`). A device over its plan's device limit is read-only (`limit_reached`). Rules: [spec/v1/sync.md](../spec/v1/sync.md). |
 | `GET /v1/sync/pull?cursor=<c>` | Everything other devices appended since the cursor, across all collections, in the order the server stored it, paged (500 ops, about 1 MB), with a new opaque cursor. Ops are opaque to the server. |
-| `POST /v1/sync/snapshot` | An encrypted snapshot of one collection plus the feed heads it covers |
-| `GET /v1/sync/snapshot/{collection}` | The newest snapshot, for a new device's first sync |
-| `GET /v1/sync/restore-points` | Snapshot dates available as restore points |
+| `POST /v1/sync/snapshots` | Start an encrypted snapshot of one collection: its epoch, the feed heads it covers, its size and number of parts (up to 64 MB in 1 MB parts) |
+| `PUT /v1/sync/snapshots/{id}/parts/{n}` | Upload part `n`, in order; the snapshot is complete with its last part |
+| `GET /v1/sync/snapshots?collection=<c>` | Complete snapshots, newest first: the first of each collection is its current snapshot (for a new device's first sync), the rest are restore points |
+| `GET /v1/sync/snapshots/{id}/parts/{n}` | Download part `n` of a complete snapshot |
 | `POST /v1/sync/ack` | The heads of other devices' feeds this device has applied, so covered ops can be compacted. Never moves back. |
 
 ### Blobs

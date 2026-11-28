@@ -20,6 +20,8 @@ type syncer struct {
 	acct *chaintest.Account
 	dev  *chaintest.Device
 	tok  []byte
+	// clock spaces out the snapshots a test makes.
+	clock int64
 }
 
 func newSyncer(t *testing.T, db *DB, acct *chaintest.Account, d *chaintest.Device) *syncer {

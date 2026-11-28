@@ -46,6 +46,31 @@ func (q *Queries) AddSyncBytes(ctx context.Context, arg AddSyncBytesParams) (int
 	return result.RowsAffected()
 }
 
+const advanceSnapshot = `-- name: AdvanceSnapshot :execrows
+UPDATE snapshots SET parts_done = parts_done + 1, bytes_done = bytes_done + ?1, completed_ms = ?2
+WHERE id = ?3 AND parts_done = ?4 AND completed_ms IS NULL
+`
+
+type AdvanceSnapshotParams struct {
+	Size         int64
+	CompletedMs  sql.NullInt64
+	ID           []byte
+	OldPartsDone int64
+}
+
+func (q *Queries) AdvanceSnapshot(ctx context.Context, arg AdvanceSnapshotParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, advanceSnapshot,
+		arg.Size,
+		arg.CompletedMs,
+		arg.ID,
+		arg.OldPartsDone,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const countAccountKeysWithAIK = `-- name: CountAccountKeysWithAIK :one
 SELECT COUNT(*) FROM account_keys WHERE account_id = ?1 AND aik_public = ?2
 `
@@ -157,6 +182,31 @@ func (q *Queries) DeleteMailbox(ctx context.Context, id []byte) (int64, error) {
 	return result.RowsAffected()
 }
 
+const deleteOpsUpTo = `-- name: DeleteOpsUpTo :execrows
+DELETE FROM ops
+WHERE account_id = ?1 AND device_id = ?2 AND collection = ?3 AND seq <= ?4
+`
+
+type DeleteOpsUpToParams struct {
+	AccountID  []byte
+	DeviceID   []byte
+	Collection string
+	MaxSeq     int64
+}
+
+func (q *Queries) DeleteOpsUpTo(ctx context.Context, arg DeleteOpsUpToParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteOpsUpTo,
+		arg.AccountID,
+		arg.DeviceID,
+		arg.Collection,
+		arg.MaxSeq,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE token_hash = ?1
 `
@@ -164,6 +214,18 @@ DELETE FROM sessions WHERE token_hash = ?1
 func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	_, err := q.db.ExecContext(ctx, deleteSession, tokenHash)
 	return err
+}
+
+const deleteSnapshot = `-- name: DeleteSnapshot :execrows
+DELETE FROM snapshots WHERE id = ?1
+`
+
+func (q *Queries) DeleteSnapshot(ctx context.Context, id []byte) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSnapshot, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const getAccount = `-- name: GetAccount :one
@@ -462,6 +524,65 @@ func (q *Queries) GetSignerAIK(ctx context.Context, arg GetSignerAIKParams) ([]b
 	return aik_public, err
 }
 
+const getSnapshot = `-- name: GetSnapshot :one
+SELECT id, device_id, collection, epoch, size, parts, parts_done, bytes_done, created_ms, expires_ms, completed_ms
+FROM snapshots WHERE id = ?1 AND account_id = ?2
+`
+
+type GetSnapshotParams struct {
+	ID        []byte
+	AccountID []byte
+}
+
+type GetSnapshotRow struct {
+	ID          []byte
+	DeviceID    []byte
+	Collection  string
+	Epoch       int64
+	Size        int64
+	Parts       int64
+	PartsDone   int64
+	BytesDone   int64
+	CreatedMs   int64
+	ExpiresMs   int64
+	CompletedMs sql.NullInt64
+}
+
+func (q *Queries) GetSnapshot(ctx context.Context, arg GetSnapshotParams) (GetSnapshotRow, error) {
+	row := q.db.QueryRowContext(ctx, getSnapshot, arg.ID, arg.AccountID)
+	var i GetSnapshotRow
+	err := row.Scan(
+		&i.ID,
+		&i.DeviceID,
+		&i.Collection,
+		&i.Epoch,
+		&i.Size,
+		&i.Parts,
+		&i.PartsDone,
+		&i.BytesDone,
+		&i.CreatedMs,
+		&i.ExpiresMs,
+		&i.CompletedMs,
+	)
+	return i, err
+}
+
+const getSnapshotPart = `-- name: GetSnapshotPart :one
+SELECT data FROM snapshot_parts WHERE snapshot_id = ?1 AND n = ?2
+`
+
+type GetSnapshotPartParams struct {
+	SnapshotID []byte
+	N          int64
+}
+
+func (q *Queries) GetSnapshotPart(ctx context.Context, arg GetSnapshotPartParams) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, getSnapshotPart, arg.SnapshotID, arg.N)
+	var data []byte
+	err := row.Scan(&data)
+	return data, err
+}
+
 const insertAccount = `-- name: InsertAccount :exec
 INSERT INTO accounts (id, created_ms, plan, aik_public, recovery_public, recovery_bundle, chain_seq, chain_head_hash, epoch)
 VALUES (?1, ?2, NULL, ?3, ?4, ?5, 0, ?6, 0)
@@ -693,6 +814,70 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 	return err
 }
 
+const insertSnapshot = `-- name: InsertSnapshot :exec
+
+INSERT INTO snapshots (id, account_id, device_id, collection, epoch, size, parts, created_ms, expires_ms)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+`
+
+type InsertSnapshotParams struct {
+	ID         []byte
+	AccountID  []byte
+	DeviceID   []byte
+	Collection string
+	Epoch      int64
+	Size       int64
+	Parts      int64
+	CreatedMs  int64
+	ExpiresMs  int64
+}
+
+// Snapshots and compaction (spec/v1/sync.md).
+func (q *Queries) InsertSnapshot(ctx context.Context, arg InsertSnapshotParams) error {
+	_, err := q.db.ExecContext(ctx, insertSnapshot,
+		arg.ID,
+		arg.AccountID,
+		arg.DeviceID,
+		arg.Collection,
+		arg.Epoch,
+		arg.Size,
+		arg.Parts,
+		arg.CreatedMs,
+		arg.ExpiresMs,
+	)
+	return err
+}
+
+const insertSnapshotHead = `-- name: InsertSnapshotHead :exec
+INSERT INTO snapshot_heads (snapshot_id, feed_device_id, seq) VALUES (?1, ?2, ?3)
+`
+
+type InsertSnapshotHeadParams struct {
+	SnapshotID   []byte
+	FeedDeviceID []byte
+	Seq          int64
+}
+
+func (q *Queries) InsertSnapshotHead(ctx context.Context, arg InsertSnapshotHeadParams) error {
+	_, err := q.db.ExecContext(ctx, insertSnapshotHead, arg.SnapshotID, arg.FeedDeviceID, arg.Seq)
+	return err
+}
+
+const insertSnapshotPart = `-- name: InsertSnapshotPart :exec
+INSERT INTO snapshot_parts (snapshot_id, n, data) VALUES (?1, ?2, ?3)
+`
+
+type InsertSnapshotPartParams struct {
+	SnapshotID []byte
+	N          int64
+	Data       []byte
+}
+
+func (q *Queries) InsertSnapshotPart(ctx context.Context, arg InsertSnapshotPartParams) error {
+	_, err := q.db.ExecContext(ctx, insertSnapshotPart, arg.SnapshotID, arg.N, arg.Data)
+	return err
+}
+
 const insertUsedChallenge = `-- name: InsertUsedChallenge :execrows
 INSERT INTO used_challenges (nonce_hash, expires_ms) VALUES (?1, ?2)
 ON CONFLICT (nonce_hash) DO NOTHING
@@ -709,6 +894,77 @@ func (q *Queries) InsertUsedChallenge(ctx context.Context, arg InsertUsedChallen
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const listAccountAcks = `-- name: ListAccountAcks :many
+SELECT device_id, feed_device_id, collection, seq FROM sync_acks WHERE account_id = ?1
+`
+
+type ListAccountAcksRow struct {
+	DeviceID     []byte
+	FeedDeviceID []byte
+	Collection   string
+	Seq          int64
+}
+
+func (q *Queries) ListAccountAcks(ctx context.Context, accountID []byte) ([]ListAccountAcksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAccountAcks, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAccountAcksRow
+	for rows.Next() {
+		var i ListAccountAcksRow
+		if err := rows.Scan(
+			&i.DeviceID,
+			&i.FeedDeviceID,
+			&i.Collection,
+			&i.Seq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccountIDs = `-- name: ListAccountIDs :many
+SELECT id FROM accounts WHERE id > ?1 ORDER BY id LIMIT ?2
+`
+
+type ListAccountIDsParams struct {
+	After   []byte
+	MaxRows int64
+}
+
+func (q *Queries) ListAccountIDs(ctx context.Context, arg ListAccountIDsParams) ([][]byte, error) {
+	rows, err := q.db.QueryContext(ctx, listAccountIDs, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var id []byte
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAcks = `-- name: ListAcks :many
@@ -828,6 +1084,39 @@ func (q *Queries) ListChainLinks(ctx context.Context, arg ListChainLinksParams) 
 	return items, nil
 }
 
+const listFeeds = `-- name: ListFeeds :many
+SELECT device_id, collection, head_seq FROM feeds WHERE account_id = ?1 ORDER BY device_id, collection
+`
+
+type ListFeedsRow struct {
+	DeviceID   []byte
+	Collection string
+	HeadSeq    int64
+}
+
+func (q *Queries) ListFeeds(ctx context.Context, accountID []byte) ([]ListFeedsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFeeds, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFeedsRow
+	for rows.Next() {
+		var i ListFeedsRow
+		if err := rows.Scan(&i.DeviceID, &i.Collection, &i.HeadSeq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpsAfter = `-- name: ListOpsAfter :many
 SELECT pos, device_id, collection, seq, epoch, ciphertext, received_ms FROM ops
 WHERE account_id = ?1 AND pos > ?2 AND pos <= ?3
@@ -920,6 +1209,93 @@ func (q *Queries) ListPeerMessages(ctx context.Context, arg ListPeerMessagesPara
 	for rows.Next() {
 		var i ListPeerMessagesRow
 		if err := rows.Scan(&i.N, &i.Body); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSnapshotHeads = `-- name: ListSnapshotHeads :many
+SELECT feed_device_id, seq FROM snapshot_heads WHERE snapshot_id = ?1 ORDER BY feed_device_id
+`
+
+type ListSnapshotHeadsRow struct {
+	FeedDeviceID []byte
+	Seq          int64
+}
+
+func (q *Queries) ListSnapshotHeads(ctx context.Context, snapshotID []byte) ([]ListSnapshotHeadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSnapshotHeads, snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSnapshotHeadsRow
+	for rows.Next() {
+		var i ListSnapshotHeadsRow
+		if err := rows.Scan(&i.FeedDeviceID, &i.Seq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSnapshots = `-- name: ListSnapshots :many
+SELECT id, device_id, collection, epoch, size, parts, parts_done, bytes_done, created_ms, expires_ms, completed_ms
+FROM snapshots WHERE account_id = ?1
+ORDER BY created_ms DESC, id
+`
+
+type ListSnapshotsRow struct {
+	ID          []byte
+	DeviceID    []byte
+	Collection  string
+	Epoch       int64
+	Size        int64
+	Parts       int64
+	PartsDone   int64
+	BytesDone   int64
+	CreatedMs   int64
+	ExpiresMs   int64
+	CompletedMs sql.NullInt64
+}
+
+func (q *Queries) ListSnapshots(ctx context.Context, accountID []byte) ([]ListSnapshotsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSnapshots, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSnapshotsRow
+	for rows.Next() {
+		var i ListSnapshotsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DeviceID,
+			&i.Collection,
+			&i.Epoch,
+			&i.Size,
+			&i.Parts,
+			&i.PartsDone,
+			&i.BytesDone,
+			&i.CreatedMs,
+			&i.ExpiresMs,
+			&i.CompletedMs,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1114,6 +1490,30 @@ func (q *Queries) SetOpPos(ctx context.Context, arg SetOpPosParams) (int64, erro
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const sumOpBytesUpTo = `-- name: SumOpBytesUpTo :one
+SELECT CAST(COALESCE(SUM(length(ciphertext)), 0) AS BIGINT) AS bytes FROM ops
+WHERE account_id = ?1 AND device_id = ?2 AND collection = ?3 AND seq <= ?4
+`
+
+type SumOpBytesUpToParams struct {
+	AccountID  []byte
+	DeviceID   []byte
+	Collection string
+	MaxSeq     int64
+}
+
+func (q *Queries) SumOpBytesUpTo(ctx context.Context, arg SumOpBytesUpToParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sumOpBytesUpTo,
+		arg.AccountID,
+		arg.DeviceID,
+		arg.Collection,
+		arg.MaxSeq,
+	)
+	var bytes int64
+	err := row.Scan(&bytes)
+	return bytes, err
 }
 
 const touchDevice = `-- name: TouchDevice :exec

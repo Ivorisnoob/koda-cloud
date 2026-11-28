@@ -34,6 +34,7 @@ import (
 	"github.com/Ivorisnoob/koda-cloud/server/internal/httpapi"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/limits"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/syncstore"
 )
 
 // Set at build time with -ldflags "-X main.version=... -X main.commit=...".
@@ -164,8 +165,9 @@ func serve(cfg *config.Config) error {
 		Registration: cfg.Registration, DefaultPlan: defaultPlan, BlobDir: cfg.BlobDir,
 	}, db, maintenance)
 
+	syncLog := syncstore.New(db, cfg.Plans.Plans)
 	handler := httpapi.New(httpapi.Deps{
-		DB: db, Auth: authn, Limits: lim, Plans: cfg.Plans.Plans, Status: status,
+		DB: db, Auth: authn, Limits: lim, Plans: cfg.Plans.Plans, Status: status, Sync: syncLog,
 		TrustedProxies: cfg.Proxies, Registration: cfg.Registration, HSTS: cfg.BehindTLS(),
 		Maintenance: maintenance,
 	})
@@ -183,7 +185,7 @@ func serve(cfg *config.Config) error {
 		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
 	}
 
-	go janitor(ctx, db, lim)
+	go janitor(ctx, db, lim, syncLog)
 
 	errc := make(chan error, 1)
 	go func() {
@@ -224,9 +226,9 @@ func serve(cfg *config.Config) error {
 }
 
 // janitor deletes expired sessions, used challenges and pairing mailboxes,
-// and drops idle
+// compacts the sync log, and drops idle
 // rate-limit buckets.
-func janitor(ctx context.Context, db *store.DB, lim *limits.Set) {
+func janitor(ctx context.Context, db *store.DB, lim *limits.Set, syncLog *syncstore.Service) {
 	t := time.NewTicker(janitorInterval)
 	defer t.Stop()
 	for {
@@ -247,6 +249,15 @@ func janitor(ctx context.Context, db *store.DB, lim *limits.Set) {
 				continue
 			}
 			slog.Debug("janitor", "sessions", s, "challenges", c, "mailboxes", m)
+			// Compaction takes as long as it takes, under its own deadline.
+			cctx, cancel = context.WithTimeout(ctx, janitorInterval/2)
+			comp, err := syncLog.CompactAll(cctx, now)
+			cancel()
+			if err != nil {
+				slog.Warn("compaction", "error", err.Error())
+				continue
+			}
+			slog.Debug("compaction", "ops", comp.Ops, "snapshots", comp.Snapshots, "bytes", comp.Bytes)
 		}
 	}
 }

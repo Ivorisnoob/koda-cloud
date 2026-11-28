@@ -196,14 +196,30 @@ type Session struct {
 }
 
 type Snapshot struct {
-	ID         []byte
-	AccountID  []byte
-	DeviceID   []byte
-	Collection string
-	Epoch      int64
-	Heads      []byte
-	Ciphertext []byte
-	CreatedMs  int64
+	ID          []byte
+	AccountID   []byte
+	DeviceID    []byte
+	Collection  string
+	Epoch       int64
+	Size        int64
+	Parts       int64
+	PartsDone   int64
+	BytesDone   int64
+	CreatedMs   int64
+	ExpiresMs   int64
+	CompletedMs sql.NullInt64
+}
+
+type SnapshotHead struct {
+	SnapshotID   []byte
+	FeedDeviceID []byte
+	Seq          int64
+}
+
+type SnapshotPart struct {
+	SnapshotID []byte
+	N          int64
+	Data       []byte
 }
 
 type SyncAck struct {

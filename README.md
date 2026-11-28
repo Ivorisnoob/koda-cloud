@@ -38,7 +38,8 @@ The full list, in the order it will be built: [docs/features.md](docs/features.m
 | Accounts, the signed device chain, device sign-in | Built, with a written spec and test vectors |
 | Pairing mailboxes (the server's relay for adding a device) | Built, with a written spec; the messages the apps exchange through it are specified with `core/` |
 | The sync log: pushing, pulling and acknowledging encrypted ops | Built, with a written spec; the op envelope is specified with `core/` |
-| Snapshots, restore points, compaction, recovery, account deletion | Next |
+| Snapshots, restore points and compaction | Built, with a written spec |
+| Recovery, account deletion | Next |
 | Friends, rooms, the live connection, admin API | Later |
 | `core/`, the shared client library the apps will use | Not started |
 | Koda apps connecting to it | Not started |

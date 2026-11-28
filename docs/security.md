@@ -150,7 +150,7 @@ Every change a device makes is one **op**, appended to that device's own feed fo
 - **Padding.** Every ciphertext is padded to the next size bucket (256 B, 1 KB, 4 KB, 16 KB, 64 KB, then 64 KB steps), so the server cannot tell a like from a rename by size.
 
 ### Snapshots and restore points
-A device periodically writes an encrypted snapshot of a collection, with the feed heads it includes. The server can then discard ops covered by a snapshot that every active device has acknowledged. Restore points are snapshots kept for the configured number of days.
+A device periodically writes an encrypted snapshot of a collection, with the feed heads it includes, under the current epoch. The server can then discard ops covered by the newest snapshot that every other active device has acknowledged. Restore points are older snapshots, kept for the configured number of days. The server sees a snapshot's collection, size, epoch, heads and times, never its contents; a device trusts a snapshot only through the signatures inside it, as it does ops.
 
 ### Blobs
 Profile pictures and playlist covers are encrypted with a fresh random key and stored by the SHA-256 of the ciphertext. The key travels only inside the op that references the blob. The server stores opaque bytes of a padded size.

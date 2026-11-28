@@ -58,3 +58,57 @@ message AckRequest {
   // 2000. An acknowledgement never moves a head back.
   repeated FeedHead heads = 1;
 }
+
+// POST /v1/sync/snapshots: start a snapshot of one collection. Its
+// ciphertext then goes up in parts.
+message CreateSnapshotRequest {
+  string collection = 1;
+  // The key epoch the snapshot is encrypted under: the account's current
+  // one.
+  uint64 epoch = 2;
+  // The feeds of this collection the snapshot covers, each up to seq. The
+  // collection field of each is ignored.
+  repeated FeedHead heads = 3;
+  // Total ciphertext bytes, 1 byte to 64 MB.
+  uint64 size = 4;
+  // Number of parts, 1 to 64, each 1 byte to 1 MB.
+  uint32 parts = 5;
+}
+
+message CreateSnapshotResponse {
+  bytes snapshot_id = 1;
+  // The parts must all arrive before this.
+  int64 expires_ms = 2;
+}
+
+// PUT /v1/sync/snapshots/{id}/parts/{n}, and the answer to
+// GET /v1/sync/snapshots/{id}/parts/{n}.
+message SnapshotPart {
+  // 1 byte to 1 MB.
+  bytes data = 1;
+}
+
+message PutSnapshotPartResponse {
+  // True once the last part is stored.
+  bool complete = 1;
+}
+
+message SnapshotInfo {
+  bytes snapshot_id = 1;
+  // The device that wrote it.
+  bytes device_id = 2;
+  string collection = 3;
+  uint64 epoch = 4;
+  repeated FeedHead heads = 5;
+  uint64 size = 6;
+  uint32 parts = 7;
+  int64 created_ms = 8;
+  int64 completed_ms = 9;
+}
+
+// GET /v1/sync/snapshots?collection=<c>
+message ListSnapshotsResponse {
+  // Complete snapshots, newest first. The first of each collection is its
+  // current snapshot; the rest are restore points.
+  repeated SnapshotInfo snapshots = 1;
+}

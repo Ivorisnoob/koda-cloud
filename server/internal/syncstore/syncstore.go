@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"github.com/Ivorisnoob/koda-cloud/server/internal/apierr"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/ids"
@@ -100,14 +101,9 @@ func (s *Service) Push(ctx context.Context, accountID, deviceID ids.ID, sessionH
 	}
 	heads, err := s.db.PushOps(ctx, store.Push{
 		AccountID: accountID, DeviceID: deviceID, SessionHash: sessionHash, Ops: ops, NowMs: nowMs,
-		Allow: func(plan string, position int) error {
-			// A device over its plan's device limit keeps reading but
-			// cannot write (CLAUDE.md invariant 11).
-			if _, p := s.plans.For(plan); limits.ReadOnly(position, p) {
-				return apierr.Limited("devices")
-			}
-			return nil
-		},
+		// A device over its plan's device limit keeps reading but cannot
+		// write (CLAUDE.md invariant 11).
+		Allow: s.allowWrite,
 		Fits: func(plan string, used, added int64) error {
 			// Ops stop at the storage limit; reading, acknowledging and
 			// everything already stored stay as they are.
@@ -143,7 +139,12 @@ func (s *Service) Ack(ctx context.Context, accountID, deviceID ids.ID, heads []s
 			return apierr.New(apierr.Malformed, "collection")
 		}
 	}
-	return mapErr(s.db.Ack(ctx, accountID, deviceID, heads, nowMs))
+	if err := s.db.Ack(ctx, accountID, deviceID, heads, nowMs); err != nil {
+		return mapErr(err)
+	}
+	// An acknowledgement may be the last one an op was waiting for.
+	_, err := s.Compact(ctx, accountID, time.UnixMilli(nowMs))
+	return err
 }
 
 // A cursor is opaque to clients. In v1 it is the account-wide position of
@@ -169,4 +170,148 @@ func ParseCursor(s string) (int64, bool) {
 	}
 	v, err := strconv.ParseInt(s, 10, 64)
 	return v, err == nil
+}
+
+// Snapshot limits (spec/v1/sync.md, "Snapshots").
+const (
+	MaxSnapshotParts = 64
+	PartSize         = 1 << 20
+	MaxSnapshot      = MaxSnapshotParts * PartSize
+	// SnapshotLife is how long a started snapshot waits for its parts.
+	SnapshotLife = time.Hour
+	// MaxSnapshotHeads bounds the feeds one snapshot names: one per device
+	// the largest plan could have had, with room.
+	MaxSnapshotHeads = 1000
+)
+
+const dayMs = 24 * 60 * 60 * 1000
+
+// snapshotFits lets a snapshot take an account up to twice its sync
+// storage, so an account that is full can still snapshot, and compaction
+// can then drop the ops the snapshot covers.
+func (s *Service) snapshotFits(plan string, used, size int64) error {
+	if _, p := s.plans.For(plan); used+size > 2*p.SyncBytes() {
+		return apierr.Limited("sync_bytes")
+	}
+	return nil
+}
+
+func (s *Service) allowWrite(plan string, position int) error {
+	if _, p := s.plans.For(plan); limits.ReadOnly(position, p) {
+		return apierr.Limited("devices")
+	}
+	return nil
+}
+
+// CreateSnapshot starts a snapshot.
+func (s *Service) CreateSnapshot(ctx context.Context, accountID, deviceID ids.ID, sessionHash []byte, collection string, epoch uint64, heads []store.FeedHead, size uint64, parts uint32, now time.Time) (ids.ID, time.Time, error) {
+	if !ValidCollection(collection) {
+		return ids.ID{}, time.Time{}, apierr.New(apierr.Malformed, "collection")
+	}
+	if size == 0 || size > MaxSnapshot || parts == 0 || parts > MaxSnapshotParts ||
+		size > uint64(parts)*PartSize || size < uint64(parts) {
+		return ids.ID{}, time.Time{}, apierr.New(apierr.Malformed, "snapshot size")
+	}
+	if len(heads) > MaxSnapshotHeads {
+		return ids.ID{}, time.Time{}, apierr.New(apierr.Malformed, "heads")
+	}
+	expires := now.Add(SnapshotLife)
+	id, err := s.db.CreateSnapshot(ctx, store.NewSnapshot{
+		AccountID: accountID, DeviceID: deviceID, SessionHash: sessionHash, Collection: collection,
+		Epoch: epoch, Size: int64(size), Parts: int(parts), Heads: heads,
+		NowMs: now.UnixMilli(), ExpiresMs: expires.UnixMilli(), Allow: s.allowWrite, Fits: s.snapshotFits,
+	})
+	if errors.Is(err, store.ErrNoFeed) {
+		return ids.ID{}, time.Time{}, apierr.New(apierr.Malformed, "snapshot head")
+	}
+	if err != nil {
+		return ids.ID{}, time.Time{}, mapErr(err)
+	}
+	return id, expires, nil
+}
+
+// PutPart stores part n of a snapshot. When the snapshot completes, the
+// account is compacted.
+func (s *Service) PutPart(ctx context.Context, accountID, deviceID ids.ID, sessionHash []byte, snapshotID ids.ID, n uint32, data []byte, now time.Time) (bool, error) {
+	if len(data) == 0 || len(data) > PartSize {
+		return false, apierr.New(apierr.Malformed, "part size")
+	}
+	if n == 0 || n > MaxSnapshotParts {
+		return false, apierr.New(apierr.NotFound, "part")
+	}
+	complete, err := s.db.PutSnapshotPart(ctx, store.SnapshotPart{
+		AccountID: accountID, DeviceID: deviceID, SessionHash: sessionHash, SnapshotID: snapshotID,
+		N: int(n), Data: data, NowMs: now.UnixMilli(), Fits: s.snapshotFits,
+	})
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return false, apierr.New(apierr.NotFound, "snapshot")
+	case errors.Is(err, store.ErrSnapshotSize):
+		return false, apierr.New(apierr.Malformed, "snapshot parts do not add up")
+	case err != nil:
+		return false, mapErr(err)
+	}
+	if complete {
+		if _, err := s.Compact(ctx, accountID, now); err != nil {
+			return true, err
+		}
+	}
+	return complete, nil
+}
+
+// Snapshots lists complete snapshots, newest first.
+func (s *Service) Snapshots(ctx context.Context, accountID ids.ID, collection string) ([]store.Snapshot, error) {
+	if collection != "" && !ValidCollection(collection) {
+		return nil, apierr.New(apierr.Malformed, "collection")
+	}
+	return s.db.Snapshots(ctx, accountID, collection)
+}
+
+// Part returns part n of a complete snapshot.
+func (s *Service) Part(ctx context.Context, accountID, snapshotID ids.ID, n uint32) ([]byte, error) {
+	if n == 0 || n > MaxSnapshotParts {
+		return nil, apierr.New(apierr.NotFound, "part")
+	}
+	b, err := s.db.SnapshotPartData(ctx, accountID, snapshotID, int(n))
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, apierr.New(apierr.NotFound, "snapshot")
+	}
+	return b, err
+}
+
+// Compact compacts one account under its current plan.
+func (s *Service) Compact(ctx context.Context, accountID ids.ID, now time.Time) (store.Compaction, error) {
+	acct, err := s.db.Account(ctx, accountID)
+	if err != nil {
+		return store.Compaction{}, err
+	}
+	_, p := s.plans.For(acct.Plan)
+	nowMs := now.UnixMilli()
+	return s.db.Compact(ctx, accountID, nowMs, nowMs-int64(p.RestoreDays)*dayMs, p.SyncBytes())
+}
+
+// CompactAll compacts every account, a page at a time. It stops at the
+// first error, for the janitor to report and retry on its next run.
+func (s *Service) CompactAll(ctx context.Context, now time.Time) (store.Compaction, error) {
+	var total store.Compaction
+	var after ids.ID
+	for {
+		page, err := s.db.AccountIDs(ctx, after, 500)
+		if err != nil {
+			return total, err
+		}
+		for _, id := range page {
+			c, err := s.Compact(ctx, id, now)
+			if err != nil {
+				return total, err
+			}
+			total.Ops += c.Ops
+			total.Snapshots += c.Snapshots
+			total.Bytes += c.Bytes
+		}
+		if len(page) < 500 {
+			return total, nil
+		}
+		after = page[len(page)-1]
+	}
 }

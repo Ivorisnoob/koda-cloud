@@ -226,3 +226,54 @@ ORDER BY feed_device_id, collection;
 
 -- name: AddSyncBytes :execrows
 UPDATE accounts SET sync_bytes = sync_bytes + sqlc.arg(delta) WHERE id = sqlc.arg(id);
+
+-- Snapshots and compaction (spec/v1/sync.md).
+
+-- name: InsertSnapshot :exec
+INSERT INTO snapshots (id, account_id, device_id, collection, epoch, size, parts, created_ms, expires_ms)
+VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(device_id), sqlc.arg(collection), sqlc.arg(epoch), sqlc.arg(size), sqlc.arg(parts), sqlc.arg(created_ms), sqlc.arg(expires_ms));
+
+-- name: InsertSnapshotHead :exec
+INSERT INTO snapshot_heads (snapshot_id, feed_device_id, seq) VALUES (sqlc.arg(snapshot_id), sqlc.arg(feed_device_id), sqlc.arg(seq));
+
+-- name: GetSnapshot :one
+SELECT id, device_id, collection, epoch, size, parts, parts_done, bytes_done, created_ms, expires_ms, completed_ms
+FROM snapshots WHERE id = sqlc.arg(id) AND account_id = sqlc.arg(account_id);
+
+-- name: ListSnapshots :many
+SELECT id, device_id, collection, epoch, size, parts, parts_done, bytes_done, created_ms, expires_ms, completed_ms
+FROM snapshots WHERE account_id = sqlc.arg(account_id)
+ORDER BY created_ms DESC, id;
+
+-- name: ListSnapshotHeads :many
+SELECT feed_device_id, seq FROM snapshot_heads WHERE snapshot_id = sqlc.arg(snapshot_id) ORDER BY feed_device_id;
+
+-- name: InsertSnapshotPart :exec
+INSERT INTO snapshot_parts (snapshot_id, n, data) VALUES (sqlc.arg(snapshot_id), sqlc.arg(n), sqlc.arg(data));
+
+-- name: GetSnapshotPart :one
+SELECT data FROM snapshot_parts WHERE snapshot_id = sqlc.arg(snapshot_id) AND n = sqlc.arg(n);
+
+-- name: AdvanceSnapshot :execrows
+UPDATE snapshots SET parts_done = parts_done + 1, bytes_done = bytes_done + sqlc.arg(size), completed_ms = sqlc.narg(completed_ms)
+WHERE id = sqlc.arg(id) AND parts_done = sqlc.arg(old_parts_done) AND completed_ms IS NULL;
+
+-- name: DeleteSnapshot :execrows
+DELETE FROM snapshots WHERE id = sqlc.arg(id);
+
+-- name: ListFeeds :many
+SELECT device_id, collection, head_seq FROM feeds WHERE account_id = sqlc.arg(account_id) ORDER BY device_id, collection;
+
+-- name: ListAccountAcks :many
+SELECT device_id, feed_device_id, collection, seq FROM sync_acks WHERE account_id = sqlc.arg(account_id);
+
+-- name: SumOpBytesUpTo :one
+SELECT CAST(COALESCE(SUM(length(ciphertext)), 0) AS BIGINT) AS bytes FROM ops
+WHERE account_id = sqlc.arg(account_id) AND device_id = sqlc.arg(device_id) AND collection = sqlc.arg(collection) AND seq <= sqlc.arg(max_seq);
+
+-- name: DeleteOpsUpTo :execrows
+DELETE FROM ops
+WHERE account_id = sqlc.arg(account_id) AND device_id = sqlc.arg(device_id) AND collection = sqlc.arg(collection) AND seq <= sqlc.arg(max_seq);
+
+-- name: ListAccountIDs :many
+SELECT id FROM accounts WHERE id > sqlc.arg(after) ORDER BY id LIMIT sqlc.arg(max_rows);

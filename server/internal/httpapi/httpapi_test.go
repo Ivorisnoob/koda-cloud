@@ -568,6 +568,8 @@ func FuzzRequests(f *testing.F) {
 	var mb cloudv1.OpenPairingResponse
 	want(f, e.call("POST", "/v1/pairing", "", nil, &mb), 201, "")
 	msgs := mailboxPath(mb.MailboxId, "/messages")
+	var snap cloudv1.CreateSnapshotResponse
+	want(f, e.call("POST", "/v1/sync/snapshots", tok, &cloudv1.CreateSnapshotRequest{Collection: "likes", Size: 64, Parts: 1}, &snap), 201, "")
 	routes := []struct {
 		method, path string
 		token        string
@@ -583,6 +585,8 @@ func FuzzRequests(f *testing.F) {
 		{"PUT", msgs, mb.Token},
 		{"POST", "/v1/sync/push", tok},
 		{"POST", "/v1/sync/ack", tok},
+		{"POST", "/v1/sync/snapshots", tok},
+		{"PUT", partPath(snap.SnapshotId, 1), tok},
 	}
 	seed, _ := proto.Marshal(&cloudv1.AppendChainRequest{Link: acct.Rotate()})
 	f.Add(uint8(3), seed)
@@ -597,6 +601,10 @@ func FuzzRequests(f *testing.F) {
 	f.Add(uint8(9), push)
 	ack, _ := proto.Marshal(&cloudv1.AckRequest{Heads: []*cloudv1.FeedHead{{DeviceId: first.ID.Bytes(), Collection: "likes", Seq: 1}}})
 	f.Add(uint8(10), ack)
+	cs, _ := proto.Marshal(&cloudv1.CreateSnapshotRequest{Collection: "likes", Size: 1, Parts: 1})
+	f.Add(uint8(11), cs)
+	part, _ := proto.Marshal(&cloudv1.SnapshotPart{Data: make([]byte, 64)})
+	f.Add(uint8(12), part)
 	f.Fuzz(func(t *testing.T, route uint8, body []byte) {
 		rt := routes[int(route)%len(routes)]
 		req := httptest.NewRequest(rt.method, rt.path, bytes.NewReader(body))

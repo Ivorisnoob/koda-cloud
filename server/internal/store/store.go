@@ -211,6 +211,21 @@ type queries interface {
 	upsertAck(ctx context.Context, accountID, deviceID, feedDeviceID []byte, collection string, seq, updatedMs int64) error
 	listAcks(ctx context.Context, accountID, deviceID []byte) ([]ackRow, error)
 	addSyncBytes(ctx context.Context, accountID []byte, delta int64) (int64, error)
+
+	insertSnapshot(ctx context.Context, id, accountID, deviceID []byte, collection string, epoch, size, parts, createdMs, expiresMs int64) error
+	insertSnapshotHead(ctx context.Context, snapshotID, feedDeviceID []byte, seq int64) error
+	getSnapshot(ctx context.Context, id, accountID []byte) (snapshotRow, error)
+	listSnapshots(ctx context.Context, accountID []byte) ([]snapshotRow, error)
+	listSnapshotHeads(ctx context.Context, snapshotID []byte) ([]headRow, error)
+	insertSnapshotPart(ctx context.Context, snapshotID []byte, n int64, data []byte) error
+	getSnapshotPart(ctx context.Context, snapshotID []byte, n int64) ([]byte, error)
+	advanceSnapshot(ctx context.Context, id []byte, oldPartsDone, size int64, completedMs *int64) (int64, error)
+	deleteSnapshot(ctx context.Context, id []byte) (int64, error)
+	listFeeds(ctx context.Context, accountID []byte) ([]feedRow, error)
+	listAccountAcks(ctx context.Context, accountID []byte) ([]accountAckRow, error)
+	sumOpBytesUpTo(ctx context.Context, accountID, deviceID []byte, collection string, maxSeq int64) (int64, error)
+	deleteOpsUpTo(ctx context.Context, accountID, deviceID []byte, collection string, maxSeq int64) (int64, error)
+	listAccountIDs(ctx context.Context, after []byte, maxRows int32) ([][]byte, error)
 }
 
 // rollbackTimeout bounds the rollback of a failed or panicking transaction,

@@ -2,7 +2,7 @@
 
 How devices exchange encrypted changes through the server (protocol.md section 4, security.md section 6). Every change a device makes is one **op**, appended to that device's own **feed** for one collection. The server stores ops, orders them for reading, and checks what it can without reading them: the collection, the feed sequence, the key epoch and sizes. Op ciphertext is opaque to it.
 
-This file fixes the server's half. The op's plaintext, its signature and its encryption envelope (associated data, padding) are fixed with `core/` and added here before any app syncs.
+This file fixes the server's half. The plaintext of ops and snapshots, their signatures and their encryption envelope (associated data, padding) are fixed with `core/` and added here before any app syncs.
 
 Messages are in `proto/koda/cloud/v1/sync.proto`. Every endpoint here needs a session (auth.md).
 
@@ -55,7 +55,55 @@ Removed devices' ops stay readable: they were written while the device was trust
 - 1 to 2000 heads, each `{device_id, collection, seq}` naming a feed of the account, with `seq` at or below its head [`malformed`].
 - Records that this device has applied each feed up to `seq`. An acknowledgement never moves back: a lower `seq` than one recorded changes nothing.
 
-Acknowledgements are what will let the server compact ops that a snapshot covers and every active device has applied (protocol.md section 4); snapshots and compaction are specified with their endpoints.
+After an acknowledgement the server compacts the account ([Compaction](#compaction)).
+
+## Snapshots
+
+A snapshot is one collection's whole state, encrypted by the device that wrote it, with the feed heads it covers. A new device restores the newest snapshot of each collection, then pulls; it skips ops the snapshot's heads cover. Older snapshots are **restore points**.
+
+A snapshot can be larger than a request body, so it travels in **parts**: 1 to 64 parts of 1 byte to 1 MB each, 64 MB at most in all.
+
+### Start
+
+`POST /v1/sync/snapshots` with `CreateSnapshotRequest{collection, epoch, heads, size, parts}` returns `201 CreateSnapshotResponse{snapshot_id, expires_ms}`.
+
+- `collection` is valid, `size` is 1 byte to 64 MB, `parts` 1 to 64, and `parts <= size <= parts * 1 MB` [`malformed`].
+- `heads`: at most 1000, each `{device_id, seq}` naming a feed of this collection in the account, once, with `1 <= seq <=` its head [`malformed`]. Their `collection` field is ignored.
+- Under the account's lock, as a push: the session and device are re-checked, a read-only device is refused [`limit_reached`, `devices`], and `epoch` must be the account's current epoch [`stale_epoch`].
+- A snapshot may take the account's sync storage to **twice** its limit [`limit_reached`, `sync_bytes`]. This headroom is what lets a full account still snapshot, so compaction can then free the ops it covers.
+- A snapshot of the same collection the device started earlier and has not finished is discarded.
+- The parts must all arrive within an hour (`expires_ms`). An unfinished snapshot is never listed or readable, and is discarded when it expires.
+
+### Upload
+
+`PUT /v1/sync/snapshots/{id}/parts/{n}` with `SnapshotPart{data}` returns `PutSnapshotPartResponse{complete}`.
+
+- Only the device that started the snapshot uploads it; for anyone else, after it expires, or for `n` outside `1..parts`, it is `not_found`.
+- Parts go in order: `n` is one more than the parts stored [`sequence_conflict`]. An identical retry of a stored part changes nothing; a different one is `sequence_conflict`.
+- `data` is 1 byte to 1 MB [`malformed`]; the parts must not exceed `size`, and the last must bring them to exactly `size` [`malformed`]. The request body is at most 1 MB and 64 bytes [`too_large`].
+- Each part counts against sync storage as it arrives, under the same twice-the-limit rule.
+- With its last part the snapshot is complete (`complete` true) and the account is compacted.
+
+### List and download
+
+`GET /v1/sync/snapshots?collection=<c>` returns `ListSnapshotsResponse{snapshots}`: the account's complete snapshots, of collection `c` or of every collection without the query, newest first by completion time (then start time, then id). Each is `{snapshot_id, device_id, collection, epoch, heads, size, parts, created_ms, completed_ms}`. The first of each collection is its current snapshot; the rest are restore points. An empty or unknown collection, or any other query, is `malformed`.
+
+`GET /v1/sync/snapshots/{id}/parts/{n}` returns `SnapshotPart{data}` of a complete snapshot of the account, or `not_found`.
+
+Any active device of the account may list and download, read-only ones included.
+
+## Compaction
+
+The server compacts an account after an acknowledgement, after a snapshot completes, and periodically. In one transaction holding the account's lock it removes:
+
+1. **Covered ops**: an op `(device d, collection c, seq)` goes once the newest complete snapshot of `c` covers it (its head for `d` is at least `seq`) and every active device other than `d` has acknowledged `d`'s feed of `c` at least to `seq`. With one device, its own snapshot is enough.
+2. **Unfinished snapshots** past their expiry.
+3. **Restore points** completed longer ago than the plan's `restore_days`.
+4. **While the account is over its sync storage**, its oldest restore points, one at a time, until it fits or none is left.
+
+It never removes the newest complete snapshot of a collection, nor any op that snapshot does not cover. A device that never acknowledges keeps the ops it has not applied; removing it from the chain lets them go.
+
+A compacted op is gone: pushing it again is no longer recognised as a retry and gets `sequence_conflict`. Devices only push ops they have not had accepted, so this arises only from a bug.
 
 ## Errors
 
@@ -65,10 +113,11 @@ Acknowledgements are what will let the server compact ops that a snapshot covers
 | 400 | `stale_epoch` | A new op under an epoch other than the account's |
 | 401 | `session_expired`, `device_removed` | As auth.md |
 | 403 | `limit_reached` | `devices`: the device is read-only. `sync_bytes`: the account's sync storage is full |
-| 409 | `sequence_conflict` | An op that neither retries a stored one exactly nor continues its feed |
-| 413 | `too_large` | A body over 1 MB |
+| 404 | `not_found` | A snapshot or part that does not exist for this caller |
+| 409 | `sequence_conflict` | An op that neither retries a stored one exactly nor continues its feed; a snapshot part out of order |
+| 413 | `too_large` | A body over its limit |
 | 429 | `rate_limited` | |
 
 ## What the server keeps
 
-Per op: the account, device, collection, seq, epoch, position, the ciphertext and when it was received. Per feed: its head. Per device: the heads it has acknowledged. Nothing about what an op says.
+Per op: the account, device, collection, seq, epoch, position, the ciphertext and when it was received. Per feed: its head. Per device: the heads it has acknowledged. Per snapshot: its writer, collection, epoch, heads, size, parts, times and ciphertext. Nothing about what an op or snapshot says.

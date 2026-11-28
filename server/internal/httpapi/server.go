@@ -109,6 +109,10 @@ func New(d Deps) http.Handler {
 	route("POST", "/v1/sync/push", a.gate(a.authed(a.limitAccount(limits.AccountPush, a.handle(maxBodyDefault, a.pushOps)))))
 	route("GET", "/v1/sync/pull", a.gate(a.authed(a.handle(0, a.pullOps))))
 	route("POST", "/v1/sync/ack", a.gate(a.authed(a.handle(maxBodyAck, a.ackOps))))
+	route("POST", "/v1/sync/snapshots", a.gate(a.authed(a.limitAccount(limits.AccountPush, a.handle(maxBodySnapshot, a.createSnapshot)))))
+	route("GET", "/v1/sync/snapshots", a.gate(a.authed(a.handle(0, a.listSnapshots))))
+	route("PUT", "/v1/sync/snapshots/{id}/parts/{n}", a.gate(a.authed(a.limitAccount(limits.AccountPush, a.handle(maxBodyPart, a.putSnapshotPart)))))
+	route("GET", "/v1/sync/snapshots/{id}/parts/{n}", a.gate(a.authed(a.handle(0, a.getSnapshotPart))))
 
 	// Pairing has no session: the new device has no account yet. Each
 	// mailbox call carries its participant token instead.
