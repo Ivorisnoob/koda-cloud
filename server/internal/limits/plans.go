@@ -82,8 +82,8 @@ func DefaultPlans() Plans {
 	return Plans{
 		Default: "free",
 		ByName: map[string]Plan{
-			"free": {Devices: 3, RestoreDays: 7, BlobMB: 50, SyncMB: 100, RoomSize: 2, OpenRooms: 1},
-			"pro":  {Devices: 10, RestoreDays: 365, BlobMB: 1000, SyncMB: 1000, RoomSize: 20, OpenRooms: 5, ServerSmartFeatures: true, UploadAlertsChannels: 500},
+			"free": {Devices: 3, RestoreDays: 7, BlobMB: 50, SyncMB: 50, RoomSize: 2, OpenRooms: 1},
+			"pro":  {Devices: 10, RestoreDays: 365, BlobMB: 1000, SyncMB: 500, RoomSize: 20, OpenRooms: 5, ServerSmartFeatures: true, UploadAlertsChannels: 500},
 		},
 	}
 }

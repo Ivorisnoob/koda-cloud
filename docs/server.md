@@ -106,7 +106,7 @@ plans:
     devices: 3
     restore_days: 7
     blob_mb: 50
-    sync_mb: 100
+    sync_mb: 50
     room_size: 2
     open_rooms: 1
     server_smart_features: false
@@ -115,14 +115,14 @@ plans:
     devices: 10
     restore_days: 365
     blob_mb: 1000
-    sync_mb: 1000
+    sync_mb: 500
     room_size: 20
     open_rooms: 5
     server_smart_features: true
     upload_alerts_channels: 500
 ```
 
-`sync_mb` is the encrypted library: ops and snapshots, with their restore points. It is small next to media. Every op is padded to at least 256 bytes, so a heavy listener's history grows by about 25 KB a day, and compaction keeps only recent ops; a snapshot holds about 100 bytes per play, so a few MB for a year of heavy listening, and playlists, likes and settings stay under 1 MB. Restore points are the bulk: a copy of each changed snapshot for every week or so kept. The defaults leave years of room: 100 MB with 7 restore days, 1000 MB with 365.
+`sync_mb` is the encrypted library: ops and snapshots, with their restore points. It is small next to media. Every op is padded to at least 256 bytes, so a heavy listener's history grows by about 25 KB a day, and compaction keeps only recent ops; a snapshot holds about 100 bytes per play, so a few MB for a year of heavy listening, and playlists, likes and settings stay under 1 MB. Restore points are the bulk: a copy of each changed snapshot for every week or so kept. The defaults leave years of room for typical use: 50 MB with 7 restore days, 500 MB with 365. Over the limit, new ops wait while compaction drops the oldest restore points first (spec/v1/sync.md).
 
 An account whose plan the configuration no longer defines gets the default plan, never fewer rights to its data. With `registration: invite`, `koda-cloud registration-code [--valid 168h]` prints a one-time code; the server keeps only its hash.
 

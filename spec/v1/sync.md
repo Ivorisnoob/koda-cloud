@@ -101,7 +101,7 @@ The server compacts an account after an acknowledgement, after a snapshot comple
 3. **Restore points** completed longer ago than the plan's `restore_days`.
 4. **While the account is over its sync storage**, its oldest restore points, one at a time, until it fits or none is left.
 
-It never removes the newest complete snapshot of a collection, nor any op that snapshot does not cover. A device that never acknowledges keeps the ops it has not applied; removing it from the chain lets them go.
+It never removes the newest complete snapshot of a collection, nor any op that snapshot does not cover. A device that never acknowledges keeps the ops it has not applied; removing it from the chain lets them go. Apps show a device that has not synced for months in the device list and offer to remove it; the server does not stop waiting for it on its own.
 
 A compacted op is gone: pushing it again is no longer recognised as a retry and gets `sequence_conflict`. Devices only push ops they have not had accepted, so this arises only from a bug.
 
