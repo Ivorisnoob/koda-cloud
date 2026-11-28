@@ -182,3 +182,34 @@ fn receivers_never_panic() {
         let _ = data::receive_snapshot(&acct, &acct, &dl, &[], &ct);
     }
 }
+
+#[test]
+fn chain_never_panics() {
+    use koda_core::chain::Chain;
+    use koda_core::sig;
+    let v = vectors("chain_links.json");
+    let account_id: [u8; 16] = hx(&v["account_id"]).try_into().unwrap();
+    let aik = sig::signing_key(&hx(&v["aik_seed"]).try_into().unwrap());
+    let valid = v["valid"].as_array().unwrap();
+    let genesis = (hx(&valid[0]["signed_payload"]), hx(&valid[0]["signature"]));
+    let base = Chain::genesis(&account_id, &genesis.0, &genesis.1).unwrap();
+    let mut inputs: Vec<Vec<u8>> = valid.iter().map(|l| hx(&l["signed_payload"])).collect();
+    inputs.extend(
+        v["invalid"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| hx(&l["signed_payload"])),
+    );
+    let mut r = Rng(0x6368_6169);
+    for i in 0..ROUNDS {
+        let p = mutate(&mut r, &inputs[i % inputs.len()]);
+        // Signed by the genesis AIK, so appends reach the decoder behind the
+        // signature check; genesis decodes before it anyway.
+        let s = sig::sign(&aik, sig::contexts::CHAIN_LINK, &p);
+        let _ = Chain::genesis(&account_id, &p, &s);
+        let mut c = base.clone();
+        let _ = c.append(&p, &s);
+        assert!(c.head_seq() <= 1);
+    }
+}

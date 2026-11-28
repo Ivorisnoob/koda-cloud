@@ -370,3 +370,76 @@ impl AccountStatement {
         Ok(a)
     }
 }
+
+impl AccountStatement {
+    /// E's statement `A` from its verified chain, before it adds N: the head
+    /// it has verified and the AIK that signs the next link.
+    pub fn from_chain(chain: &crate::chain::Chain) -> AccountStatement {
+        AccountStatement {
+            account_id: *chain.account_id(),
+            aik_public: chain.aik(),
+            head_seq: chain.head_seq(),
+            head_hash: chain.head_hash(),
+        }
+    }
+
+    /// The serialized statement.
+    pub fn encode(&self) -> Vec<u8> {
+        pb::Enc::new()
+            .bytes(1, &self.account_id)
+            .bytes(2, &self.aik_public)
+            .uint(3, self.head_seq)
+            .bytes(4, &self.head_hash)
+            .finish()
+    }
+}
+
+/// N's chain checks on step 5 (pairing.md), against the chain it fetched and
+/// verified from genesis after signing in: the link at `head_seq` is the head
+/// `A` named and `A`'s AIK is in force after it; the link at `head_seq + 1`
+/// has `link_hash`, was signed by that AIK, and adds exactly `keys` and
+/// `signature`; no later link removes N; and `newest_epoch`, the newest
+/// epoch in the secrets, is the chain's epoch at that link.
+///
+/// Later links that moved the epoch or the AIK are for the caller: N takes
+/// those keys from the updates sealed to its DXK before it uses the account.
+pub fn check_joined(
+    chain: &crate::chain::Chain,
+    a: &AccountStatement,
+    link_hash: &[u8; 32],
+    keys: &[u8],
+    signature: &[u8],
+    newest_epoch: u64,
+) -> Result<()> {
+    use crate::chain::Body;
+    use crate::data::ChainView;
+    if chain.account_id() != &a.account_id {
+        return Err(Error::Conflict("another account"));
+    }
+    let head = chain
+        .link(a.head_seq)
+        .ok_or(Error::Conflict("the stated head is not in the chain"))?;
+    if !ct_eq(&head.hash, &a.head_hash) || chain.aik_after(a.head_seq) != Some(a.aik_public) {
+        return Err(Error::Conflict("the chain differs from the statement"));
+    }
+    let seq = a.head_seq + 1;
+    let added = chain
+        .link(seq)
+        .ok_or(Error::Conflict("no link after the stated head"))?;
+    if !ct_eq(&added.hash, link_hash) || chain.aik_signing(seq) != Some(a.aik_public) {
+        return Err(Error::Conflict("the link adding this device is not the one confirmed"));
+    }
+    let Body::AddDevice { device } = &added.body else {
+        return Err(Error::Conflict("the link after the stated head adds no device"));
+    };
+    if device.device_keys != keys || device.device_signature != signature {
+        return Err(Error::Conflict("the link adds another entry"));
+    }
+    if chain.device(&device.id).and_then(|d| d.removed_seq).is_some() {
+        return Err(Error::Conflict("this device was removed"));
+    }
+    if chain.epoch_at(seq) != Some(newest_epoch) {
+        return Err(Error::Conflict("the secrets are not of the chain's epoch"));
+    }
+    Ok(())
+}

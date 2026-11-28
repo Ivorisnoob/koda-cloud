@@ -5,6 +5,7 @@ use std::fmt;
 /// Messages say what failed, never the values involved: nothing secret is
 /// ever put in an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// Bytes that break the encoding or the strict rules (encoding.md), or a
     /// value of the wrong size or form.
@@ -13,6 +14,11 @@ pub enum Error {
     BadKey(&'static str),
     /// A signature, tag or ciphertext that does not verify.
     BadSignature(&'static str),
+    /// A chain link that breaks the chain's rules: wrong seq or previous
+    /// hash, a key or device used before, a removal of the last device.
+    Conflict(&'static str),
+    /// A link past a limit of the chain itself (`chain_links`).
+    LimitReached(&'static str),
     /// A received op or snapshot refused at a numbered step of data.md's
     /// "Receiving" lists.
     Refused {
@@ -32,6 +38,8 @@ impl fmt::Display for Error {
             Error::Malformed(why) => write!(f, "malformed: {why}"),
             Error::BadKey(why) => write!(f, "bad key: {why}"),
             Error::BadSignature(why) => write!(f, "does not verify: {why}"),
+            Error::Conflict(why) => write!(f, "chain conflict: {why}"),
+            Error::LimitReached(what) => write!(f, "limit reached: {what}"),
             Error::Refused { step, reason } => write!(f, "refused at step {step}: {reason}"),
         }
     }

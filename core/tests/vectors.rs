@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use ed25519_dalek::VerifyingKey;
+use koda_core::chain::{Body, Chain};
 use koda_core::data::{self, ChainView, Delivered, Feeds, Keys, OpPayload, Received, SnapshotPayload};
 use koda_core::pairing::{self, Step};
 use koda_core::{Error, auth, sig};
@@ -139,13 +139,14 @@ fn chain_link_keys_and_signatures() {
     }
 }
 
-/// The account of pairing.json, which data.json is written on.
+/// The account of pairing.json, which data.json is written on: its keys,
+/// and its chain, verified from genesis.
 struct Account {
     account_id: [u8; 16],
     ark: [u8; 32],
-    links: Vec<[u8; 32]>,
-    existing: ([u8; 16], VerifyingKey),
-    new: ([u8; 16], VerifyingKey),
+    chain: Chain,
+    existing: [u8; 16],
+    new: [u8; 16],
 }
 
 impl Keys for Account {
@@ -157,44 +158,23 @@ impl Keys for Account {
     }
 }
 
-impl ChainView for Account {
-    fn link_hash(&self, seq: u64) -> Option<[u8; 32]> {
-        self.links.get(seq as usize).copied()
-    }
-    fn active_dsk(&self, seq: u64, device_id: &[u8; 16]) -> Option<VerifyingKey> {
-        if *device_id == self.existing.0 && seq <= 1 {
-            Some(self.existing.1)
-        } else if *device_id == self.new.0 && seq == 1 {
-            Some(self.new.1)
-        } else {
-            None
-        }
-    }
-    fn epoch_at(&self, seq: u64) -> Option<u64> {
-        (seq <= 1).then_some(0)
-    }
-}
-
 fn account() -> (Account, Value, Value) {
     let p = vectors("pairing.json");
     let d = vectors("data.json");
-    let dev = |x: &Value| {
-        (
-            a16(&x["device_id"]),
-            sig::ed25519_public(&a32(&x["dsk_public"])).unwrap(),
-        )
-    };
+    let account_id = a16(&d["account_id"]);
+    let links: Vec<(Vec<u8>, Vec<u8>)> = p["chain"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (hx(&l["signed_payload"]), hx(&l["signature"])))
+        .collect();
+    let chain = Chain::verify(&account_id, links.iter().map(|(a, b)| (a.as_slice(), b.as_slice()))).unwrap();
     let acct = Account {
-        account_id: a16(&d["account_id"]),
+        account_id,
         ark: a32(&d["ark"]),
-        links: p["chain"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|l| a32(&l["link_hash"]))
-            .collect(),
-        existing: dev(&p["existing_device"]),
-        new: dev(&p["new_device"]),
+        chain,
+        existing: a16(&p["existing_device"]["device_id"]),
+        new: a16(&p["new_device"]["device_id"]),
     };
     (acct, p, d)
 }
@@ -237,7 +217,7 @@ fn data_ops_and_snapshot() {
             seq: o["seq"].as_u64().unwrap(),
             epoch: 0,
         };
-        match data::receive_op(&acct, &acct, &mut feeds, &d, &ct).unwrap() {
+        match data::receive_op(&acct, &acct.chain, &mut feeds, &d, &ct).unwrap() {
             Received::Applied { op, op_hash } => {
                 assert_eq!(*op, payload);
                 assert_eq!(op_hash.to_vec(), hx(&o["op_hash"]));
@@ -260,18 +240,15 @@ fn data_ops_and_snapshot() {
         seq: 0,
         epoch: 0,
     };
-    let r = data::receive_snapshot(&acct, &acct, &d, &heads, &ct).unwrap();
+    let r = data::receive_snapshot(&acct, &acct.chain, &d, &heads, &ct).unwrap();
     assert_eq!(r.body.as_slice(), body.as_slice());
     assert_eq!(r.snapshot, payload);
 
     // A device restored from the snapshot continues the feeds from its heads.
     let mut restored = Feeds::new();
     restored.restore(coll, &r.snapshot.heads);
-    assert_eq!(restored.last(&acct.new.0, coll), feeds.last(&acct.new.0, coll));
-    assert_eq!(
-        restored.last(&acct.existing.0, coll),
-        feeds.last(&acct.existing.0, coll)
-    );
+    assert_eq!(restored.last(&acct.new, coll), feeds.last(&acct.new, coll));
+    assert_eq!(restored.last(&acct.existing, coll), feeds.last(&acct.existing, coll));
 }
 
 #[test]
@@ -303,17 +280,17 @@ fn data_rejects() {
                         seq: o["seq"].as_u64().unwrap(),
                         epoch: 0,
                     };
-                    data::receive_op(&acct, &acct, &mut feeds, &od, &hx(&o["ciphertext"])).unwrap();
+                    data::receive_op(&acct, &acct.chain, &mut feeds, &od, &hx(&o["ciphertext"])).unwrap();
                 }
             }
-            data::receive_op(&acct, &acct, &mut feeds, &d, &hx(&rj["ciphertext"])).map(|_| ())
+            data::receive_op(&acct, &acct.chain, &mut feeds, &d, &hx(&rj["ciphertext"])).map(|_| ())
         } else {
             let mut ct = Vec::new();
             for r in rj["ranges"].as_array().unwrap() {
                 let (a, b) = (r[0].as_u64().unwrap() as usize, r[1].as_u64().unwrap() as usize);
                 ct.extend_from_slice(&snap_ct[a..b]);
             }
-            data::receive_snapshot(&acct, &acct, &d, &heads, &ct).map(|_| ())
+            data::receive_snapshot(&acct, &acct.chain, &d, &heads, &ct).map(|_| ())
         };
         let want = rj["step"].as_u64().unwrap() as u8;
         match got {
@@ -430,6 +407,42 @@ fn pairing_exchange() {
     bound.extend_from_slice(&keys);
     sig::verify(&n_dsk, sig::contexts::DEVICE_BINDING, &bound, &dsig).unwrap();
 
+    // E's statement comes from its verified chain at genesis, and N's step 5
+    // checks pass on the chain with the link adding it, and fail on others.
+    let account_id = a16(&v["account_id"]);
+    let link_of = |i: usize| (hx(&chain[i]["signed_payload"]), hx(&chain[i]["signature"]));
+    let (gp, gs) = link_of(0);
+    let at_genesis = koda_core::chain::Chain::genesis(&account_id, &gp, &gs).unwrap();
+    assert_eq!(pairing::AccountStatement::from_chain(&at_genesis).encode(), statement);
+    let mut joined = at_genesis.clone();
+    let (ap, asig) = link_of(1);
+    joined.append(&ap, &asig).unwrap();
+    pairing::check_joined(&joined, &a, &link_hash, &keys, &dsig, 0).unwrap();
+    assert!(
+        pairing::check_joined(&at_genesis, &a, &link_hash, &keys, &dsig, 0).is_err(),
+        "no link adding N"
+    );
+    assert!(
+        pairing::check_joined(&joined, &a, &[0u8; 32], &keys, &dsig, 0).is_err(),
+        "other link hash"
+    );
+    assert!(
+        pairing::check_joined(&joined, &a, &link_hash, &keys, &dsig, 1).is_err(),
+        "other epoch"
+    );
+    let mut wrong_head = a.clone();
+    wrong_head.head_hash[0] ^= 1;
+    assert!(
+        pairing::check_joined(&joined, &wrong_head, &link_hash, &keys, &dsig, 0).is_err(),
+        "other head"
+    );
+    let mut wrong_aik = a.clone();
+    wrong_aik.aik_public = a32(&v["existing_device"]["dsk_public"]);
+    assert!(
+        pairing::check_joined(&joined, &wrong_aik, &link_hash, &keys, &dsig, 0).is_err(),
+        "other aik"
+    );
+
     // Every reject is refused at its step.
     for rj in v["rejects"].as_array().unwrap() {
         let name = rj["name"].as_str().unwrap();
@@ -453,5 +466,107 @@ fn pairing_exchange() {
             Ok(other) => panic!("{name}: unexpected step {other:?}"),
         };
         assert!(refused, "{name} accepted");
+    }
+}
+
+fn error_class(e: &Error) -> &'static str {
+    match e {
+        Error::Malformed(_) | Error::BadKey(_) => "malformed",
+        Error::BadSignature(_) => "bad_signature",
+        Error::Conflict(_) => "chain_conflict",
+        Error::LimitReached(_) => "limit_reached",
+        _ => "other",
+    }
+}
+
+#[test]
+fn chain_valid_and_invalid() {
+    let v = vectors("chain_links.json");
+    let account_id = a16(&v["account_id"]);
+    let valid = v["valid"].as_array().unwrap();
+    let pair = |l: &Value| (hx(&l["signed_payload"]), hx(&l["signature"]));
+
+    // The valid chain verifies link by link, with the same hashes.
+    let (p, s) = pair(&valid[0]);
+    let mut chain = Chain::genesis(&account_id, &p, &s).unwrap();
+    for l in &valid[1..] {
+        let (p, s) = pair(l);
+        chain.append(&p, &s).unwrap_or_else(|e| panic!("{}: {e}", l["name"]));
+    }
+    for l in valid {
+        let got = chain.link(l["seq"].as_u64().unwrap()).unwrap();
+        assert_eq!(got.hash.to_vec(), hx(&l["link_hash"]), "{}", l["name"]);
+    }
+
+    // The state it builds: the AIK at every seq, the epochs, the devices.
+    for a in v["aiks"].as_array().unwrap() {
+        let from = a["from_seq"].as_u64().unwrap();
+        assert_eq!(chain.aik_signing(from), Some(a32(&a["public"])));
+        if from > 0 {
+            assert_eq!(
+                chain.aik_after(from - 1),
+                Some(a32(&a["public"])),
+                "aik after the removal"
+            );
+            assert_ne!(
+                chain.aik_signing(from - 1),
+                Some(a32(&a["public"])),
+                "the removal itself is signed by the old aik"
+            );
+        }
+    }
+    assert_eq!(
+        chain.aik(),
+        a32(&v["aiks"].as_array().unwrap().last().unwrap()["public"])
+    );
+    let removal = valid.iter().find(|l| l["kind"] == "remove_device").unwrap();
+    let r = removal["seq"].as_u64().unwrap();
+    assert_eq!(chain.epoch_at(r - 1), Some(0));
+    assert_eq!(chain.epoch_at(r), Some(1));
+    assert_eq!(chain.epoch(), 2);
+    let Body::RemoveDevice { device_id, .. } = &chain.link(r).unwrap().body else {
+        panic!("not a removal")
+    };
+    let removed = chain.device(device_id).unwrap();
+    assert!(removed.active_at(r - 1) && !removed.active_at(r));
+    assert!(chain.active_dsk(r - 1, device_id).is_some() && chain.active_dsk(r, device_id).is_none());
+    assert_eq!(chain.active_devices().count(), chain.devices().len() - 1);
+
+    // Every invalid link is refused against the chain as it stood, with the
+    // server's error class, except where a client cannot know what the
+    // server knows.
+    for l in v["invalid"].as_array().unwrap() {
+        let name = l["name"].as_str().unwrap();
+        if l["server_only"].as_bool() == Some(true) {
+            continue;
+        }
+        let after = l["after_seq"].as_i64().unwrap();
+        let (p, s) = pair(l);
+        let got = if after < 0 {
+            Chain::genesis(&account_id, &p, &s).map(|_| ())
+        } else {
+            let mut c = Chain::genesis(&account_id, &pair(&valid[0]).0, &pair(&valid[0]).1).unwrap();
+            for vl in &valid[1..=after as usize] {
+                let (vp, vs) = pair(vl);
+                c.append(&vp, &vs).unwrap();
+            }
+            let before = c.head_seq();
+            let r = c.append(&p, &s).map(|_| ());
+            assert_eq!(c.head_seq(), before, "{name}: a refused link changed the chain");
+            r
+        };
+        let want = l["error"].as_str().unwrap();
+        // A fork by a handed-over AIK: the server, which stores the link at
+        // that seq, calls it a conflict; a client, which only verifies against
+        // its head, refuses it because the old AIK no longer signs.
+        let also = if name == "fork_by_handed_over_aik" {
+            "bad_signature"
+        } else {
+            want
+        };
+        match got {
+            Err(e) if error_class(&e) == want || error_class(&e) == also => {}
+            other => panic!("{name}: got {other:?}, want {want}"),
+        }
     }
 }

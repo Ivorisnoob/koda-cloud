@@ -12,6 +12,8 @@
 //!   (signatures.md).
 //! - [`auth`]: the server identity and the messages devices sign to the
 //!   server (auth.md, recovery.md).
+//! - [`chain`]: the device chain, verified from genesis, and the state it
+//!   builds (chain.md).
 //! - [`data`]: ops and snapshots: their plaintext, signatures and envelopes
 //!   (data.md).
 //! - [`pairing`]: the derivations, tags and sealing of the pairing exchange
@@ -20,6 +22,7 @@
 //! Every value is checked against `spec/vectors/v1/` in this crate's tests.
 
 pub mod auth;
+pub mod chain;
 pub mod data;
 mod error;
 pub mod pairing;

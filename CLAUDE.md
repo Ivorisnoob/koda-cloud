@@ -4,7 +4,7 @@ Guidance for working in Koda Cloud. Read `docs/security.md` before changing anyt
 
 ## What this is
 
-The sync, handoff and friends service for the Koda family: Koda for Android (`Ivorisnoob/Koda`, the reference app), Koda for iPhone and Mac (`Ivorisnoob/iKoda`) and Koda for Windows (`Ivorisnoob/koda-windows`). Open source; anyone can run a server. Status: the server's Phase 1 (device chain, authentication, pairing, sync, snapshots, recovery, deletion) is built; `core/` is started (signatures, strict decoding, ops and snapshots, pairing values); friends, MLS delivery and the live connection are not.
+The sync, handoff and friends service for the Koda family: Koda for Android (`Ivorisnoob/Koda`, the reference app), Koda for iPhone and Mac (`Ivorisnoob/iKoda`) and Koda for Windows (`Ivorisnoob/koda-windows`). Open source; anyone can run a server. Status: the server's Phase 1 (device chain, authentication, pairing, sync, snapshots, recovery, deletion) is built; `core/` is started (signatures, strict decoding, chain verification, ops and snapshots, pairing values); friends, MLS delivery and the live connection are not.
 
 - `server/` - Go. Stores ciphertext, verifies device signatures, orders messages, enforces limits.
 - `core/` - Rust. The client side of the protocol for every app (crypto, MLS, sync log, merge types), bound to Kotlin and Swift with UniFFI and to C# through a C ABI.
@@ -37,6 +37,7 @@ Breaking one is a bug even when tests pass.
 - **Name only the Koda apps listed in the README.** A platform joins the docs when the owner announces it.
 - **No emojis** in code, comments, docs or logs.
 - **Commits and pushes are the owner's call.** Leave work uncommitted until asked.
+- **`docs/roadmap.md` tracks what is done and what is next.** Update it in the same change as each step, and add anything noticed and not fixed to its known gaps.
 
 ## Scratch work
 

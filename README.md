@@ -41,7 +41,7 @@ The full list, in the order it will be built: [docs/features.md](docs/features.m
 | Snapshots, restore points and compaction | Built, with a written spec |
 | Recovery with the 24 words, replacing them, account deletion | Built, with a written spec and test vectors |
 | Friends, rooms, the live connection, admin API | Later |
-| `core/`, the shared client library the apps will use | Started: signatures, strict decoding, the op and snapshot format and the pairing values, checked against every test vector. Chain verification, the pairing steps, merge types and the app bindings are next |
+| `core/`, the shared client library the apps will use | Started: signatures, strict decoding, chain verification, the op and snapshot format and the pairing values, checked against every test vector. Next steps: [docs/roadmap.md](docs/roadmap.md) |
 | Koda apps connecting to it | Not started |
 
 ## Try the server
@@ -64,6 +64,7 @@ Configuration, tests and code generation: [server/README.md](server/README.md). 
 | [docs/features.md](docs/features.md) | Everything Koda Cloud does, in the order it will be built, and what is limited by plan |
 | [docs/security.md](docs/security.md) | Threat model, key hierarchy, cryptography, pairing, recovery, what the server can and cannot see |
 | [docs/protocol.md](docs/protocol.md) | Wire format, the HTTP and WebSocket API, sync, merging, presence, handoff and rooms |
+| [docs/roadmap.md](docs/roadmap.md) | What is built, what comes next in order, and known gaps |
 | [docs/server.md](docs/server.md) | The Go server: layout, storage, configuration, limits, health endpoints, hardening and release |
 | [spec/](spec/) | The normative protocol text and test vectors. Where it differs from `docs/`, `spec/` wins |
 
