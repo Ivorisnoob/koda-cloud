@@ -2,7 +2,7 @@
 
 How devices exchange encrypted changes through the server (protocol.md section 4, security.md section 6). Every change a device makes is one **op**, appended to that device's own **feed** for one collection. The server stores ops, orders them for reading, and checks what it can without reading them: the collection, the feed sequence, the key epoch and sizes. Op ciphertext is opaque to it.
 
-This file fixes the server's half. The plaintext of ops and snapshots, their signatures and their encryption envelope (associated data, padding) are fixed with `core/` and added here before any app syncs.
+This file fixes the server's half. The plaintext of ops and snapshots, their signatures and their encryption envelope are in [data.md](data.md); the server never reads them.
 
 Messages are in `proto/koda/cloud/v1/sync.proto`. Every endpoint here needs a session (auth.md).
 

@@ -1,0 +1,79 @@
+// The plaintext of sync ops and snapshots. See spec/v1/data.md.
+//
+// These messages travel only inside encrypted envelopes: the server stores
+// the envelopes as opaque ciphertext and never sees, decodes or checks
+// anything here. Devices sign and verify them.
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+// An op's plaintext: its payload and the writer's DSK signature over it.
+message SignedOp {
+  // A serialized OpPayload, exact bytes.
+  bytes payload = 1;
+  // Ed25519 by the writer's DSK, context koda-cloud/v1/op, over payload.
+  bytes signature = 2;
+}
+
+message OpPayload {
+  // 16 bytes each. Equal to the envelope's.
+  bytes account_id = 1;
+  bytes device_id = 2;
+  // Equal to the envelope's.
+  string collection = 3;
+  uint64 seq = 4;
+  uint64 epoch = 5;
+  // The op hash of this feed's op at seq - 1: empty at seq 1, else 32 bytes.
+  bytes prev_hash = 6;
+  // The device chain head the op was written under.
+  uint64 chain_seq = 7;
+  // 32 bytes.
+  bytes chain_hash = 8;
+  // Hybrid logical clock: milliseconds since the Unix epoch, and a counter
+  // within the millisecond.
+  int64 hlc_ms = 9;
+  uint32 hlc_count = 10;
+  // Heads of other devices' feeds of this collection the writer had
+  // applied. At most 1000.
+  repeated FeedPoint seen = 11;
+  // The change, in its collection's encoding.
+  bytes change = 12;
+}
+
+// One feed of a collection, up to and including seq.
+message FeedPoint {
+  // 16 bytes.
+  bytes device_id = 1;
+  uint64 seq = 2;
+  // The op hash of the feed's op at seq, 32 bytes.
+  bytes op_hash = 3;
+}
+
+// A snapshot's header: its payload and the writer's DSK signature over it.
+message SignedSnapshot {
+  // A serialized SnapshotPayload, exact bytes.
+  bytes payload = 1;
+  // Ed25519 by the writer's DSK, context koda-cloud/v1/snapshot, over
+  // payload.
+  bytes signature = 2;
+}
+
+message SnapshotPayload {
+  // 16 bytes each.
+  bytes account_id = 1;
+  bytes device_id = 2;
+  string collection = 3;
+  uint64 epoch = 4;
+  // The device chain head the snapshot was written under; hash 32 bytes.
+  uint64 chain_seq = 5;
+  bytes chain_hash = 6;
+  int64 hlc_ms = 7;
+  uint32 hlc_count = 8;
+  // The feeds the snapshot covers. At most 1000, one per device.
+  repeated FeedPoint heads = 9;
+  // The body's length and hash (spec/v1/data.md).
+  uint64 body_size = 10;
+  bytes body_hash = 11;
+}

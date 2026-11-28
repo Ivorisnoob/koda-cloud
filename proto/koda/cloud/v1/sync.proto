@@ -1,5 +1,6 @@
 // The sync log. See spec/v1/sync.md for the rules. Op ciphertext is opaque
-// to the server; its plaintext and envelope are fixed with core/.
+// to the server; its plaintext and envelope are in data.proto and
+// spec/v1/data.md.
 syntax = "proto3";
 
 package koda.cloud.v1;

@@ -36,7 +36,7 @@ Ordinary protobuf decoding is lenient in ways that would let two implementations
 
 Fields may appear in any order, and a field holding its default value may be present or absent: every conforming decoder reads those the same way. Signed schemas have no repeated fields.
 
-The schemas these rules are checked against are the messages in `chain.proto` reached from `ChainLinkPayload` and `DeviceKeys`; the field maxima are in [chain.md](chain.md). Devices also decode every message of the pairing exchange (`PairingStep` and what it carries, pairing.md) under these rules, except that `AccountSecrets.epochs` is repeated; the server never decodes those.
+The schemas these rules are checked against are the messages in `chain.proto` reached from `ChainLinkPayload` and `DeviceKeys`; the field maxima are in [chain.md](chain.md). Devices also decode every message of the pairing exchange (`PairingStep` and what it carries, pairing.md) under these rules, except that `AccountSecrets.epochs` is repeated, and every op and snapshot plaintext (`SignedOp`, `SignedSnapshot` and their payloads, data.md), where `seen` and `heads` are repeated; the server never decodes those.
 
 ## Ids
 

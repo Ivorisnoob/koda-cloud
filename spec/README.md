@@ -10,9 +10,10 @@ The versioned, normative description of the protocol between the Koda apps and a
 | [v1/auth.md](v1/auth.md) | Challenges, the session signature, and session tokens |
 | [v1/recovery.md](v1/recovery.md) | Recovery with the 24 words, replacing them, and deleting an account |
 | [v1/sync.md](v1/sync.md) | The sync log: feeds, pushes, pulls, cursors and acknowledgements |
+| [v1/data.md](v1/data.md) | What ops and snapshots hold, how they are signed, and their encryption envelope |
 | [v1/pairing.md](v1/pairing.md) | Pairing: the server's mailboxes, and the exchange the devices run through them |
 | [vectors/](vectors/) | Test vectors every client and the server run in CI |
-| [gen/](gen/) | The generator of the vectors the server cannot make (pairing), standard library only |
+| [gen/](gen/) | The generator of the vectors the server cannot make (pairing, ops and snapshots) |
 
 The schema is in `proto/koda/cloud/v1/`. A client that passes every vector in `vectors/v1/` produces and accepts the same bytes as the server.
 

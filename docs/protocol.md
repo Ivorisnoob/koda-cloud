@@ -135,7 +135,7 @@ Every frame is a protobuf `LiveFrame` with a type and a body. Bodies the server 
 ## 4. Sync and merging
 
 ### Clocks
-Every op carries a **hybrid logical clock** (HLC): wall time, a counter, and the device id as a tiebreaker. It orders changes sensibly across devices even when a clock is minutes off, and never lets one device's bad clock push a change into the future (HLC drift is capped at 5 minutes; an op claiming more is clamped to the receiver's time).
+Every op carries a **hybrid logical clock** (HLC): wall time, a counter, and the device id as a tiebreaker. It orders changes sensibly across devices even when a clock is minutes off, and never lets one device's bad clock push a change into the future (a device's clock takes in at most 5 minutes beyond its own time from other devices' ops; ops are ordered by the time they carry, unchanged, so every device orders them alike). The op format is in [spec/v1/data.md](../spec/v1/data.md).
 
 ### Merge types
 Each collection uses one conflict-free type. Two devices that applied the same set of ops reach the same state regardless of order.
