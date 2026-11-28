@@ -358,17 +358,35 @@ func (x *AddDevice) GetDevice() *DeviceEntry {
 	return nil
 }
 
-// Removes a device and moves the account to a new key epoch in the same link,
-// so there is no moment when the removal is committed but the old epoch is
-// still current.
+// Removes a device, moves the account to a new key epoch and hands the
+// account over to a new AIK, all in the same link, so there is no moment when
+// the removal is committed but the old epoch or the old AIK is still current.
+// The link is signed by the outgoing AIK; every later link must be signed by
+// new_aik_public. The removed device holds the outgoing AIK, so it can sign
+// nothing that continues the chain.
 type RemoveDevice struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// 16 bytes; an active device of this account.
+	// 16 bytes; an active device of this account. Not the device that
+	// submits the link (the submitter would learn the new AIK).
 	DeviceId []byte `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
 	// Must be the current epoch + 1.
-	NewEpoch      uint64 `protobuf:"varint,2,opt,name=new_epoch,json=newEpoch,proto3" json:"new_epoch,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	NewEpoch uint64 `protobuf:"varint,2,opt,name=new_epoch,json=newEpoch,proto3" json:"new_epoch,omitempty"`
+	// Ed25519, 32 bytes. Freshly generated; never an AIK this chain has had,
+	// nor the DSK of any device.
+	NewAikPublic []byte `protobuf:"bytes,3,opt,name=new_aik_public,json=newAikPublic,proto3" json:"new_aik_public,omitempty"`
+	// Ed25519 signature by the outgoing AIK over
+	// "koda-cloud/v1/aik-handover" || 0x00 || handover statement, where the
+	// statement is account_id (16) || seq (8, big endian) || prev_hash (32) ||
+	// outgoing aik (32) || new_aik_public (32). Redundant with the link
+	// signature inside the chain; it lets the hand-over be shown on its own
+	// (to friends) without revealing the rest of the link.
+	HandoverSignature []byte `protobuf:"bytes,4,opt,name=handover_signature,json=handoverSignature,proto3" json:"handover_signature,omitempty"`
+	// Ed25519 signature by the new AIK over
+	// "koda-cloud/v1/aik-possession" || 0x00 || the same statement: proof that
+	// whoever wrote the link holds the new key.
+	PossessionSignature []byte `protobuf:"bytes,5,opt,name=possession_signature,json=possessionSignature,proto3" json:"possession_signature,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *RemoveDevice) Reset() {
@@ -413,6 +431,27 @@ func (x *RemoveDevice) GetNewEpoch() uint64 {
 		return x.NewEpoch
 	}
 	return 0
+}
+
+func (x *RemoveDevice) GetNewAikPublic() []byte {
+	if x != nil {
+		return x.NewAikPublic
+	}
+	return nil
+}
+
+func (x *RemoveDevice) GetHandoverSignature() []byte {
+	if x != nil {
+		return x.HandoverSignature
+	}
+	return nil
+}
+
+func (x *RemoveDevice) GetPossessionSignature() []byte {
+	if x != nil {
+		return x.PossessionSignature
+	}
+	return nil
 }
 
 type RotateEpoch struct {
@@ -646,10 +685,17 @@ func (x *DeviceKeys) GetSealedLabel() []byte {
 
 // POST /v1/chain
 type AppendChainRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Link          *ChainLink             `protobuf:"bytes,1,opt,name=link,proto3" json:"link,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Link  *ChainLink             `protobuf:"bytes,1,opt,name=link,proto3" json:"link,omitempty"`
+	// The account secrets bundle, re-sealed by the submitting device to the
+	// recovery sealing key (docs/security.md section 10). Required, 1 byte to
+	// 64 KB, when the link is a remove_device or rotate_epoch, because those
+	// change the secrets the bundle holds; must be empty otherwise. Opaque to
+	// the server, which replaces the stored bundle in the same transaction
+	// that stores the link.
+	WrappedRecoveryBundle []byte `protobuf:"bytes,2,opt,name=wrapped_recovery_bundle,json=wrappedRecoveryBundle,proto3" json:"wrapped_recovery_bundle,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *AppendChainRequest) Reset() {
@@ -685,6 +731,13 @@ func (*AppendChainRequest) Descriptor() ([]byte, []int) {
 func (x *AppendChainRequest) GetLink() *ChainLink {
 	if x != nil {
 		return x.Link
+	}
+	return nil
+}
+
+func (x *AppendChainRequest) GetWrappedRecoveryBundle() []byte {
+	if x != nil {
+		return x.WrappedRecoveryBundle
 	}
 	return nil
 }
@@ -834,10 +887,13 @@ const file_koda_cloud_v1_chain_proto_rawDesc = "" +
 	"aik_public\x18\x01 \x01(\fR\taikPublic\x122\n" +
 	"\x06device\x18\x02 \x01(\v2\x1a.koda.cloud.v1.DeviceEntryR\x06device\"?\n" +
 	"\tAddDevice\x122\n" +
-	"\x06device\x18\x01 \x01(\v2\x1a.koda.cloud.v1.DeviceEntryR\x06device\"H\n" +
+	"\x06device\x18\x01 \x01(\v2\x1a.koda.cloud.v1.DeviceEntryR\x06device\"\xd0\x01\n" +
 	"\fRemoveDevice\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\fR\bdeviceId\x12\x1b\n" +
-	"\tnew_epoch\x18\x02 \x01(\x04R\bnewEpoch\"#\n" +
+	"\tnew_epoch\x18\x02 \x01(\x04R\bnewEpoch\x12$\n" +
+	"\x0enew_aik_public\x18\x03 \x01(\fR\fnewAikPublic\x12-\n" +
+	"\x12handover_signature\x18\x04 \x01(\fR\x11handoverSignature\x121\n" +
+	"\x14possession_signature\x18\x05 \x01(\fR\x13possessionSignature\"#\n" +
 	"\vRotateEpoch\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\"N\n" +
 	"\fRenameDevice\x12\x1b\n" +
@@ -854,9 +910,10 @@ const file_koda_cloud_v1_chain_proto_rawDesc = "" +
 	"dsk_public\x18\x02 \x01(\fR\tdskPublic\x12\x1d\n" +
 	"\n" +
 	"dxk_public\x18\x03 \x01(\fR\tdxkPublic\x12!\n" +
-	"\fsealed_label\x18\x04 \x01(\fR\vsealedLabel\"B\n" +
+	"\fsealed_label\x18\x04 \x01(\fR\vsealedLabel\"z\n" +
 	"\x12AppendChainRequest\x12,\n" +
-	"\x04link\x18\x01 \x01(\v2\x18.koda.cloud.v1.ChainLinkR\x04link\"M\n" +
+	"\x04link\x18\x01 \x01(\v2\x18.koda.cloud.v1.ChainLinkR\x04link\x126\n" +
+	"\x17wrapped_recovery_bundle\x18\x02 \x01(\fR\x15wrappedRecoveryBundle\"M\n" +
 	"\x13AppendChainResponse\x12\x19\n" +
 	"\bhead_seq\x18\x01 \x01(\x04R\aheadSeq\x12\x1b\n" +
 	"\thead_hash\x18\x02 \x01(\fR\bheadHash\"x\n" +

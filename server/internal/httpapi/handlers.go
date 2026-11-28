@@ -205,10 +205,25 @@ func (a *api) appendChain(r *http.Request, body []byte) (proto.Message, int, err
 	if err := decode(body, &req); err != nil {
 		return nil, 0, err
 	}
-	res, err := a.DB.AppendLink(r.Context(), s.AccountID, s.DeviceID, s.TokenHash, a.Now().UnixMilli(),
+	bundle := req.GetWrappedRecoveryBundle()
+	if len(bundle) > maxRecoveryBundle {
+		return nil, 0, apierr.New(apierr.Malformed, "recovery bundle size")
+	}
+	res, err := a.DB.AppendLink(r.Context(), s.AccountID, s.DeviceID, s.TokenHash, a.Now().UnixMilli(), bundle,
 		func(ctx context.Context, head chain.Head, plan string, led chain.Ledger) (*chain.Result, error) {
 			_, p := a.Plans.For(plan)
-			return chain.VerifyAppend(ctx, head, req.GetLink(), p.Devices, led)
+			res, err := chain.VerifyAppend(ctx, head, req.GetLink(), p.Devices, led)
+			if err != nil {
+				return nil, err
+			}
+			// A link that changes the account secrets travels with the
+			// re-sealed recovery bundle, so the stored bundle never lags
+			// the chain; any other link carries none. A retry changes
+			// nothing, so its bundle is ignored.
+			if !res.Duplicate && chain.ChangesSecrets(res.Link.Kind) != (len(bundle) > 0) {
+				return nil, apierr.New(apierr.Malformed, "recovery bundle")
+			}
+			return res, nil
 		})
 	switch {
 	case errors.Is(err, store.ErrDeviceRemoved):

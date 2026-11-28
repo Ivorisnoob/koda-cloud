@@ -87,7 +87,7 @@ func appendLink(t *testing.T, db *DB, acct *chaintest.Account, by *chaintest.Dev
 	if err != nil {
 		return err
 	}
-	_, err = db.AppendLink(context.Background(), acct.ID, by.ID, tok, 2000, verifier(l))
+	_, err = db.AppendLink(context.Background(), acct.ID, by.ID, tok, 2000, chaintest.Bundle(l), verifier(l))
 	return err
 }
 
@@ -159,6 +159,75 @@ func TestAccountLifecycle(t *testing.T) {
 	})
 }
 
+// A removal puts the new AIK in force and replaces the recovery bundle in the
+// same transaction; the old AIK is refused from then on, a retry of the
+// removal is harmless, and a device cannot remove itself.
+func TestRemovalHandsOverAIK(t *testing.T) {
+	eachDialect(t, func(t *testing.T, db *DB) {
+		ctx := context.Background()
+		acct, first := newAccount(t, db, "handover")
+		second := chaintest.NewDevice(t.Name() + ids.New().String())
+		third := chaintest.NewDevice(t.Name() + ids.New().String())
+		if err := appendLink(t, db, acct, first, acct.Add(second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := appendLink(t, db, acct, first, acct.Add(third)); err != nil {
+			t.Fatal(err)
+		}
+
+		// The device being removed cannot be the one removing itself.
+		saved := *acct
+		if err := appendLink(t, db, acct, third, acct.Remove(third)); err == nil {
+			t.Fatal("a device removed itself")
+		}
+		*acct = saved
+
+		old := acct.AIK
+		rm := acct.Remove(third)
+		if err := appendLink(t, db, acct, first, rm); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.Account(ctx, acct.ID)
+		if err != nil || string(got.AIK) != string(acct.AIKPublic()) || got.Epoch != 1 {
+			t.Fatalf("after removal: %+v, %v", got, err)
+		}
+		bundle, err := db.RecoveryBundle(ctx, acct.ID)
+		if err != nil || string(bundle) != string(chaintest.Bundle(rm)) {
+			t.Fatalf("bundle %q, %v", bundle, err)
+		}
+
+		// A retry of the removal, signed by the AIK it handed over from,
+		// succeeds without a second effect.
+		if err := appendLink(t, db, acct, first, rm); err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		if again, _ := db.Account(ctx, acct.ID); again.ChainSeq != got.ChainSeq || string(again.AIK) != string(got.AIK) {
+			t.Fatalf("retry changed the head: %+v", again)
+		}
+
+		// The old AIK signs nothing more.
+		stale := *acct
+		stale.AIK = old
+		if err := appendLink(t, db, acct, first, stale.Add(chaintest.NewDevice(t.Name()+ids.New().String()))); err == nil {
+			t.Fatal("old AIK extended the chain")
+		}
+
+		// The new one does, and a bundle sent with a link that changes no
+		// secret is refused rather than stored.
+		add := acct.Add(chaintest.NewDevice(t.Name() + ids.New().String()))
+		tok, err := session(t, db, acct, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 2000, []byte("x"), verifier(add)); !errors.Is(err, ErrConflict) {
+			t.Fatalf("bundle with an add: %v", err)
+		}
+		if err := appendLink(t, db, acct, first, add); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestUniqueness(t *testing.T) {
 	eachDialect(t, func(t *testing.T, db *DB) {
 		ctx := context.Background()
@@ -211,7 +280,7 @@ func TestConcurrentAppendsOneWins(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, errs[i] = db.AppendLink(context.Background(), acct.ID, first.ID, tok, 2000, verifier(links[i]))
+				_, errs[i] = db.AppendLink(context.Background(), acct.ID, first.ID, tok, 2000, nil, verifier(links[i]))
 			}()
 		}
 		wg.Wait()
@@ -256,11 +325,11 @@ func TestReplayAndCodes(t *testing.T) {
 		if err := db.DeleteSession(ctx, tok); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 2000, verifier(acct.Rotate())); !errors.Is(err, ErrSessionGone) {
+		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 2000, nil, verifier(acct.Rotate())); !errors.Is(err, ErrSessionGone) {
 			t.Fatalf("append after logout: %v", err)
 		}
 		tok, _ = session(t, db, acct, first)
-		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 4000, verifier(acct.Rotate())); !errors.Is(err, ErrSessionGone) {
+		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 4000, nil, verifier(acct.Rotate())); !errors.Is(err, ErrSessionGone) {
 			t.Fatalf("append with expired session: %v", err)
 		}
 
@@ -325,6 +394,32 @@ func TestMigrationsReopenAndTooNew(t *testing.T) {
 	}
 }
 
+// Migration 2 back-fills the AIK history of accounts created before it, so
+// they keep working: their genesis AIK is in force from seq 0.
+func TestAccountKeysBackfill(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := OpenSQLite(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acct, _ := newAccount(t, db, "backfill")
+	// Put the database back to version 1, as an older server left it.
+	if err := db.b.q().execMigration(ctx, "DROP TABLE account_keys; DELETE FROM schema_migrations WHERE version = 2;"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, err = OpenSQLite(ctx, dir)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer db.Close()
+	aik, err := db.b.q().getSignerAIK(ctx, acct.ID[:], 0)
+	if err != nil || string(aik) != string(acct.AIKPublic()) {
+		t.Fatalf("back-filled aik %x, %v", aik, err)
+	}
+}
+
 func TestForeignKeysOn(t *testing.T) {
 	db, err := OpenSQLite(context.Background(), t.TempDir())
 	if err != nil {
@@ -374,7 +469,15 @@ func TestDialectParity(t *testing.T) {
 	if a, b := names("sqlite/queries.sql"), names("postgres/queries.sql"); !slices.Equal(a, b) {
 		t.Fatalf("query names differ:\nsqlite   %v\npostgres %v", a, b)
 	}
-	for _, f := range []string{"0000_bootstrap.sql", "0001_init.sql"} {
+	entries, err := migrations.SQLite.ReadDir("sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pg, err := migrations.Postgres.ReadDir("postgres"); err != nil || len(pg) != len(entries) {
+		t.Fatalf("migration files differ: %d sqlite, %d postgres (%v)", len(entries), len(pg), err)
+	}
+	for _, e := range entries {
+		f := e.Name()
 		s := readFile(t, migrations.SQLite, "sqlite/"+f)
 		p := readFile(t, migrations.Postgres, "postgres/"+f)
 		ts, tp := tableName.FindAllStringSubmatch(s, -1), tableName.FindAllStringSubmatch(p, -1)

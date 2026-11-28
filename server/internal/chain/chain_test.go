@@ -2,6 +2,7 @@ package chain_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"testing"
 
 	"github.com/Ivorisnoob/koda-cloud/server/internal/apierr"
@@ -24,11 +25,32 @@ type memLedger struct {
 	dsks    map[string]bool
 	dxks    map[string]bool
 	links   map[uint64]chain.Hash
+	aiks    map[uint64][]byte // from_seq -> aik
 }
 
 func newMemLedger(account ids.ID) *memLedger {
 	return &memLedger{account: account, devices: map[ids.ID]memDevice{}, dsks: map[string]bool{},
-		dxks: map[string]bool{}, links: map[uint64]chain.Hash{}}
+		dxks: map[string]bool{}, links: map[uint64]chain.Hash{}, aiks: map[uint64][]byte{}}
+}
+
+func (m *memLedger) AIKUsed(_ context.Context, aik []byte) (bool, error) {
+	for _, k := range m.aiks {
+		if string(k) == string(aik) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (m *memLedger) SignerAIK(_ context.Context, seq uint64) ([]byte, bool, error) {
+	var best []byte
+	var bestFrom uint64
+	for from, k := range m.aiks {
+		if from <= seq && (best == nil || from > bestFrom) {
+			best, bestFrom = k, from
+		}
+	}
+	return best, best != nil, nil
 }
 
 func (m *memLedger) DXKInUse(_ context.Context, dxk []byte) (bool, error) {
@@ -48,6 +70,9 @@ func (m *memLedger) clone() *memLedger {
 	}
 	for k, v := range m.links {
 		c.links[k] = v
+	}
+	for k, v := range m.aiks {
+		c.aiks[k] = v
 	}
 	return c
 }
@@ -84,6 +109,12 @@ func (m *memLedger) LinkHash(_ context.Context, seq uint64) (chain.Hash, bool, e
 
 func (m *memLedger) apply(l *chain.Link) {
 	m.links[l.Seq] = l.Hash
+	if l.Kind == chain.KindGenesis {
+		m.aiks[0] = l.AIK
+	}
+	if l.NewAIK != nil {
+		m.aiks[l.Seq+1] = l.NewAIK
+	}
 	if l.Device != nil {
 		m.devices[l.Device.ID] = memDevice{account: m.account, active: true}
 		m.dsks[string(l.Device.DSK)] = true
@@ -156,6 +187,105 @@ func TestIdempotentRetry(t *testing.T) {
 	forged.Signature[0] ^= 1
 	_, err = h.append(forged, 10)
 	wantCode(t, err, apierr.BadSignature)
+}
+
+// The core of the hand-over: after a removal, the outgoing AIK (which the
+// removed device holds) can neither continue the chain nor rewrite it.
+func TestRemovalHandsOverAIK(t *testing.T) {
+	h, first := newHarness(t, "handover")
+	second := chaintest.NewDevice("handover/second")
+	removed := chaintest.NewDevice("handover/removed")
+	h.mustAppend(h.acct.Add(second))
+	h.mustAppend(h.acct.Add(removed))
+	old := h.acct.AIK
+	before := *h.acct
+	rm := h.acct.Remove(removed)
+	h.mustAppend(rm)
+	if string(h.head.AIK) == string(old.Public().(ed25519.PublicKey)) {
+		t.Fatal("removal left the old AIK in force")
+	}
+
+	// The removed device, holding the old AIK, tries to add a device of
+	// its own at the next seq, or to rename, or to remove someone else.
+	stale := &chaintest.Account{Label: h.acct.Label, ID: h.acct.ID, AIK: old, Seq: h.acct.Seq, Head: h.acct.Head, Epoch: h.acct.Epoch}
+	_, err := h.append(stale.Add(chaintest.NewDevice("handover/intruder")), 10)
+	wantCode(t, err, apierr.BadSignature)
+	stale.Seq, stale.Head = h.acct.Seq, h.acct.Head
+	_, err = h.append(stale.Remove(second), 10)
+	wantCode(t, err, apierr.BadSignature)
+
+	// A different link at the seq the old AIK was in force at is a fork.
+	fork := before
+	fork.AIKHistory = nil
+	_, err = h.append(fork.Add(chaintest.NewDevice("handover/intruder")), 10)
+	wantCode(t, err, apierr.ChainConflict)
+
+	// The new AIK continues the chain, and binds new devices to itself.
+	h.mustAppend(h.acct.Add(chaintest.NewDevice("handover/third")))
+	h.mustAppend(h.acct.Rename(first, []byte("x")))
+}
+
+// A retry of a link signed before a hand-over is still recognised, under the
+// AIK that signed it, and still has no second effect.
+func TestRetryAcrossHandover(t *testing.T) {
+	h, _ := newHarness(t, "rretry")
+	second := chaintest.NewDevice("rretry/second")
+	third := chaintest.NewDevice("rretry/third")
+	add := h.acct.Add(second)
+	h.mustAppend(add)
+	h.mustAppend(h.acct.Add(third))
+	rm := h.acct.Remove(third)
+	h.mustAppend(rm)
+	for name, l := range map[string]*cloudv1.ChainLink{"removal": rm, "earlier add": add} {
+		res, err := h.append(l, 10)
+		if err != nil {
+			t.Fatalf("%s retry: %v", name, err)
+		}
+		if !res.Duplicate {
+			t.Fatalf("%s retry not recognised", name)
+		}
+	}
+	forged := &cloudv1.ChainLink{SignedPayload: rm.SignedPayload, Signature: append([]byte(nil), rm.Signature...)}
+	forged.Signature[5] ^= 1
+	_, err := h.append(forged, 10)
+	wantCode(t, err, apierr.BadSignature)
+	// The new AIK cannot pass off a link at an old seq as a retry.
+	p := h.acct.Next()
+	p.Seq = 1
+	p.Body = &cloudv1.ChainLinkPayload_RotateEpoch{RotateEpoch: &cloudv1.RotateEpoch{Epoch: 1}}
+	_, err = h.append(h.acct.Sign(p), 10)
+	wantCode(t, err, apierr.ChainConflict)
+}
+
+func TestHandoverRules(t *testing.T) {
+	h, first := newHarness(t, "hrules")
+	second := chaintest.NewDevice("hrules/second")
+	third := chaintest.NewDevice("hrules/third")
+	h.mustAppend(h.acct.Add(second))
+	h.mustAppend(h.acct.Add(third))
+	genesisAIK := h.acct.AIK
+	h.mustAppend(h.acct.Remove(third))
+	saved := *h.acct
+
+	// Handing back to the genesis AIK, which the removed device holds.
+	_, err := h.append(h.acct.Sign(h.acct.RemovePayload(second, genesisAIK)), 10)
+	wantCode(t, err, apierr.ChainConflict)
+	*h.acct = saved
+
+	// Handing over to a device's signing key.
+	_, err = h.append(h.acct.Sign(h.acct.RemovePayload(second, first.DSK)), 10)
+	wantCode(t, err, apierr.ChainConflict)
+	*h.acct = saved
+
+	// A device may not submit its own removal: it would learn the new AIK.
+	h.head.Submitter = second.ID
+	_, err = h.append(h.acct.Remove(second), 10)
+	wantCode(t, err, apierr.ChainConflict)
+	*h.acct = saved
+	h.head.Submitter = first.ID
+	if _, err := h.append(h.acct.Remove(second), 10); err != nil {
+		t.Fatalf("removal by another device: %v", err)
+	}
 }
 
 func TestDeviceLimit(t *testing.T) {

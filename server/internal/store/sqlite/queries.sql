@@ -29,8 +29,31 @@ SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob
 FROM accounts WHERE id = sqlc.arg(id);
 
 -- name: UpdateAccountHead :execrows
-UPDATE accounts SET chain_seq = sqlc.arg(new_seq), chain_head_hash = sqlc.arg(new_hash), epoch = sqlc.arg(new_epoch)
+UPDATE accounts SET chain_seq = sqlc.arg(new_seq), chain_head_hash = sqlc.arg(new_hash), epoch = sqlc.arg(new_epoch),
+    aik_public = sqlc.arg(new_aik)
 WHERE id = sqlc.arg(id) AND chain_seq = sqlc.arg(old_seq);
+
+-- Replaces the wrapped recovery bundle; done in the transaction that stores a
+-- link changing the secrets it holds.
+-- name: UpdateRecoveryBundle :execrows
+UPDATE accounts SET recovery_bundle = sqlc.arg(recovery_bundle) WHERE id = sqlc.arg(id);
+
+-- name: GetRecoveryBundle :one
+SELECT recovery_bundle FROM accounts WHERE id = sqlc.arg(id);
+
+-- name: InsertAccountKey :exec
+INSERT INTO account_keys (account_id, from_seq, aik_public)
+VALUES (sqlc.arg(account_id), sqlc.arg(from_seq), sqlc.arg(aik_public));
+
+-- name: CountAccountKeysWithAIK :one
+SELECT COUNT(*) FROM account_keys WHERE account_id = sqlc.arg(account_id) AND aik_public = sqlc.arg(aik_public);
+
+-- The AIK that signed the link at seq: the newest one in force by then.
+-- name: GetSignerAIK :one
+SELECT aik_public FROM account_keys
+WHERE account_id = sqlc.arg(account_id) AND from_seq <= sqlc.arg(seq)
+ORDER BY from_seq DESC
+LIMIT 1;
 
 -- name: InsertChainLink :exec
 INSERT INTO chain_links (account_id, seq, link_hash, signed_payload, signature, received_ms)

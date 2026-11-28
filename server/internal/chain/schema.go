@@ -41,6 +41,9 @@ var (
 	removeDeviceSchema = &strictpb.Schema{Name: "RemoveDevice", Fields: []strictpb.Field{
 		{Num: 1, Name: "device_id", Kind: strictpb.Bytes, MaxLen: 16},
 		{Num: 2, Name: "new_epoch", Kind: strictpb.Uint64},
+		{Num: 3, Name: "new_aik_public", Kind: strictpb.Bytes, MaxLen: 32},
+		{Num: 4, Name: "handover_signature", Kind: strictpb.Bytes, MaxLen: 64},
+		{Num: 5, Name: "possession_signature", Kind: strictpb.Bytes, MaxLen: 64},
 	}}
 
 	rotateEpochSchema = &strictpb.Schema{Name: "RotateEpoch", Fields: []strictpb.Field{
@@ -60,7 +63,7 @@ var (
 		{Num: 5, Name: "created_ms", Kind: strictpb.Int64},
 		{Num: 10, Name: "genesis", Kind: strictpb.Message, MaxLen: 4096, Oneof: "body", Sub: genesisSchema},
 		{Num: 11, Name: "add_device", Kind: strictpb.Message, MaxLen: 4096, Oneof: "body", Sub: addDeviceSchema},
-		{Num: 12, Name: "remove_device", Kind: strictpb.Message, MaxLen: 64, Oneof: "body", Sub: removeDeviceSchema},
+		{Num: 12, Name: "remove_device", Kind: strictpb.Message, MaxLen: 256, Oneof: "body", Sub: removeDeviceSchema},
 		{Num: 13, Name: "rotate_epoch", Kind: strictpb.Message, MaxLen: 32, Oneof: "body", Sub: rotateEpochSchema},
 		{Num: 14, Name: "rename_device", Kind: strictpb.Message, MaxLen: 1024, Oneof: "body", Sub: renameDeviceSchema},
 	}}

@@ -31,6 +31,10 @@ const (
 	ContextDeviceBinding = "koda-cloud/v1/device-binding"
 	ContextAuthSession   = "koda-cloud/v1/auth-session"
 	ContextRegistration  = "koda-cloud/v1/registration"
+	// The outgoing AIK's and the new AIK's signatures over an AIK
+	// hand-over statement (spec/v1/chain.md).
+	ContextAIKHandover   = "koda-cloud/v1/aik-handover"
+	ContextAIKPossession = "koda-cloud/v1/aik-possession"
 )
 
 // Sizes.

@@ -15,7 +15,8 @@ All byte strings are lowercase hex.
 | Field | Meaning |
 |---|---|
 | `contexts` | The signing and hashing context strings |
-| `account_id`, `aik_seed`, `aik_public` | The account; `aik_seed` is the Ed25519 seed (RFC 8032 private key) |
+| `account_id`, `aik_seed`, `aik_public` | The account and its genesis AIK; `aik_seed` is the Ed25519 seed (RFC 8032 private key) |
+| `aiks[]` | Every AIK the account has had: `from_seq` (the first link it signs), `seed`, `public`. The first is the genesis AIK; the removal at seq `n` puts the next one in force from `n + 1` |
 | `devices[]` | `label`, `device_id`, `dsk_seed`, `dsk_public`, `dxk_private`, `dxk_public` |
 | `valid[]` | The chain in order: `name`, `kind`, `seq`, `signed_payload`, `signature`, `link_hash`. Each must verify against the chain built from the ones before it. |
 | `invalid[]` | `name`, `after_seq`, `signed_payload`, `signature`, `error`, `server_only`. Verify against the chain as it stood after the valid link with `seq == after_seq`; `after_seq == -1` means as a genesis link. It must be rejected; the server rejects it with `error`. `server_only` cases test a rule only the server can check (a device id used anywhere on the server). |

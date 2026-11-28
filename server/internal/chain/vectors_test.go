@@ -31,9 +31,19 @@ type vectorFile struct {
 	AccountID string            `json:"account_id"`
 	AIKSeed   string            `json:"aik_seed"`
 	AIKPublic string            `json:"aik_public"`
+	AIKs      []vectorAIK       `json:"aiks"`
 	Devices   []vectorDevice    `json:"devices"`
 	Valid     []vectorLink      `json:"valid"`
 	Invalid   []vectorLink      `json:"invalid"`
+}
+
+// vectorAIK is one AIK the account has had: from_seq is the first link it
+// signs. The genesis AIK has from_seq 0; each removal at seq n puts a new one
+// in force from n + 1.
+type vectorAIK struct {
+	FromSeq uint64 `json:"from_seq"`
+	Seed    string `json:"seed"`
+	Public  string `json:"public"`
 }
 
 type vectorDevice struct {
@@ -93,6 +103,8 @@ func generate() *vectorFile {
 		Contexts: map[string]string{
 			"chain_link":     sig.ContextChainLink,
 			"device_binding": sig.ContextDeviceBinding,
+			"aik_handover":   sig.ContextAIKHandover,
+			"aik_possession": sig.ContextAIKPossession,
 			"link_hash":      "koda-cloud/v1/chain-link-hash",
 		},
 		AccountID: hx(acct.ID[:]),
@@ -233,6 +245,44 @@ func generate() *vectorFile {
 
 	l = acct.Add(c)
 	valid("add_tablet", "add_device", l, 3)
+
+	// Removals that do not hand over to a new AIK correctly.
+	{
+		next := acct.NextAIK()
+		rd := func(p *cloudv1.ChainLinkPayload) *cloudv1.RemoveDevice { return p.GetRemoveDevice() }
+
+		p := acct.RemovePayload(c, next)
+		rd(p).NewAikPublic, rd(p).HandoverSignature, rd(p).PossessionSignature = nil, nil, nil
+		invalid("remove_without_new_aik", 3, acct.Sign(p), apierr.Malformed, false)
+		p = acct.RemovePayload(c, next)
+		rd(p).NewAikPublic = append([]byte{1}, make([]byte, 31)...)
+		invalid("remove_small_order_new_aik", 3, acct.Sign(p), apierr.Malformed, false)
+		p = acct.RemovePayload(c, next)
+		rd(p).HandoverSignature = sig.Sign(other, sig.ContextAIKHandover,
+			chain.HandoverMessage(acct.ID, p.Seq, acct.Head, acct.AIKPublic(), rd(p).NewAikPublic))
+		invalid("remove_handover_not_by_aik", 3, acct.Sign(p), apierr.BadSignature, false)
+		p = acct.RemovePayload(c, next)
+		rd(p).PossessionSignature = sig.Sign(other, sig.ContextAIKPossession,
+			chain.HandoverMessage(acct.ID, p.Seq, acct.Head, acct.AIKPublic(), rd(p).NewAikPublic))
+		invalid("remove_possession_not_by_new_aik", 3, acct.Sign(p), apierr.BadSignature, false)
+		p = acct.RemovePayload(c, next)
+		wrongPlace := chain.HandoverMessage(acct.ID, p.Seq+1, acct.Head, acct.AIKPublic(), rd(p).NewAikPublic)
+		rd(p).HandoverSignature = sig.Sign(acct.AIK, sig.ContextAIKHandover, wrongPlace)
+		rd(p).PossessionSignature = sig.Sign(next, sig.ContextAIKPossession, wrongPlace)
+		invalid("remove_handover_for_other_seq", 3, acct.Sign(p), apierr.BadSignature, false)
+		p = acct.RemovePayload(c, next)
+		msg := chain.HandoverMessage(acct.ID, p.Seq, acct.Head, acct.AIKPublic(), rd(p).NewAikPublic)
+		rd(p).PossessionSignature = sig.Sign(next, sig.ContextAIKHandover, msg)
+		invalid("remove_possession_wrong_context", 3, acct.Sign(p), apierr.BadSignature, false)
+		p = acct.RemovePayload(c, acct.AIK)
+		invalid("remove_new_aik_is_current", 3, acct.Sign(p), apierr.ChainConflict, false)
+		p = acct.RemovePayload(c, a.DSK)
+		invalid("remove_new_aik_is_device_key", 3, acct.Sign(p), apierr.ChainConflict, false)
+	}
+
+	genesisAIK := acct.AIK
+	handedOver := acct.AIK
+	headBeforeRemoval := acct.Head
 	l = acct.Remove(c)
 	valid("remove_tablet", "remove_device", l, 4)
 
@@ -242,10 +292,41 @@ func generate() *vectorFile {
 		invalid("rename_removed_device", 4, acct.Sign(p), apierr.ChainConflict, false)
 		p = addPayload(acct, c)
 		invalid("re_add_removed_device", 4, acct.Sign(p), apierr.ChainConflict, false)
+
+		// The removed tablet still holds the AIK that was handed over. It
+		// can no longer continue the chain...
+		p = addPayload(acct, chaintest.NewDevice("intruder"))
+		p.GetAddDevice().Device = chaintest.Entry(acct.ID, handedOver.Public().(ed25519.PublicKey), chaintest.NewDevice("intruder"), nil)
+		invalid("add_signed_by_handed_over_aik", 4, chaintest.SignLink(handedOver, chaintest.Marshal(p)), apierr.BadSignature, false)
+		p = acct.Next()
+		p.Body = &cloudv1.ChainLinkPayload_RotateEpoch{RotateEpoch: &cloudv1.RotateEpoch{Epoch: acct.Epoch + 1}}
+		invalid("rotate_signed_by_handed_over_aik", 4, chaintest.SignLink(handedOver, chaintest.Marshal(p)), apierr.BadSignature, false)
+
+		// ...and a link it signs for a seq the key was in force at is a
+		// fork, refused because the seq is taken.
+		fork := &chaintest.Account{Label: acct.Label, ID: acct.ID, AIK: handedOver, Seq: 3, Head: headBeforeRemoval}
+		p = addPayload(fork, chaintest.NewDevice("intruder"))
+		invalid("fork_by_handed_over_aik", 4, fork.Sign(p), apierr.ChainConflict, false)
+
+		// A new device's DSK may not be a key the account had as its AIK.
+		wasAIK := &chaintest.Device{Label: "old-aik", ID: chaintest.ID("device/old-aik"), DSK: genesisAIK, DXK: chaintest.X25519Key("dxk/old-aik")}
+		p = addPayload(acct, wasAIK)
+		invalid("add_dsk_was_aik", 4, acct.Sign(p), apierr.ChainConflict, false)
 	}
 
 	l = acct.Rotate()
 	valid("rotate_epoch", "rotate_epoch", l, 5)
+
+	{
+		// A removal may not hand back to a key the account had before: the
+		// tablet, removed at seq 4, holds the genesis AIK.
+		p := acct.RemovePayload(b, genesisAIK)
+		invalid("remove_hands_back_to_old_aik", 5, acct.Sign(p), apierr.ChainConflict, false)
+	}
+
+	for _, k := range acct.AIKHistory {
+		vf.AIKs = append(vf.AIKs, vectorAIK{FromSeq: k.FromSeq, Seed: hx(k.Key.Seed()), Public: hx(k.Key.Public().(ed25519.PublicKey))})
+	}
 	return vf
 }
 
@@ -306,6 +387,14 @@ func TestVectors(t *testing.T) {
 	if hx(aik.Public().(ed25519.PublicKey)) != vf.AIKPublic {
 		t.Fatal("aik seed does not match public key")
 	}
+	if len(vf.AIKs) == 0 || vf.AIKs[0].FromSeq != 0 || vf.AIKs[0].Public != vf.AIKPublic {
+		t.Fatal("aiks must start with the genesis aik")
+	}
+	for _, k := range vf.AIKs {
+		if hx(ed25519.NewKeyFromSeed(unhex(t, k.Seed)).Public().(ed25519.PublicKey)) != k.Public {
+			t.Fatalf("aik from %d: seed does not match public key", k.FromSeq)
+		}
+	}
 
 	// Replay the valid chain, keeping the state after each link.
 	led := newMemLedger(accountID)
@@ -360,6 +449,9 @@ func applyHead(h chain.Head, l *chain.Link) chain.Head {
 	h.Hash = l.Hash
 	if l.NewEpoch != 0 {
 		h.Epoch = l.NewEpoch
+	}
+	if l.NewAIK != nil {
+		h.AIK = l.NewAIK
 	}
 	return h
 }
