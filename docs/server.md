@@ -22,7 +22,7 @@ server/
   internal/httpapi/      routes, middleware (limits, auth, request ids, panics), error codes
   internal/auth/         challenges, sessions, device-chain checks
   internal/chain/        device chain verification (signatures, sequence, previous hash)
-  internal/syncstore/    feeds, ops, cursors, snapshots, compaction
+  internal/syncstore/    feeds, ops, cursors, acknowledgements; snapshots and compaction next
   internal/blobs/        content-addressed blob storage (database or filesystem)
   internal/pairing/      pairing mailboxes: codes, participant tokens, waiting reads
   internal/invites/      invites and friendships
@@ -40,7 +40,7 @@ server/
 tools/                   a separate Go module pinning the build tools (sqlc, buf, protoc-gen-go, govulncheck)
 ```
 
-`internal/syncstore`, `blobs`, `invites`, `mls` and `live` arrive with their milestones; their tables are already in the first migration. Pairing replaced its placeholder tables in migration 3.
+`internal/blobs`, `invites`, `mls` and `live` arrive with their milestones, and sync's snapshots and compaction with theirs; their tables are already in the first migration. Pairing replaced its placeholder tables in migration 3.
 
 **Dependencies, each justified:**
 
@@ -106,6 +106,7 @@ plans:
     devices: 3
     restore_days: 7
     blob_mb: 50
+    sync_mb: 100
     room_size: 2
     open_rooms: 1
     server_smart_features: false
@@ -114,11 +115,14 @@ plans:
     devices: 10
     restore_days: 365
     blob_mb: 1000
+    sync_mb: 1000
     room_size: 20
     open_rooms: 5
     server_smart_features: true
     upload_alerts_channels: 500
 ```
+
+`sync_mb` is the encrypted library: ops and snapshots, with their restore points. It is small next to media. Every op is padded to at least 256 bytes, so a heavy listener's history grows by about 25 KB a day, and compaction keeps only recent ops; a snapshot holds about 100 bytes per play, so a few MB for a year of heavy listening, and playlists, likes and settings stay under 1 MB. Restore points are the bulk: a copy of each changed snapshot for every week or so kept. The defaults leave years of room: 100 MB with 7 restore days, 1000 MB with 365.
 
 An account whose plan the configuration no longer defines gets the default plan, never fewer rights to its data. With `registration: invite`, `koda-cloud registration-code [--valid 168h]` prints a one-time code; the server keeps only its hash.
 

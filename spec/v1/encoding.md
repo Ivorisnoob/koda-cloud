@@ -54,22 +54,22 @@ Milliseconds since the Unix epoch, UTC, as `int64`.
 { "code": "limit_reached", "limit": "devices" }
 ```
 
-`code` is always present. `retry_after_ms` is present with `rate_limited` and `maintenance` (an HTTP `Retry-After` header in whole seconds goes with it). `limit` is present with `limit_reached` and names the limit as `Limits` names it (`devices`, ...), or `chain_links` for the chain length cap. Codes are part of the API: new ones are added, none is renamed or reused.
+`code` is always present. `retry_after_ms` is present with `rate_limited` and `maintenance` (an HTTP `Retry-After` header in whole seconds goes with it). `limit` is present with `limit_reached` and names the limit as `Limits` names it (`devices`, `sync_bytes`, ...), or `chain_links` for the chain length cap. Codes are part of the API: new ones are added, none is renamed or reused.
 
 | HTTP | Code | Meaning |
 |---|---|---|
 | 400 | `malformed` | Undecodable, wrong type or size, fails the strict rules |
 | 413 | `too_large` | The request body over its route's limit, a link's `signed_payload` over 8192 bytes, or a pairing mailbox's messages or bytes spent. A field inside a signed payload over its maximum fails the strict rules instead, and is `malformed` |
 | 400 | `bad_signature` | A signature does not verify, or a challenge is unknown, expired or spent |
-| 400 | `stale_epoch` | (sync, later) |
+| 400 | `stale_epoch` | A new sync op under a key epoch other than the account's (sync.md) |
 | 401 | `session_expired` | No, unknown, malformed or expired session token |
 | 401 | `device_removed` | The device has been removed from its account's chain |
 | 403 | `not_a_member` | (rooms, later) |
-| 403 | `limit_reached` | An account limit; see `limit` |
+| 403 | `limit_reached` | An account limit; see `limit`. `devices` also answers a push from a device over its plan's device limit, which is read-only |
 | 403 | `registration_closed` | Account creation is closed, or the registration code is missing or not valid |
 | 404 | `not_found` | Also for anything the caller may not know exists, and every way of not being a participant of a pairing mailbox |
 | 405 | `method_not_allowed` | The path exists, the method does not |
-| 409 | `sequence_conflict` | A pairing message that does not continue its sender's sequence (pairing.md); sync, later |
+| 409 | `sequence_conflict` | A sync op that neither retries a stored one nor continues its feed (sync.md), or a pairing message that does not continue its sender's sequence (pairing.md) |
 | 409 | `chain_conflict` | A link does not continue the chain (see chain.md) |
 | 409 | `epoch_conflict` | (MLS, later) |
 | 409 | `account_exists` | An account with that id exists |

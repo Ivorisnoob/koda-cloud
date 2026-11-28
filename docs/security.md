@@ -146,6 +146,7 @@ Every change a device makes is one **op**, appended to that device's own feed fo
 - The plaintext is **signed with the device's DSK, then encrypted** with `CK(e, collection)`. Signing inside the encryption keeps the signer hidden from the server while letting every device attribute and verify each op.
 - The envelope's associated data binds the account id, collection, device id, sequence number and key epoch, so the server cannot move an op to another feed, collection, account or position.
 - Sequence numbers and the previous-op hash make a **dropped, reordered or replayed op detectable**. Devices report the heads they have seen inside their own ops, so a server that withholds one device's changes from another is caught.
+- **The server refuses a new op under any epoch but the account's current one** ([spec/v1/sync.md](../spec/v1/sync.md)), so once a removal commits, nothing new reaches the log under keys the removed device holds. Devices check the epoch themselves too; the server's refusal stops an out-of-date device from writing data the removed device could read.
 - **Padding.** Every ciphertext is padded to the next size bucket (256 B, 1 KB, 4 KB, 16 KB, 64 KB, then 64 KB steps), so the server cannot tell a like from a rename by size.
 
 ### Snapshots and restore points

@@ -127,7 +127,7 @@ func (a *api) getAccount(r *http.Request, _ []byte) (proto.Message, int, error) 
 		AccountId: acct.ID.Bytes(),
 		Plan:      name,
 		Limits:    plan.Wire(),
-		Usage:     &cloudv1.Usage{Devices: uint32(len(active)), BlobBytes: uint64(max(acct.BlobBytes, 0))},
+		Usage:     &cloudv1.Usage{Devices: uint32(len(active)), BlobBytes: uint64(max(acct.BlobBytes, 0)), SyncBytes: uint64(max(acct.SyncBytes, 0))},
 		HeadSeq:   acct.ChainSeq,
 		Epoch:     acct.Epoch,
 		ReadOnly:  limits.ReadOnly(position, plan),

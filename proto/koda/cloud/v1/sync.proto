@@ -1,5 +1,5 @@
-// Sync envelopes. The endpoints arrive in a later milestone; the shapes are
-// fixed here so the store and the clients can be written against them.
+// The sync log. See spec/v1/sync.md for the rules. Op ciphertext is opaque
+// to the server; its plaintext and envelope are fixed with core/.
 syntax = "proto3";
 
 package koda.cloud.v1;
@@ -31,6 +31,7 @@ message FeedHead {
 }
 
 message PushResponse {
+  // The head of every feed the push named, after it.
   repeated FeedHead heads = 1;
 }
 
@@ -49,4 +50,11 @@ message PullResponse {
   repeated PulledOp ops = 1;
   string cursor = 2;
   bool has_more = 3;
+}
+
+// POST /v1/sync/ack
+message AckRequest {
+  // The heads of other devices' feeds this device has applied. At most
+  // 2000. An acknowledgement never moves a head back.
+  repeated FeedHead heads = 1;
 }

@@ -23,6 +23,7 @@ plans:
     devices: 3
     restore_days: 7
     blob_mb: 50
+    sync_mb: 100
     room_size: 2
     open_rooms: 1
     server_smart_features: false
@@ -31,6 +32,7 @@ plans:
     devices: 10
     restore_days: 365
     blob_mb: 1000
+    sync_mb: 1000
     room_size: 20
     open_rooms: 5
     server_smart_features: true

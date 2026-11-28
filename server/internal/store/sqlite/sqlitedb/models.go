@@ -20,6 +20,7 @@ type Account struct {
 	Epoch          int64
 	OpPos          int64
 	BlobBytes      int64
+	SyncBytes      int64
 }
 
 type AccountKey struct {

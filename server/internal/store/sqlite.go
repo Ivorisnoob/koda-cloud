@@ -162,13 +162,13 @@ func (s sqliteQueries) getAccount(ctx context.Context, id []byte, lock bool) (ac
 		if err != nil {
 			return accountRow{}, notFound(err)
 		}
-		return accountRow{r.ID, r.CreatedMs, r.Plan.String, r.AikPublic, r.ChainSeq, r.ChainHeadHash, r.Epoch, r.BlobBytes}, nil
+		return accountRow{r.ID, r.CreatedMs, r.Plan.String, r.AikPublic, r.ChainSeq, r.ChainHeadHash, r.Epoch, r.BlobBytes, r.SyncBytes}, nil
 	}
 	r, err := s.q.GetAccount(ctx, id)
 	if err != nil {
 		return accountRow{}, notFound(err)
 	}
-	return accountRow{r.ID, r.CreatedMs, r.Plan.String, r.AikPublic, r.ChainSeq, r.ChainHeadHash, r.Epoch, r.BlobBytes}, nil
+	return accountRow{r.ID, r.CreatedMs, r.Plan.String, r.AikPublic, r.ChainSeq, r.ChainHeadHash, r.Epoch, r.BlobBytes, r.SyncBytes}, nil
 }
 
 func (s sqliteQueries) updateAccountHead(ctx context.Context, id []byte, oldSeq, newSeq int64, newHash []byte, newEpoch int64, newAIK []byte) (int64, error) {

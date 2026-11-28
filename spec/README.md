@@ -8,6 +8,7 @@ The versioned, normative description of the protocol between the Koda apps and a
 | [v1/signatures.md](v1/signatures.md) | The Ed25519 and X25519 profile and every signing context |
 | [v1/chain.md](v1/chain.md) | Device chain links: format, hash, and verification rules |
 | [v1/auth.md](v1/auth.md) | Challenges, the session signature, and session tokens |
+| [v1/sync.md](v1/sync.md) | The sync log: feeds, pushes, pulls, cursors and acknowledgements |
 | [v1/pairing.md](v1/pairing.md) | Pairing: the server's mailboxes, and the exchange the devices run through them |
 | [vectors/](vectors/) | Test vectors every client and the server run in CI |
 | [gen/](gen/) | The generator of the vectors the server cannot make (pairing), standard library only |

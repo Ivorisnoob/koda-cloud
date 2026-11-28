@@ -19,13 +19,13 @@ INSERT INTO accounts (id, created_ms, plan, aik_public, recovery_public, recover
 VALUES (sqlc.arg(id), sqlc.arg(created_ms), NULL, sqlc.arg(aik_public), sqlc.arg(recovery_public), sqlc.arg(recovery_bundle), 0, sqlc.arg(chain_head_hash), 0);
 
 -- name: GetAccount :one
-SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes
+SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes, sync_bytes
 FROM accounts WHERE id = sqlc.arg(id);
 
 -- SQLite has no row locks; every write transaction is BEGIN IMMEDIATE, which
 -- takes the database write lock, so this read is already serialized.
 -- name: LockAccount :one
-SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes
+SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes, sync_bytes
 FROM accounts WHERE id = sqlc.arg(id);
 
 -- name: UpdateAccountHead :execrows
@@ -178,3 +178,51 @@ DELETE FROM pairing_mailboxes WHERE id = sqlc.arg(id);
 
 -- name: DeleteExpiredMailboxes :execrows
 DELETE FROM pairing_mailboxes WHERE expires_ms <= sqlc.arg(now_ms);
+
+-- Sync (spec/v1/sync.md). Pushes run under the account lock.
+
+-- name: GetOpPos :one
+SELECT op_pos FROM accounts WHERE id = sqlc.arg(id);
+
+-- name: SetOpPos :execrows
+UPDATE accounts SET op_pos = sqlc.arg(new_pos) WHERE id = sqlc.arg(id) AND op_pos = sqlc.arg(old_pos);
+
+-- name: GetFeedHead :one
+SELECT head_seq FROM feeds
+WHERE account_id = sqlc.arg(account_id) AND device_id = sqlc.arg(device_id) AND collection = sqlc.arg(collection);
+
+-- name: SetFeedHead :exec
+INSERT INTO feeds (account_id, device_id, collection, head_seq)
+VALUES (sqlc.arg(account_id), sqlc.arg(device_id), sqlc.arg(collection), sqlc.arg(head_seq))
+ON CONFLICT (account_id, device_id, collection) DO UPDATE SET head_seq = excluded.head_seq;
+
+-- name: InsertOp :exec
+INSERT INTO ops (account_id, pos, device_id, collection, seq, epoch, ciphertext, received_ms)
+VALUES (sqlc.arg(account_id), sqlc.arg(pos), sqlc.arg(device_id), sqlc.arg(collection), sqlc.arg(seq), sqlc.arg(epoch), sqlc.arg(ciphertext), sqlc.arg(received_ms));
+
+-- name: GetOp :one
+SELECT epoch, ciphertext FROM ops
+WHERE account_id = sqlc.arg(account_id) AND device_id = sqlc.arg(device_id) AND collection = sqlc.arg(collection) AND seq = sqlc.arg(seq);
+
+-- Other devices' ops after a position, up to one read first.
+-- name: ListOpsAfter :many
+SELECT pos, device_id, collection, seq, epoch, ciphertext, received_ms FROM ops
+WHERE account_id = sqlc.arg(account_id) AND pos > sqlc.arg(after_pos) AND pos <= sqlc.arg(to_pos)
+  AND device_id <> sqlc.arg(reader)
+ORDER BY pos
+LIMIT sqlc.arg(max_rows);
+
+-- Acknowledgements only move forward.
+-- name: UpsertAck :exec
+INSERT INTO sync_acks (account_id, device_id, feed_device_id, collection, seq, updated_ms)
+VALUES (sqlc.arg(account_id), sqlc.arg(device_id), sqlc.arg(feed_device_id), sqlc.arg(collection), sqlc.arg(seq), sqlc.arg(updated_ms))
+ON CONFLICT (account_id, device_id, feed_device_id, collection)
+DO UPDATE SET seq = MAX(sync_acks.seq, excluded.seq), updated_ms = excluded.updated_ms;
+
+-- name: ListAcks :many
+SELECT feed_device_id, collection, seq FROM sync_acks
+WHERE account_id = sqlc.arg(account_id) AND device_id = sqlc.arg(device_id)
+ORDER BY feed_device_id, collection;
+
+-- name: AddSyncBytes :execrows
+UPDATE accounts SET sync_bytes = sync_bytes + sqlc.arg(delta) WHERE id = sqlc.arg(id);

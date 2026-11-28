@@ -17,6 +17,7 @@ type Plan struct {
 	Devices              int  `yaml:"devices" json:"devices"`
 	RestoreDays          int  `yaml:"restore_days" json:"restore_days"`
 	BlobMB               int  `yaml:"blob_mb" json:"blob_mb"`
+	SyncMB               int  `yaml:"sync_mb" json:"sync_mb"`
 	RoomSize             int  `yaml:"room_size" json:"room_size"`
 	OpenRooms            int  `yaml:"open_rooms" json:"open_rooms"`
 	ServerSmartFeatures  bool `yaml:"server_smart_features" json:"server_smart_features"`
@@ -24,7 +25,7 @@ type Plan struct {
 }
 
 // PlanFields lists the configuration keys of a plan.
-var PlanFields = []string{"devices", "restore_days", "blob_mb", "room_size", "open_rooms", "server_smart_features", "upload_alerts_channels"}
+var PlanFields = []string{"devices", "restore_days", "blob_mb", "sync_mb", "room_size", "open_rooms", "server_smart_features", "upload_alerts_channels"}
 
 // maxLimit keeps every configured limit far inside the wire types.
 const maxLimit = 1 << 30
@@ -35,7 +36,7 @@ func (p Plan) Validate() error {
 		return fmt.Errorf("devices must be at least 1")
 	}
 	for name, v := range map[string]int{
-		"devices": p.Devices, "restore_days": p.RestoreDays, "blob_mb": p.BlobMB,
+		"devices": p.Devices, "restore_days": p.RestoreDays, "blob_mb": p.BlobMB, "sync_mb": p.SyncMB,
 		"room_size": p.RoomSize, "open_rooms": p.OpenRooms, "upload_alerts_channels": p.UploadAlertsChannels,
 	} {
 		if v < 0 || v > maxLimit {
@@ -45,12 +46,16 @@ func (p Plan) Validate() error {
 	return nil
 }
 
+// SyncBytes is the sync storage limit in bytes.
+func (p Plan) SyncBytes() int64 { return int64(p.SyncMB) * 1024 * 1024 }
+
 // Wire returns the plan as sent to apps.
 func (p Plan) Wire() *cloudv1.Limits {
 	return &cloudv1.Limits{
 		Devices:              uint32(p.Devices),
 		RestoreDays:          uint32(p.RestoreDays),
 		BlobBytes:            uint64(p.BlobMB) * 1024 * 1024,
+		SyncBytes:            uint64(p.SyncBytes()),
 		RoomSize:             uint32(p.RoomSize),
 		OpenRooms:            uint32(p.OpenRooms),
 		ServerSmartFeatures:  p.ServerSmartFeatures,
@@ -77,8 +82,8 @@ func DefaultPlans() Plans {
 	return Plans{
 		Default: "free",
 		ByName: map[string]Plan{
-			"free": {Devices: 3, RestoreDays: 7, BlobMB: 50, RoomSize: 2, OpenRooms: 1},
-			"pro":  {Devices: 10, RestoreDays: 365, BlobMB: 1000, RoomSize: 20, OpenRooms: 5, ServerSmartFeatures: true, UploadAlertsChannels: 500},
+			"free": {Devices: 3, RestoreDays: 7, BlobMB: 50, SyncMB: 100, RoomSize: 2, OpenRooms: 1},
+			"pro":  {Devices: 10, RestoreDays: 365, BlobMB: 1000, SyncMB: 1000, RoomSize: 20, OpenRooms: 5, ServerSmartFeatures: true, UploadAlertsChannels: 500},
 		},
 	}
 }

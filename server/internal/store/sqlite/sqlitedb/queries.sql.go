@@ -29,6 +29,23 @@ func (q *Queries) AddMailboxMessage(ctx context.Context, arg AddMailboxMessagePa
 	return result.RowsAffected()
 }
 
+const addSyncBytes = `-- name: AddSyncBytes :execrows
+UPDATE accounts SET sync_bytes = sync_bytes + ?1 WHERE id = ?2
+`
+
+type AddSyncBytesParams struct {
+	Delta int64
+	ID    []byte
+}
+
+func (q *Queries) AddSyncBytes(ctx context.Context, arg AddSyncBytesParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, addSyncBytes, arg.Delta, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const countAccountKeysWithAIK = `-- name: CountAccountKeysWithAIK :one
 SELECT COUNT(*) FROM account_keys WHERE account_id = ?1 AND aik_public = ?2
 `
@@ -150,7 +167,7 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes
+SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes, sync_bytes
 FROM accounts WHERE id = ?1
 `
 
@@ -163,6 +180,7 @@ type GetAccountRow struct {
 	ChainHeadHash []byte
 	Epoch         int64
 	BlobBytes     int64
+	SyncBytes     int64
 }
 
 func (q *Queries) GetAccount(ctx context.Context, id []byte) (GetAccountRow, error) {
@@ -177,6 +195,7 @@ func (q *Queries) GetAccount(ctx context.Context, id []byte) (GetAccountRow, err
 		&i.ChainHeadHash,
 		&i.Epoch,
 		&i.BlobBytes,
+		&i.SyncBytes,
 	)
 	return i, err
 }
@@ -207,6 +226,24 @@ func (q *Queries) GetDevice(ctx context.Context, deviceID []byte) (GetDeviceRow,
 		&i.RemovedSeq,
 	)
 	return i, err
+}
+
+const getFeedHead = `-- name: GetFeedHead :one
+SELECT head_seq FROM feeds
+WHERE account_id = ?1 AND device_id = ?2 AND collection = ?3
+`
+
+type GetFeedHeadParams struct {
+	AccountID  []byte
+	DeviceID   []byte
+	Collection string
+}
+
+func (q *Queries) GetFeedHead(ctx context.Context, arg GetFeedHeadParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getFeedHead, arg.AccountID, arg.DeviceID, arg.Collection)
+	var head_seq int64
+	err := row.Scan(&head_seq)
+	return head_seq, err
 }
 
 const getLinkHash = `-- name: GetLinkHash :one
@@ -272,6 +309,48 @@ func (q *Queries) GetMailboxByCode(ctx context.Context, arg GetMailboxByCodePara
 	var id []byte
 	err := row.Scan(&id)
 	return id, err
+}
+
+const getOp = `-- name: GetOp :one
+SELECT epoch, ciphertext FROM ops
+WHERE account_id = ?1 AND device_id = ?2 AND collection = ?3 AND seq = ?4
+`
+
+type GetOpParams struct {
+	AccountID  []byte
+	DeviceID   []byte
+	Collection string
+	Seq        int64
+}
+
+type GetOpRow struct {
+	Epoch      int64
+	Ciphertext []byte
+}
+
+func (q *Queries) GetOp(ctx context.Context, arg GetOpParams) (GetOpRow, error) {
+	row := q.db.QueryRowContext(ctx, getOp,
+		arg.AccountID,
+		arg.DeviceID,
+		arg.Collection,
+		arg.Seq,
+	)
+	var i GetOpRow
+	err := row.Scan(&i.Epoch, &i.Ciphertext)
+	return i, err
+}
+
+const getOpPos = `-- name: GetOpPos :one
+
+SELECT op_pos FROM accounts WHERE id = ?1
+`
+
+// Sync (spec/v1/sync.md). Pushes run under the account lock.
+func (q *Queries) GetOpPos(ctx context.Context, id []byte) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getOpPos, id)
+	var op_pos int64
+	err := row.Scan(&op_pos)
+	return op_pos, err
 }
 
 const getRecoveryBundle = `-- name: GetRecoveryBundle :one
@@ -529,6 +608,36 @@ func (q *Queries) InsertMailboxMessage(ctx context.Context, arg InsertMailboxMes
 	return err
 }
 
+const insertOp = `-- name: InsertOp :exec
+INSERT INTO ops (account_id, pos, device_id, collection, seq, epoch, ciphertext, received_ms)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+`
+
+type InsertOpParams struct {
+	AccountID  []byte
+	Pos        int64
+	DeviceID   []byte
+	Collection string
+	Seq        int64
+	Epoch      int64
+	Ciphertext []byte
+	ReceivedMs int64
+}
+
+func (q *Queries) InsertOp(ctx context.Context, arg InsertOpParams) error {
+	_, err := q.db.ExecContext(ctx, insertOp,
+		arg.AccountID,
+		arg.Pos,
+		arg.DeviceID,
+		arg.Collection,
+		arg.Seq,
+		arg.Epoch,
+		arg.Ciphertext,
+		arg.ReceivedMs,
+	)
+	return err
+}
+
 const insertRegistrationCode = `-- name: InsertRegistrationCode :exec
 INSERT INTO registration_codes (code_hash, created_ms, expires_ms) VALUES (?1, ?2, ?3)
 `
@@ -600,6 +709,46 @@ func (q *Queries) InsertUsedChallenge(ctx context.Context, arg InsertUsedChallen
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const listAcks = `-- name: ListAcks :many
+SELECT feed_device_id, collection, seq FROM sync_acks
+WHERE account_id = ?1 AND device_id = ?2
+ORDER BY feed_device_id, collection
+`
+
+type ListAcksParams struct {
+	AccountID []byte
+	DeviceID  []byte
+}
+
+type ListAcksRow struct {
+	FeedDeviceID []byte
+	Collection   string
+	Seq          int64
+}
+
+func (q *Queries) ListAcks(ctx context.Context, arg ListAcksParams) ([]ListAcksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAcks, arg.AccountID, arg.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAcksRow
+	for rows.Next() {
+		var i ListAcksRow
+		if err := rows.Scan(&i.FeedDeviceID, &i.Collection, &i.Seq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listActiveDevices = `-- name: ListActiveDevices :many
@@ -679,6 +828,70 @@ func (q *Queries) ListChainLinks(ctx context.Context, arg ListChainLinksParams) 
 	return items, nil
 }
 
+const listOpsAfter = `-- name: ListOpsAfter :many
+SELECT pos, device_id, collection, seq, epoch, ciphertext, received_ms FROM ops
+WHERE account_id = ?1 AND pos > ?2 AND pos <= ?3
+  AND device_id <> ?4
+ORDER BY pos
+LIMIT ?5
+`
+
+type ListOpsAfterParams struct {
+	AccountID []byte
+	AfterPos  int64
+	ToPos     int64
+	Reader    []byte
+	MaxRows   int64
+}
+
+type ListOpsAfterRow struct {
+	Pos        int64
+	DeviceID   []byte
+	Collection string
+	Seq        int64
+	Epoch      int64
+	Ciphertext []byte
+	ReceivedMs int64
+}
+
+// Other devices' ops after a position, up to one read first.
+func (q *Queries) ListOpsAfter(ctx context.Context, arg ListOpsAfterParams) ([]ListOpsAfterRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOpsAfter,
+		arg.AccountID,
+		arg.AfterPos,
+		arg.ToPos,
+		arg.Reader,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpsAfterRow
+	for rows.Next() {
+		var i ListOpsAfterRow
+		if err := rows.Scan(
+			&i.Pos,
+			&i.DeviceID,
+			&i.Collection,
+			&i.Seq,
+			&i.Epoch,
+			&i.Ciphertext,
+			&i.ReceivedMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPeerMessages = `-- name: ListPeerMessages :many
 SELECT n, body FROM pairing_messages
 WHERE mailbox_id = ?1 AND sender = ?2 AND n > ?3
@@ -721,7 +934,7 @@ func (q *Queries) ListPeerMessages(ctx context.Context, arg ListPeerMessagesPara
 }
 
 const lockAccount = `-- name: LockAccount :one
-SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes
+SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes, sync_bytes
 FROM accounts WHERE id = ?1
 `
 
@@ -734,6 +947,7 @@ type LockAccountRow struct {
 	ChainHeadHash []byte
 	Epoch         int64
 	BlobBytes     int64
+	SyncBytes     int64
 }
 
 // SQLite has no row locks; every write transaction is BEGIN IMMEDIATE, which
@@ -750,6 +964,7 @@ func (q *Queries) LockAccount(ctx context.Context, id []byte) (LockAccountRow, e
 		&i.ChainHeadHash,
 		&i.Epoch,
 		&i.BlobBytes,
+		&i.SyncBytes,
 	)
 	return i, err
 }
@@ -841,6 +1056,29 @@ func (q *Queries) SchemaVersion(ctx context.Context) (int64, error) {
 	return version, err
 }
 
+const setFeedHead = `-- name: SetFeedHead :exec
+INSERT INTO feeds (account_id, device_id, collection, head_seq)
+VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (account_id, device_id, collection) DO UPDATE SET head_seq = excluded.head_seq
+`
+
+type SetFeedHeadParams struct {
+	AccountID  []byte
+	DeviceID   []byte
+	Collection string
+	HeadSeq    int64
+}
+
+func (q *Queries) SetFeedHead(ctx context.Context, arg SetFeedHeadParams) error {
+	_, err := q.db.ExecContext(ctx, setFeedHead,
+		arg.AccountID,
+		arg.DeviceID,
+		arg.Collection,
+		arg.HeadSeq,
+	)
+	return err
+}
+
 const setMailboxPeer = `-- name: SetMailboxPeer :execrows
 UPDATE pairing_mailboxes SET token2_hash = ?1
 WHERE id = ?2 AND token2_hash IS NULL AND expires_ms > ?3
@@ -854,6 +1092,24 @@ type SetMailboxPeerParams struct {
 
 func (q *Queries) SetMailboxPeer(ctx context.Context, arg SetMailboxPeerParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setMailboxPeer, arg.Token2Hash, arg.ID, arg.NowMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setOpPos = `-- name: SetOpPos :execrows
+UPDATE accounts SET op_pos = ?1 WHERE id = ?2 AND op_pos = ?3
+`
+
+type SetOpPosParams struct {
+	NewPos int64
+	ID     []byte
+	OldPos int64
+}
+
+func (q *Queries) SetOpPos(ctx context.Context, arg SetOpPosParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setOpPos, arg.NewPos, arg.ID, arg.OldPos)
 	if err != nil {
 		return 0, err
 	}
@@ -921,6 +1177,35 @@ func (q *Queries) UpdateRecoveryBundle(ctx context.Context, arg UpdateRecoveryBu
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const upsertAck = `-- name: UpsertAck :exec
+INSERT INTO sync_acks (account_id, device_id, feed_device_id, collection, seq, updated_ms)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+ON CONFLICT (account_id, device_id, feed_device_id, collection)
+DO UPDATE SET seq = MAX(sync_acks.seq, excluded.seq), updated_ms = excluded.updated_ms
+`
+
+type UpsertAckParams struct {
+	AccountID    []byte
+	DeviceID     []byte
+	FeedDeviceID []byte
+	Collection   string
+	Seq          int64
+	UpdatedMs    int64
+}
+
+// Acknowledgements only move forward.
+func (q *Queries) UpsertAck(ctx context.Context, arg UpsertAckParams) error {
+	_, err := q.db.ExecContext(ctx, upsertAck,
+		arg.AccountID,
+		arg.DeviceID,
+		arg.FeedDeviceID,
+		arg.Collection,
+		arg.Seq,
+		arg.UpdatedMs,
+	)
+	return err
 }
 
 const useRegistrationCode = `-- name: UseRegistrationCode :execrows

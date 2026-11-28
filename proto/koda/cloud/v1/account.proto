@@ -45,12 +45,16 @@ message Limits {
   uint32 open_rooms = 5;
   bool server_smart_features = 6;
   uint32 upload_alerts_channels = 7;
+  // Sync storage: op and snapshot ciphertext together (spec/v1/sync.md).
+  uint64 sync_bytes = 8;
 }
 
 message Usage {
   // Active devices in the chain.
   uint32 devices = 1;
   uint64 blob_bytes = 2;
+  // Op and snapshot ciphertext the account holds.
+  uint64 sync_bytes = 3;
 }
 
 // GET /v1/account

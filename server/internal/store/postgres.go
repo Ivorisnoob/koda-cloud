@@ -136,13 +136,13 @@ func (p pgQueries) getAccount(ctx context.Context, id []byte, lock bool) (accoun
 		if err != nil {
 			return accountRow{}, pgNotFound(err)
 		}
-		return accountRow{r.ID, r.CreatedMs, r.Plan.String, r.AikPublic, r.ChainSeq, r.ChainHeadHash, r.Epoch, r.BlobBytes}, nil
+		return accountRow{r.ID, r.CreatedMs, r.Plan.String, r.AikPublic, r.ChainSeq, r.ChainHeadHash, r.Epoch, r.BlobBytes, r.SyncBytes}, nil
 	}
 	r, err := p.q.GetAccount(ctx, id)
 	if err != nil {
 		return accountRow{}, pgNotFound(err)
 	}
-	return accountRow{r.ID, r.CreatedMs, r.Plan.String, r.AikPublic, r.ChainSeq, r.ChainHeadHash, r.Epoch, r.BlobBytes}, nil
+	return accountRow{r.ID, r.CreatedMs, r.Plan.String, r.AikPublic, r.ChainSeq, r.ChainHeadHash, r.Epoch, r.BlobBytes, r.SyncBytes}, nil
 }
 
 func (p pgQueries) updateAccountHead(ctx context.Context, id []byte, oldSeq, newSeq int64, newHash []byte, newEpoch int64, newAIK []byte) (int64, error) {

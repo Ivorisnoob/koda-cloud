@@ -118,6 +118,7 @@ A server reads its limits from configuration ([server.md](server.md#limits)). An
 | Devices per account | How many devices can be linked |
 | Restore-point days | How far back restore points go |
 | Blob storage per account | Playlist covers and profile pictures at full size |
+| Sync storage per account | The encrypted library itself: history, playlists, likes, settings and their restore points. Generous: years of heavy listening fit the default |
 | Room size | People in one listen-together room |
 | Open rooms per account | Rooms one person can host at once |
 | Server-side smart features | Whether the opt-in server jobs are offered |

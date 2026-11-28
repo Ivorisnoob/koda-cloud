@@ -23,6 +23,7 @@ import (
 	"github.com/Ivorisnoob/koda-cloud/server/internal/limits"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/pairing"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/syncstore"
 )
 
 // ProtobufType is the media type of request and response bodies.
@@ -50,6 +51,8 @@ type Deps struct {
 	Limits *limits.Set
 	Plans  limits.Plans
 	Status *health.Status
+	// Sync runs the sync log; nil makes one over DB and Plans.
+	Sync *syncstore.Service
 	// Pairing runs the pairing mailboxes; nil makes one over DB.
 	Pairing        *pairing.Service
 	TrustedProxies []netip.Prefix
@@ -68,6 +71,9 @@ type api struct {
 func New(d Deps) http.Handler {
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.Sync == nil {
+		d.Sync = syncstore.New(d.DB, d.Plans)
 	}
 	if d.Pairing == nil {
 		d.Pairing = pairing.New(d.DB, d.Now)
@@ -99,6 +105,10 @@ func New(d Deps) http.Handler {
 	route("POST", "/v1/auth/challenge", a.gate(a.limitIP(limits.IPAuth, a.handle(maxBodyAuth, a.challenge))))
 	route("POST", "/v1/auth/session", a.gate(a.limitIP(limits.IPAuth, a.limitGlobal(limits.ServerAuth, a.handle(maxBodyAuth, a.session)))))
 	route("POST", "/v1/auth/logout", a.gate(a.authed(a.handle(maxBodyAuth, a.logout))))
+
+	route("POST", "/v1/sync/push", a.gate(a.authed(a.limitAccount(limits.AccountPush, a.handle(maxBodyDefault, a.pushOps)))))
+	route("GET", "/v1/sync/pull", a.gate(a.authed(a.handle(0, a.pullOps))))
+	route("POST", "/v1/sync/ack", a.gate(a.authed(a.handle(maxBodyAck, a.ackOps))))
 
 	// Pairing has no session: the new device has no account yet. Each
 	// mailbox call carries its participant token instead.

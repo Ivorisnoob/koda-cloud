@@ -48,6 +48,8 @@ type Account struct {
 	Head      chain.Hash
 	Epoch     uint64
 	BlobBytes int64
+	// SyncBytes is the op and snapshot ciphertext the account holds.
+	SyncBytes int64
 }
 
 // Device is a device's row.
@@ -115,6 +117,7 @@ type accountRow struct {
 	Head      []byte
 	Epoch     int64
 	BlobBytes int64
+	SyncBytes int64
 }
 
 type deviceRow struct {
@@ -197,6 +200,17 @@ type queries interface {
 	listPeerMessages(ctx context.Context, mailboxID []byte, sender int, afterN int64) ([]peerMessageRow, error)
 	deleteMailbox(ctx context.Context, id []byte) (int64, error)
 	deleteExpiredMailboxes(ctx context.Context, nowMs int64) (int64, error)
+
+	getOpPos(ctx context.Context, accountID []byte) (int64, error)
+	setOpPos(ctx context.Context, accountID []byte, oldPos, newPos int64) (int64, error)
+	getFeedHead(ctx context.Context, accountID, deviceID []byte, collection string) (int64, error)
+	setFeedHead(ctx context.Context, accountID, deviceID []byte, collection string, head int64) error
+	insertOp(ctx context.Context, accountID []byte, pos int64, deviceID []byte, collection string, seq, epoch int64, ciphertext []byte, receivedMs int64) error
+	getOp(ctx context.Context, accountID, deviceID []byte, collection string, seq int64) (storedOpRow, error)
+	listOpsAfter(ctx context.Context, accountID []byte, afterPos, toPos int64, reader []byte, maxRows int32) ([]opRow, error)
+	upsertAck(ctx context.Context, accountID, deviceID, feedDeviceID []byte, collection string, seq, updatedMs int64) error
+	listAcks(ctx context.Context, accountID, deviceID []byte) ([]ackRow, error)
+	addSyncBytes(ctx context.Context, accountID []byte, delta int64) (int64, error)
 }
 
 // rollbackTimeout bounds the rollback of a failed or panicking transaction,
@@ -243,7 +257,7 @@ func toAccount(r accountRow) (Account, error) {
 		return Account{}, err
 	}
 	a := Account{ID: id, CreatedMs: r.CreatedMs, Plan: r.Plan, AIK: r.AIK,
-		ChainSeq: uint64(r.ChainSeq), Epoch: uint64(r.Epoch), BlobBytes: r.BlobBytes}
+		ChainSeq: uint64(r.ChainSeq), Epoch: uint64(r.Epoch), BlobBytes: r.BlobBytes, SyncBytes: r.SyncBytes}
 	copy(a.Head[:], r.Head)
 	return a, nil
 }
@@ -413,32 +427,8 @@ func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessio
 		if err != nil {
 			return err
 		}
-		// A request that waited for the lock may have outlived its
-		// session (logout, expiry or removal while it queued).
-		sr, err := q.getSession(ctx, sessionHash)
-		if errors.Is(err, ErrNotFound) {
-			return ErrSessionGone
-		}
-		if err != nil {
+		if err := checkSubmitter(ctx, q, accountID, submitter, sessionHash, nowMs); err != nil {
 			return err
-		}
-		if subtle.ConstantTimeCompare(sr.TokenHash, sessionHash) != 1 || nowMs >= sr.ExpiresMs ||
-			string(sr.DeviceID) != string(submitter[:]) || string(sr.AccountID) != string(accountID[:]) {
-			return ErrSessionGone
-		}
-		dr, err := q.getDevice(ctx, submitter[:])
-		if errors.Is(err, ErrNotFound) {
-			return ErrDeviceRemoved
-		}
-		if err != nil {
-			return err
-		}
-		dev, err := toDevice(dr)
-		if err != nil {
-			return err
-		}
-		if dev.Removed || dev.AccountID != accountID {
-			return ErrDeviceRemoved
 		}
 		head := chain.Head{AccountID: accountID, Seq: acct.ChainSeq, Hash: acct.Head, AIK: acct.AIK, Epoch: acct.Epoch, Submitter: submitter}
 		res, err = verify(ctx, head, acct.Plan, &txLedger{q: q, account: accountID})
@@ -531,6 +521,40 @@ func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessio
 		return nil, err
 	}
 	return res, nil
+}
+
+// checkSubmitter runs inside a transaction that holds the account's lock. A
+// request that waited for the lock may have outlived its session (logout,
+// expiry or removal while it queued), so the session must still exist,
+// unexpired, for this device and account, and the device must still be
+// active in the account.
+func checkSubmitter(ctx context.Context, q queries, accountID, submitter ids.ID, sessionHash []byte, nowMs int64) error {
+	sr, err := q.getSession(ctx, sessionHash)
+	if errors.Is(err, ErrNotFound) {
+		return ErrSessionGone
+	}
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare(sr.TokenHash, sessionHash) != 1 || nowMs >= sr.ExpiresMs ||
+		string(sr.DeviceID) != string(submitter[:]) || string(sr.AccountID) != string(accountID[:]) {
+		return ErrSessionGone
+	}
+	dr, err := q.getDevice(ctx, submitter[:])
+	if errors.Is(err, ErrNotFound) {
+		return ErrDeviceRemoved
+	}
+	if err != nil {
+		return err
+	}
+	dev, err := toDevice(dr)
+	if err != nil {
+		return err
+	}
+	if dev.Removed || dev.AccountID != accountID {
+		return ErrDeviceRemoved
+	}
+	return nil
 }
 
 // txLedger answers chain.Ledger from inside the append transaction.

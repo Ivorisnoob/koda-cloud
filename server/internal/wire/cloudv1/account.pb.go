@@ -184,8 +184,10 @@ type Limits struct {
 	OpenRooms            uint32                 `protobuf:"varint,5,opt,name=open_rooms,json=openRooms,proto3" json:"open_rooms,omitempty"`
 	ServerSmartFeatures  bool                   `protobuf:"varint,6,opt,name=server_smart_features,json=serverSmartFeatures,proto3" json:"server_smart_features,omitempty"`
 	UploadAlertsChannels uint32                 `protobuf:"varint,7,opt,name=upload_alerts_channels,json=uploadAlertsChannels,proto3" json:"upload_alerts_channels,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Sync storage: op and snapshot ciphertext together (spec/v1/sync.md).
+	SyncBytes     uint64 `protobuf:"varint,8,opt,name=sync_bytes,json=syncBytes,proto3" json:"sync_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Limits) Reset() {
@@ -267,11 +269,20 @@ func (x *Limits) GetUploadAlertsChannels() uint32 {
 	return 0
 }
 
+func (x *Limits) GetSyncBytes() uint64 {
+	if x != nil {
+		return x.SyncBytes
+	}
+	return 0
+}
+
 type Usage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Active devices in the chain.
-	Devices       uint32 `protobuf:"varint,1,opt,name=devices,proto3" json:"devices,omitempty"`
-	BlobBytes     uint64 `protobuf:"varint,2,opt,name=blob_bytes,json=blobBytes,proto3" json:"blob_bytes,omitempty"`
+	Devices   uint32 `protobuf:"varint,1,opt,name=devices,proto3" json:"devices,omitempty"`
+	BlobBytes uint64 `protobuf:"varint,2,opt,name=blob_bytes,json=blobBytes,proto3" json:"blob_bytes,omitempty"`
+	// Op and snapshot ciphertext the account holds.
+	SyncBytes     uint64 `protobuf:"varint,3,opt,name=sync_bytes,json=syncBytes,proto3" json:"sync_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -316,6 +327,13 @@ func (x *Usage) GetDevices() uint32 {
 func (x *Usage) GetBlobBytes() uint64 {
 	if x != nil {
 		return x.BlobBytes
+	}
+	return 0
+}
+
+func (x *Usage) GetSyncBytes() uint64 {
+	if x != nil {
+		return x.SyncBytes
 	}
 	return 0
 }
@@ -429,7 +447,7 @@ const file_koda_cloud_v1_account_proto_rawDesc = "" +
 	"\x16registration_signature\x18\x06 \x01(\fR\x15registrationSignature\"O\n" +
 	"\x15CreateAccountResponse\x12\x19\n" +
 	"\bhead_seq\x18\x01 \x01(\x04R\aheadSeq\x12\x1b\n" +
-	"\thead_hash\x18\x02 \x01(\fR\bheadHash\"\x8a\x02\n" +
+	"\thead_hash\x18\x02 \x01(\fR\bheadHash\"\xa9\x02\n" +
 	"\x06Limits\x12\x18\n" +
 	"\adevices\x18\x01 \x01(\rR\adevices\x12!\n" +
 	"\frestore_days\x18\x02 \x01(\rR\vrestoreDays\x12\x1d\n" +
@@ -439,11 +457,15 @@ const file_koda_cloud_v1_account_proto_rawDesc = "" +
 	"\n" +
 	"open_rooms\x18\x05 \x01(\rR\topenRooms\x122\n" +
 	"\x15server_smart_features\x18\x06 \x01(\bR\x13serverSmartFeatures\x124\n" +
-	"\x16upload_alerts_channels\x18\a \x01(\rR\x14uploadAlertsChannels\"@\n" +
+	"\x16upload_alerts_channels\x18\a \x01(\rR\x14uploadAlertsChannels\x12\x1d\n" +
+	"\n" +
+	"sync_bytes\x18\b \x01(\x04R\tsyncBytes\"_\n" +
 	"\x05Usage\x12\x18\n" +
 	"\adevices\x18\x01 \x01(\rR\adevices\x12\x1d\n" +
 	"\n" +
-	"blob_bytes\x18\x02 \x01(\x04R\tblobBytes\"\xe9\x01\n" +
+	"blob_bytes\x18\x02 \x01(\x04R\tblobBytes\x12\x1d\n" +
+	"\n" +
+	"sync_bytes\x18\x03 \x01(\x04R\tsyncBytes\"\xe9\x01\n" +
 	"\vAccountInfo\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\fR\taccountId\x12\x12\n" +

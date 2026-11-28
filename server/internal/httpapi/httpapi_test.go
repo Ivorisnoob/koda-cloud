@@ -581,6 +581,8 @@ func FuzzRequests(f *testing.F) {
 		{"POST", "/v1/pairing", ""},
 		{"POST", "/v1/pairing/join", ""},
 		{"PUT", msgs, mb.Token},
+		{"POST", "/v1/sync/push", tok},
+		{"POST", "/v1/sync/ack", tok},
 	}
 	seed, _ := proto.Marshal(&cloudv1.AppendChainRequest{Link: acct.Rotate()})
 	f.Add(uint8(3), seed)
@@ -591,6 +593,10 @@ func FuzzRequests(f *testing.F) {
 	f.Add(uint8(7), join)
 	msg, _ := proto.Marshal(&cloudv1.PostPairingMessageRequest{Seq: 1, Body: []byte("m")})
 	f.Add(uint8(8), msg)
+	push, _ := proto.Marshal(ops("likes", 1, "x"))
+	f.Add(uint8(9), push)
+	ack, _ := proto.Marshal(&cloudv1.AckRequest{Heads: []*cloudv1.FeedHead{{DeviceId: first.ID.Bytes(), Collection: "likes", Seq: 1}}})
+	f.Add(uint8(10), ack)
 	f.Fuzz(func(t *testing.T, route uint8, body []byte) {
 		rt := routes[int(route)%len(routes)]
 		req := httptest.NewRequest(rt.method, rt.path, bytes.NewReader(body))

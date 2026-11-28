@@ -352,6 +352,8 @@ func (c *Config) envPlan(rest, val string) error {
 			p.RestoreDays = v
 		case "blob_mb":
 			p.BlobMB = v
+		case "sync_mb":
+			p.SyncMB = v
 		case "room_size":
 			p.RoomSize = v
 		case "open_rooms":

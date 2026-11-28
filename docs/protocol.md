@@ -73,12 +73,12 @@ No session, by design, because the new device has no account yet; each participa
 ### Sync
 | Method and path | Purpose |
 |---|---|
-| `POST /v1/sync/push` | Up to 500 ops for one or more of the device's own feeds, each `{collection, seq, epoch, ciphertext}`. Sequence numbers must continue the feed exactly; the server answers with the accepted heads or `sequence_conflict`. |
-| `GET /v1/sync/pull?cursor=<c>` | Everything other devices appended since the cursor, across all collections, paged, with a new cursor. Ops are opaque to the server. |
+| `POST /v1/sync/push` | Up to 500 ops for one or more of the device's own feeds, each `{collection, seq, epoch, ciphertext}`, all or none. Sequence numbers must continue the feed exactly, and an identical retry of a stored op changes nothing; the server answers with the heads or `sequence_conflict`. New ops must be under the account's current epoch (`stale_epoch`). A device over its plan's device limit is read-only (`limit_reached`). Rules: [spec/v1/sync.md](../spec/v1/sync.md). |
+| `GET /v1/sync/pull?cursor=<c>` | Everything other devices appended since the cursor, across all collections, in the order the server stored it, paged (500 ops, about 1 MB), with a new opaque cursor. Ops are opaque to the server. |
 | `POST /v1/sync/snapshot` | An encrypted snapshot of one collection plus the feed heads it covers |
 | `GET /v1/sync/snapshot/{collection}` | The newest snapshot, for a new device's first sync |
 | `GET /v1/sync/restore-points` | Snapshot dates available as restore points |
-| `POST /v1/sync/ack` | The heads this device has applied, so covered ops can be compacted |
+| `POST /v1/sync/ack` | The heads of other devices' feeds this device has applied, so covered ops can be compacted. Never moves back. |
 
 ### Blobs
 | Method and path | Purpose |
@@ -228,4 +228,4 @@ Members who may control the room send `room_command` messages; only the controll
 | Pairing mailbox | 10 min, 2 participants, 16 messages, 68 KB per message and 72 KB in all (the sealed account bundle is as large as a wrapped recovery bundle) |
 | Invite | 7 days and 1 use by default, at most 30 days and 20 uses |
 
-Account-level limits (devices, storage, room size, restore days) come from the server's configuration and are reported by `GET /v1/account`.
+Account-level limits (devices, blob and sync storage, room size, restore days) come from the server's configuration and are reported by `GET /v1/account`.

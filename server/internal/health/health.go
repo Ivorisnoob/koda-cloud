@@ -69,6 +69,7 @@ type Limits struct {
 	Devices              int   `json:"devices"`
 	RestoreDays          int   `json:"restore_days"`
 	BlobBytes            int64 `json:"blob_bytes"`
+	SyncBytes            int64 `json:"sync_bytes"`
 	RoomSize             int   `json:"room_size"`
 	OpenRooms            int   `json:"open_rooms"`
 	ServerSmartFeatures  bool  `json:"server_smart_features"`
@@ -154,7 +155,7 @@ func (s *Status) Report(ctx context.Context) Report {
 		Protocols: Protocols,
 		StartedAt: s.info.StartedAt.UnixMilli(),
 		Limits: Limits{
-			Devices: p.Devices, RestoreDays: p.RestoreDays, BlobBytes: int64(p.BlobMB) * 1024 * 1024,
+			Devices: p.Devices, RestoreDays: p.RestoreDays, BlobBytes: int64(p.BlobMB) * 1024 * 1024, SyncBytes: p.SyncBytes(),
 			RoomSize: p.RoomSize, OpenRooms: p.OpenRooms, ServerSmartFeatures: p.ServerSmartFeatures,
 			UploadAlertsChannels: p.UploadAlertsChannels,
 		},
