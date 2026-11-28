@@ -36,12 +36,12 @@ The full list, in the order it will be built: [docs/features.md](docs/features.m
 |---|---|
 | Server foundation: configuration, HTTP, storage (SQLite and PostgreSQL), rate limits, health and status | Built |
 | Accounts, the signed device chain, device sign-in | Built, with a written spec and test vectors |
-| Pairing mailboxes (the server's relay for adding a device) | Built, with a written spec; the messages the apps exchange through it are specified with `core/` |
-| The sync log: pushing, pulling and acknowledging encrypted ops | Built, with a written spec; the op envelope is specified with `core/` |
+| Pairing: the server's mailboxes and the exchange the devices run through them | Built, with a written spec and test vectors |
+| The sync log: pushing, pulling and acknowledging encrypted ops | Built, with a written spec; the op and snapshot format has its spec and test vectors |
 | Snapshots, restore points and compaction | Built, with a written spec |
 | Recovery with the 24 words, replacing them, account deletion | Built, with a written spec and test vectors |
 | Friends, rooms, the live connection, admin API | Later |
-| `core/`, the shared client library the apps will use | Not started |
+| `core/`, the shared client library the apps will use | Started: signatures, strict decoding, the op and snapshot format and the pairing values, checked against every test vector. Chain verification, the pairing steps, merge types and the app bindings are next |
 | Koda apps connecting to it | Not started |
 
 ## Try the server
@@ -72,7 +72,7 @@ Configuration, tests and code generation: [server/README.md](server/README.md). 
 | Path | Language | Role |
 |---|---|---|
 | `server/` | Go | Accounts, device registry, encrypted sync log, blob store, pairing mailboxes, the live connection, room message ordering. Never holds a decryption key. |
-| `core/` | Rust | The client side of the protocol, shared by every app: cryptography, MLS, sync log, merging, codecs. Bound to Kotlin and Swift with UniFFI and to C# through its C ABI, so every app encrypts and merges the same way. Not started. |
+| `core/` | Rust | The client side of the protocol, shared by every app: cryptography, MLS, sync log, merging, codecs. Bound to Kotlin and Swift with UniFFI and to C# through its C ABI, so every app encrypts and merges the same way. Started. |
 | `proto/` | Protobuf | The wire schema both sides are generated from. |
 | `spec/` | Markdown | Versioned protocol documents and test vectors. Any client that passes the vectors interoperates. |
 | `tools/` | Go | Pinned versions of the build tools (`buf`, `sqlc`, `govulncheck`). |

@@ -1,0 +1,30 @@
+//! The client side of the Koda Cloud protocol, shared by every Koda app.
+//!
+//! Everything here follows `spec/v1/`, which wins where this code and the
+//! docs disagree. All client cryptography lives in this crate; the apps call
+//! it and implement no primitive themselves (security.md section 2).
+//!
+//! What is here so far:
+//!
+//! - [`pb`]: strict protobuf decoding of signed and encrypted messages
+//!   (encoding.md) and the deterministic encoder that writes them.
+//! - [`sig`]: the Ed25519 and X25519 profile and every signing context
+//!   (signatures.md).
+//! - [`auth`]: the server identity and the messages devices sign to the
+//!   server (auth.md, recovery.md).
+//! - [`data`]: ops and snapshots: their plaintext, signatures and envelopes
+//!   (data.md).
+//! - [`pairing`]: the derivations, tags and sealing of the pairing exchange
+//!   (pairing.md).
+//!
+//! Every value is checked against `spec/vectors/v1/` in this crate's tests.
+
+pub mod auth;
+pub mod data;
+mod error;
+pub mod pairing;
+pub mod pb;
+mod primitives;
+pub mod sig;
+
+pub use error::{Error, Result};

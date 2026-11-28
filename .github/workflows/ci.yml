@@ -66,3 +66,26 @@ jobs:
       - name: Check the pairing vectors
         working-directory: spec/gen
         run: go vet ./... && go test ./...
+
+  core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt && rustup default stable
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Check for known vulnerabilities
+        run: cargo install cargo-audit --locked && cargo audit

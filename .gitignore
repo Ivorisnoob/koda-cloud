@@ -10,6 +10,7 @@ server/data/
 # Build output
 /bin/
 server/bin/
+core/target/
 *.exe
 *.test
 *.out

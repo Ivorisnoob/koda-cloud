@@ -1,0 +1,184 @@
+//! Every decoder and receiver refuses bad input without panicking
+//! (CLAUDE.md, invariant 7). Inputs are the vectors' messages, mutated by a
+//! seeded generator so any failure reproduces; ciphertexts are sealed with
+//! the real keys so the mutations reach the checks behind the encryption.
+
+use koda_core::data::{self, ChainView, Delivered, Feeds, Keys, OpPayload, SnapshotPayload};
+use koda_core::pairing::{AccountStatement, DeviceOffer, Step};
+use serde_json::Value;
+
+fn vectors(name: &str) -> Value {
+    let p = format!("{}/../spec/vectors/v1/{name}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+fn hx(v: &Value) -> Vec<u8> {
+    hex::decode(v.as_str().unwrap()).unwrap()
+}
+
+/// xorshift64*, enough to spread mutations.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
+/// A copy of `b` with a few random edits: flipped bits, changed, inserted or
+/// removed bytes, a truncation.
+fn mutate(r: &mut Rng, b: &[u8]) -> Vec<u8> {
+    let mut v = b.to_vec();
+    for _ in 0..1 + r.below(4) {
+        match r.below(5) {
+            0 if !v.is_empty() => {
+                let i = r.below(v.len());
+                v[i] ^= 1 << r.below(8);
+            }
+            1 if !v.is_empty() => {
+                let i = r.below(v.len());
+                v[i] = r.next() as u8;
+            }
+            2 => {
+                let i = r.below(v.len() + 1);
+                v.insert(i, r.next() as u8);
+            }
+            3 if !v.is_empty() => {
+                let i = r.below(v.len());
+                v.remove(i);
+            }
+            _ => v.truncate(r.below(v.len() + 1)),
+        }
+    }
+    v
+}
+
+const ROUNDS: usize = 4000;
+
+#[test]
+fn decoders_never_panic() {
+    let p = vectors("pairing.json");
+    let d = vectors("data.json");
+    let mut inputs: Vec<Vec<u8>> = vec![hx(&p["device_offer"]), hx(&p["account_statement"])];
+    for s in p["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(p["rejects"].as_array().unwrap())
+    {
+        inputs.push(hx(&s["body"]));
+    }
+    for o in d["ops"].as_array().unwrap() {
+        inputs.push(hx(&o["payload"]));
+        inputs.push(hx(&o["signed_op"]));
+    }
+    inputs.push(hx(&d["snapshot"]["payload"]));
+    let mut r = Rng(0x6b6f_6461);
+    for i in 0..ROUNDS {
+        let b = mutate(&mut r, &inputs[i % inputs.len()]);
+        let _ = Step::decode(&b);
+        let _ = DeviceOffer::decode(&b);
+        let _ = AccountStatement::decode(&b);
+        let _ = OpPayload::decode(&b);
+        let _ = SnapshotPayload::decode(&b);
+    }
+    // Random bytes too, of every short length.
+    for n in 0..300 {
+        let b: Vec<u8> = (0..n).map(|_| r.next() as u8).collect();
+        let _ = Step::decode(&b);
+        let _ = OpPayload::decode(&b);
+        let _ = SnapshotPayload::decode(&b);
+    }
+}
+
+struct Acct {
+    id: [u8; 16],
+    ark: [u8; 32],
+}
+
+impl Keys for Acct {
+    fn account_id(&self) -> &[u8; 16] {
+        &self.id
+    }
+    fn ark(&self, epoch: u64) -> Option<&[u8; 32]> {
+        (epoch == 0).then_some(&self.ark)
+    }
+}
+
+impl ChainView for Acct {
+    fn link_hash(&self, _: u64) -> Option<[u8; 32]> {
+        None
+    }
+    fn active_dsk(&self, _: u64, _: &[u8; 16]) -> Option<ed25519_dalek::VerifyingKey> {
+        None
+    }
+    fn epoch_at(&self, _: u64) -> Option<u64> {
+        None
+    }
+}
+
+#[test]
+fn receivers_never_panic() {
+    let d = vectors("data.json");
+    let acct = Acct {
+        id: hx(&d["account_id"]).try_into().unwrap(),
+        ark: hx(&d["ark"]).try_into().unwrap(),
+    };
+    let coll = d["collection"].as_str().unwrap();
+    let ck = data::collection_key(&acct.ark, &acct.id, 0, coll);
+    let ops = d["ops"].as_array().unwrap();
+    let mut r = Rng(0x636f_7265);
+
+    for i in 0..ROUNDS / 4 {
+        let o = &ops[i % ops.len()];
+        let device_id: [u8; 16] = hx(&o["device_id"]).try_into().unwrap();
+        let seq = o["seq"].as_u64().unwrap();
+        let aad = data::op_aad(&acct.id, &device_id, coll, seq, 0);
+        // Mutated plaintext sealed properly reaches steps 3 to 7.
+        let signed = mutate(&mut r, &hx(&o["signed_op"]));
+        let dl = Delivered {
+            device_id: &device_id,
+            collection: coll,
+            seq,
+            epoch: 0,
+        };
+        if let Ok(ct) = data::seal_signed_op(&ck, &aad, &signed, &[7u8; 24]) {
+            let _ = data::receive_op(&acct, &acct, &mut Feeds::new(), &dl, &ct);
+        }
+        // Mutated ciphertext.
+        let ct = mutate(&mut r, &hx(&o["ciphertext"]));
+        let _ = data::receive_op(&acct, &acct, &mut Feeds::new(), &dl, &ct);
+    }
+
+    let s = &d["snapshot"];
+    let device_id: [u8; 16] = hx(&s["device_id"]).try_into().unwrap();
+    let dl = Delivered {
+        device_id: &device_id,
+        collection: coll,
+        seq: 0,
+        epoch: 0,
+    };
+    let aad = data::snapshot_aad(&acct.id, &device_id, coll, 0);
+    let ss = hx(&s["signed_snapshot"]);
+    let body = hx(&s["body"]);
+    let mut plain = (ss.len() as u32).to_be_bytes().to_vec();
+    plain.extend_from_slice(&ss);
+    plain.extend_from_slice(&body[..200]);
+    for _ in 0..ROUNDS / 8 {
+        let p = mutate(&mut r, &plain);
+        if let Ok(ct) = data::seal_segments(&ck, &[3u8; 32], &aad, &p) {
+            let _ = data::receive_snapshot(&acct, &acct, &dl, &[], &ct);
+        }
+    }
+    // Plaintexts shorter than the header's length prefix.
+    for n in 0..5 {
+        let ct = data::seal_segments(&ck, &[3u8; 32], &aad, &vec![0u8; n]).unwrap();
+        let _ = data::receive_snapshot(&acct, &acct, &dl, &[], &ct);
+    }
+}
