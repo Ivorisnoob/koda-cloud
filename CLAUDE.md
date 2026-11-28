@@ -38,6 +38,12 @@ Breaking one is a bug even when tests pass.
 - **No emojis** in code, comments, docs or logs.
 - **Commits and pushes are the owner's call.** Leave work uncommitted until asked.
 
+## Scratch work
+
+- **One-time scripts go in `.scratch/`** at the repo root (gitignored), written with the file-writing tool and then run by path: `python3 .scratch/edit_docs.py`. Never pass a multi-line script inline through a shell heredoc or `-c`; quoting in the shell wrapper breaks on them and the call has to be redone.
+- Prefer the file-editing tool for edits to tracked files; use a scratch script only for edits across many files at once.
+- Scratch files are throwaway: never reference them from tracked files or commit them.
+
 ## Build and test
 
 ```sh

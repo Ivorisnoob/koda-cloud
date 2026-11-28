@@ -1,5 +1,7 @@
 # Scratch files for local experiments
 .probe/
+# One-time scripts and notes for local work (see CLAUDE.md, "Scratch work")
+.scratch/
 
 # Local server data
 /data/
