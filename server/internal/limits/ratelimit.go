@@ -32,6 +32,7 @@ const (
 	IPAuth            = "ip_auth"
 	IPStatus          = "ip_status"
 	IPPairing         = "ip_pairing"
+	IPPairingJoin     = "ip_pairing_join"
 	IPInviteLookup    = "ip_invite_lookup"
 	IPRequest         = "ip_request"
 	Device            = "device"
@@ -40,6 +41,7 @@ const (
 	AccountInvite     = "account_invite"
 	Mailbox           = "mailbox"
 	ServerAuth        = "server_auth"
+	ServerPairingOpen = "server_pairing_open"
 )
 
 // DefaultRules are generous for real use and tight for scripts. Each can be
@@ -52,8 +54,13 @@ var DefaultRules = map[string]Rule{
 	IPAuth: {PerMinute: 30, Burst: 30},
 	// A status page polls about once a minute; leave room for a few.
 	IPStatus: {PerMinute: 30, Burst: 20},
-	// One pairing is a handful of requests over a few minutes.
-	IPPairing: {PerMinute: 30, Burst: 20},
+	// Every pairing request. One pairing is two devices, often behind one
+	// address, each posting a few messages and reading in long polls of up
+	// to 20 s: a few dozen requests over a few minutes.
+	IPPairing: {PerMinute: 60, Burst: 40},
+	// Joining a mailbox, on top of ip_pairing. A person joins once per
+	// pairing; this is what makes guessing 40-bit mailbox codes hopeless.
+	IPPairingJoin: {PerMinute: 5, Burst: 5},
 	// Opening an invite link is one lookup.
 	IPInviteLookup: {PerMinute: 10, Burst: 10},
 	// Every request that presents a session token, counted per address
@@ -69,11 +76,15 @@ var DefaultRules = map[string]Rule{
 	AccountBlobUpload: {PerMinute: 20, Burst: 20},
 	// Friends are added one by one.
 	AccountInvite: {PerMinute: 5, Burst: 10},
-	// A pairing exchange is under ten messages.
+	// Posts to one mailbox. A pairing exchange is under ten messages, and
+	// a mailbox takes 16 at most.
 	Mailbox: {PerMinute: 30, Burst: 20},
 	// Service-wide ceiling on signature checks for logins, so a flood from
 	// many addresses cannot turn into unbounded verification work.
 	ServerAuth: {PerMinute: 6000, Burst: 1000},
+	// Service-wide ceiling on new mailboxes, so a flood from many
+	// addresses cannot fill the database with them. Each lives 10 minutes.
+	ServerPairingOpen: {PerMinute: 600, Burst: 200},
 }
 
 // maxKeys bounds the memory of one limiter. A full limiter first drops

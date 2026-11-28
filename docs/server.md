@@ -24,7 +24,7 @@ server/
   internal/chain/        device chain verification (signatures, sequence, previous hash)
   internal/syncstore/    feeds, ops, cursors, snapshots, compaction
   internal/blobs/        content-addressed blob storage (database or filesystem)
-  internal/pairing/      mailboxes and their expiry
+  internal/pairing/      pairing mailboxes: codes, participant tokens, waiting reads
   internal/invites/      invites and friendships
   internal/mls/          MLS delivery: key packages, per-group epoch ordering, fan-out, offline queue
   internal/live/         the WebSocket hub, presence routing, clock sync
@@ -40,7 +40,7 @@ server/
 tools/                   a separate Go module pinning the build tools (sqlc, buf, protoc-gen-go, govulncheck)
 ```
 
-`internal/syncstore`, `blobs`, `pairing`, `invites`, `mls` and `live` arrive with their milestones; their tables are already in the first migration.
+`internal/syncstore`, `blobs`, `invites`, `mls` and `live` arrive with their milestones; their tables are already in the first migration. Pairing replaced its placeholder tables in migration 3.
 
 **Dependencies, each justified:**
 
@@ -64,7 +64,7 @@ Build-time tools are pinned in `tools/go.mod` and run with `go tool`, so they ne
 
 - **SQLite** (WAL mode with `synchronous=FULL`, so a committed revocation survives a power loss; foreign keys on for every connection; every write transaction `BEGIN IMMEDIATE`) for a single server; **PostgreSQL** when `database_url` is set. SQL differs slightly between the two, so each has its own migration directory and query file with the same numbers, tables, columns, constraints and query names, and sqlc generates code for each. The transactional logic is written once over both; a parity test checks the two stay in step, and the store tests run against both (PostgreSQL when `KODA_CLOUD_TEST_DATABASE_URL` is set).
 - **Locking.** Every transaction that changes an account's chain, devices or sessions takes the account's lock first (`SELECT ... FOR UPDATE` on PostgreSQL; the database write lock on SQLite), so appends, removals and logins on one account are serialized.
-- **What is stored:** accounts (id, created, plan, the wrapped recovery bundle and recovery public key), every AIK public key each account has had, the device chain links, device public keys, when each device last opened a session, session token hashes, spent challenge hashes until they expire, one-time registration code hashes, feeds and ops (ciphertext), snapshots (ciphertext), blobs (ciphertext, or a path to it), pairing mailboxes, invites (secret hashes), friendships, MLS key packages, MLS group epochs, commits and queued messages, usage counters, and the server's challenge MAC key.
+- **What is stored:** accounts (id, created, plan, the wrapped recovery bundle and recovery public key), every AIK public key each account has had, the device chain links, device public keys, when each device last opened a session, session token hashes, spent challenge hashes until they expire, one-time registration code hashes, pairing mailboxes (code and participant token hashes, opaque message bodies, for 10 minutes at most), feeds and ops (ciphertext), snapshots (ciphertext), blobs (ciphertext, or a path to it), invites (secret hashes), friendships, MLS key packages, MLS group epochs, commits and queued messages, usage counters, and the server's challenge MAC key.
 - **What is never stored:** plaintext of anything a device sent, session tokens, invite secrets, registration codes, IP addresses, user agents.
 - Ownership is enforced by the schema: sessions, feeds, snapshots, acknowledgements and key packages reference `(account_id, device_id)` together, so a row can never pair a device with another account. Removed devices keep their row for the account's lifetime, so a device id or key is never reused.
 - **Compaction** runs hourly: ops covered by a snapshot every active device has acknowledged, expired mailboxes, challenges and invites, restore points past the account's limit, MLS messages older than 30 days.
@@ -136,15 +136,15 @@ Token buckets, in memory, per key:
 
 | Key | Applies to |
 |---|---|
-| IP address | Account creation, challenges, pairing, invite lookups, `/v1/status`, and every request carrying a session token, counted before the token is looked up |
+| IP address | Account creation, challenges, pairing (and, tighter, pairing joins), invite lookups, `/v1/status`, and every request carrying a session token, counted before the token is looked up |
 | Device | Every authenticated request, live frames |
 | Account | Pushes, blob uploads, invites created |
-| Mailbox | Messages per pairing |
+| Mailbox | Messages posted to one pairing mailbox |
 
-A limited request gets `429 rate_limited` with `retry_after_ms`. Limits are generous for real use and tight for scripts; the numbers live in code (`internal/limits/ratelimit.go`) with a comment on each, and can be overridden in configuration under `rate_limits`. IPv6 addresses are keyed by their /64. A server-wide bucket (`server_auth`) also caps login signature checks, so a flood from many addresses cannot become unbounded work. Each limiter holds a bounded number of keys; when full it drops buckets that have refilled and, if that is not enough, refuses new keys rather than growing.
+A limited request gets `429 rate_limited` with `retry_after_ms`. Limits are generous for real use and tight for scripts; the numbers live in code (`internal/limits/ratelimit.go`) with a comment on each, and can be overridden in configuration under `rate_limits`. IPv6 addresses are keyed by their /64. Server-wide buckets also cap login signature checks (`server_auth`) and new pairing mailboxes (`server_pairing_open`), so a flood from many addresses cannot become unbounded work or rows. Each limiter holds a bounded number of keys; when full it drops buckets that have refilled and, if that is not enough, refuses new keys rather than growing.
 
 ### Abuse
-- Pairing codes and invite ids are long enough that guessing one is hopeless within their life and the rate limits; repeated wrong guesses from one IP are slowed further.
+- Pairing codes (40 bits, 10 minutes) and invite ids are long enough that guessing one is hopeless within their life and the rate limits; joins have their own tighter per-IP limit (`ip_pairing_join`). A code guessed anyway only lets the guesser join a mailbox whose messages it cannot read, and the real device's join then destroys it (spec/v1/pairing.md).
 - `registration: invite` makes account creation need a server invite code, for a server run for a household or a group of friends.
 - There are no public profiles, no search for people, and nothing a stranger can read.
 

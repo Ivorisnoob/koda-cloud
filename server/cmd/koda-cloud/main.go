@@ -223,7 +223,8 @@ func serve(cfg *config.Config) error {
 	return nil
 }
 
-// janitor deletes expired sessions and used challenges, and drops idle
+// janitor deletes expired sessions, used challenges and pairing mailboxes,
+// and drops idle
 // rate-limit buckets.
 func janitor(ctx context.Context, db *store.DB, lim *limits.Set) {
 	t := time.NewTicker(janitorInterval)
@@ -236,12 +237,16 @@ func janitor(ctx context.Context, db *store.DB, lim *limits.Set) {
 			lim.Sweep(now)
 			cctx, cancel := context.WithTimeout(ctx, time.Minute)
 			s, c, err := db.DeleteExpired(cctx, now.UnixMilli())
+			var m int64
+			if err == nil {
+				m, err = db.DeleteExpiredMailboxes(cctx, now.UnixMilli())
+			}
 			cancel()
 			if err != nil {
 				slog.Warn("janitor", "error", err.Error())
 				continue
 			}
-			slog.Debug("janitor", "sessions", s, "challenges", c)
+			slog.Debug("janitor", "sessions", s, "challenges", c, "mailboxes", m)
 		}
 	}
 }

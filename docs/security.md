@@ -128,6 +128,8 @@ Numeric comparison, as in Bluetooth pairing:
 
 A mismatch, a wrong tag, a second participant or an expired mailbox ends the attempt; a mailbox is never reused. A pairing that ends before step 6 leaves N with no account secrets at all.
 
+The mailbox itself ([spec/v1/pairing.md](../spec/v1/pairing.md)) adds nothing the devices rely on; it only keeps strangers out of an honest server's relay. Each of the two participants holds its own random token, which the server stores as a hash and compares in constant time; anyone without one gets `not_found` for everything about the mailbox. A third device trying to join destroys the mailbox, so a guessed or photographed code ends the pairing rather than joining it. Mailbox codes, tokens and message bodies are never logged.
+
 What this still assumes: nobody else reads the QR code while the pairing is open. The code fixes the showing side by hash and the other side by the secret, so someone who both photographs it and controls the server within those 10 minutes could forge the side the hash does not fix. When N shows the code, that is the account N joins. When E shows it, that is N's keys, and the person still confirms the device on E (step 4) and every device announces the new link (section 4). Without either the photograph or the server, nothing can be substituted. The numeric flow has no secret on screen; there, an attacker in the middle has one guess in a million at the digits.
 
 ---

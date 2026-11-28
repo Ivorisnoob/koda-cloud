@@ -153,6 +153,7 @@ type PairingMailbox struct {
 	CodeHash   []byte
 	Token1Hash []byte
 	Token2Hash []byte
+	Messages   int64
 	BytesUsed  int64
 	CreatedMs  int64
 	ExpiresMs  int64
@@ -162,6 +163,7 @@ type PairingMessage struct {
 	MailboxID []byte
 	N         int64
 	Sender    int64
+	SenderSeq int64
 	Body      []byte
 	CreatedMs int64
 }

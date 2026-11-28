@@ -1,0 +1,73 @@
+// Pairing mailboxes. See spec/v1/pairing.md for the rules.
+//
+// A mailbox relays a few messages between a new device and a device already
+// on the account. Message bodies are opaque to the server: the devices seal
+// and authenticate them with a key the server never sees (security.md
+// section 5). Every pairing endpoint except open and join takes the
+// participant token as "Authorization: Bearer <token>".
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+// POST /v1/pairing. The request body may be empty; this message has no
+// fields yet.
+message OpenPairingRequest {}
+
+message OpenPairingResponse {
+  // 16 bytes. Goes in the QR code.
+  bytes mailbox_id = 1;
+  // This participant's token: 32 random bytes, base64url without padding.
+  string token = 2;
+  // 8 characters of lowercase base32 (a-z, 2-7), for the flow without a
+  // camera. Shown to the person, typed on the other device.
+  string code = 3;
+  int64 expires_ms = 4;
+}
+
+// POST /v1/pairing/join. Exactly one of code and mailbox_id.
+message JoinPairingRequest {
+  // As shown, sent in lowercase.
+  string code = 1;
+  // 16 bytes, from the QR code.
+  bytes mailbox_id = 2;
+}
+
+message JoinPairingResponse {
+  bytes mailbox_id = 1;
+  // The second participant's token, as in OpenPairingResponse.
+  string token = 2;
+  int64 expires_ms = 3;
+}
+
+// PUT /v1/pairing/{id}/messages
+message PostPairingMessageRequest {
+  // The sender's own sequence number: 1 for its first message, then 2, ...
+  // Resending the same seq with the same body is a retry and changes
+  // nothing.
+  uint32 seq = 1;
+  // Opaque to the server. 1 byte to 68 KB.
+  bytes body = 2;
+}
+
+message PostPairingMessageResponse {
+  // The message's number in the mailbox, counting both participants'
+  // messages from 1.
+  uint32 n = 1;
+}
+
+message PairingMessage {
+  uint32 n = 1;
+  bytes body = 2;
+}
+
+// GET /v1/pairing/{id}/messages?after=<n>
+message GetPairingMessagesResponse {
+  // The other participant's messages numbered above after, in order. Empty
+  // when none arrived within the wait.
+  repeated PairingMessage messages = 1;
+  // Whether a second device has joined.
+  bool peer_joined = 2;
+  int64 expires_ms = 3;
+}

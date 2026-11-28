@@ -59,7 +59,7 @@ Milliseconds since the Unix epoch, UTC, as `int64`.
 | HTTP | Code | Meaning |
 |---|---|---|
 | 400 | `malformed` | Undecodable, wrong type or size, fails the strict rules |
-| 413 | `too_large` | The request body over its route's limit, or a link's `signed_payload` over 8192 bytes. A field inside a signed payload over its maximum fails the strict rules instead, and is `malformed` |
+| 413 | `too_large` | The request body over its route's limit, a link's `signed_payload` over 8192 bytes, or a pairing mailbox's messages or bytes spent. A field inside a signed payload over its maximum fails the strict rules instead, and is `malformed` |
 | 400 | `bad_signature` | A signature does not verify, or a challenge is unknown, expired or spent |
 | 400 | `stale_epoch` | (sync, later) |
 | 401 | `session_expired` | No, unknown, malformed or expired session token |
@@ -67,9 +67,9 @@ Milliseconds since the Unix epoch, UTC, as `int64`.
 | 403 | `not_a_member` | (rooms, later) |
 | 403 | `limit_reached` | An account limit; see `limit` |
 | 403 | `registration_closed` | Account creation is closed, or the registration code is missing or not valid |
-| 404 | `not_found` | Also for anything the caller may not know exists |
+| 404 | `not_found` | Also for anything the caller may not know exists, and every way of not being a participant of a pairing mailbox |
 | 405 | `method_not_allowed` | The path exists, the method does not |
-| 409 | `sequence_conflict` | (sync, later) |
+| 409 | `sequence_conflict` | A pairing message that does not continue its sender's sequence (pairing.md); sync, later |
 | 409 | `chain_conflict` | A link does not continue the chain (see chain.md) |
 | 409 | `epoch_conflict` | (MLS, later) |
 | 409 | `account_exists` | An account with that id exists |

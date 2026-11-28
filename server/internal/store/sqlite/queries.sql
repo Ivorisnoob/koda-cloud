@@ -129,3 +129,52 @@ WHERE code_hash = sqlc.arg(code_hash) AND used_ms IS NULL AND expires_ms > sqlc.
 -- name: UseRegistrationCode :execrows
 UPDATE registration_codes SET used_ms = sqlc.arg(now_ms)
 WHERE code_hash = sqlc.arg(code_hash) AND used_ms IS NULL AND expires_ms > sqlc.arg(now_ms);
+
+-- Pairing mailboxes (spec/v1/pairing.md).
+
+-- name: InsertMailbox :exec
+INSERT INTO pairing_mailboxes (id, code_hash, token1_hash, created_ms, expires_ms)
+VALUES (sqlc.arg(id), sqlc.arg(code_hash), sqlc.arg(token1_hash), sqlc.arg(created_ms), sqlc.arg(expires_ms));
+
+-- name: GetMailbox :one
+SELECT id, token1_hash, token2_hash, messages, bytes_used, expires_ms
+FROM pairing_mailboxes WHERE id = sqlc.arg(id) AND expires_ms > sqlc.arg(now_ms);
+
+-- SQLite write transactions already hold the database write lock.
+-- name: LockMailbox :one
+SELECT id, token1_hash, token2_hash, messages, bytes_used, expires_ms
+FROM pairing_mailboxes WHERE id = sqlc.arg(id) AND expires_ms > sqlc.arg(now_ms);
+
+-- name: GetMailboxByCode :one
+SELECT id FROM pairing_mailboxes WHERE code_hash = sqlc.arg(code_hash) AND expires_ms > sqlc.arg(now_ms);
+
+-- name: SetMailboxPeer :execrows
+UPDATE pairing_mailboxes SET token2_hash = sqlc.arg(token2_hash)
+WHERE id = sqlc.arg(id) AND token2_hash IS NULL AND expires_ms > sqlc.arg(now_ms);
+
+-- name: AddMailboxMessage :execrows
+UPDATE pairing_mailboxes SET messages = messages + 1, bytes_used = bytes_used + sqlc.arg(size)
+WHERE id = sqlc.arg(id) AND messages = sqlc.arg(old_messages);
+
+-- name: InsertMailboxMessage :exec
+INSERT INTO pairing_messages (mailbox_id, n, sender, sender_seq, body, created_ms)
+VALUES (sqlc.arg(mailbox_id), sqlc.arg(n), sqlc.arg(sender), sqlc.arg(sender_seq), sqlc.arg(body), sqlc.arg(created_ms));
+
+-- name: CountSenderMessages :one
+SELECT COUNT(*) FROM pairing_messages WHERE mailbox_id = sqlc.arg(mailbox_id) AND sender = sqlc.arg(sender);
+
+-- name: GetSenderMessage :one
+SELECT n, body FROM pairing_messages
+WHERE mailbox_id = sqlc.arg(mailbox_id) AND sender = sqlc.arg(sender) AND sender_seq = sqlc.arg(sender_seq);
+
+-- The other participant's messages after n, in order.
+-- name: ListPeerMessages :many
+SELECT n, body FROM pairing_messages
+WHERE mailbox_id = sqlc.arg(mailbox_id) AND sender = sqlc.arg(sender) AND n > sqlc.arg(after_n)
+ORDER BY n;
+
+-- name: DeleteMailbox :execrows
+DELETE FROM pairing_mailboxes WHERE id = sqlc.arg(id);
+
+-- name: DeleteExpiredMailboxes :execrows
+DELETE FROM pairing_mailboxes WHERE expires_ms <= sqlc.arg(now_ms);

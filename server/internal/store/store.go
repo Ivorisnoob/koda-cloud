@@ -184,6 +184,19 @@ type queries interface {
 	insertRegistrationCode(ctx context.Context, hash []byte, createdMs, expiresMs int64) error
 	getRegistrationCode(ctx context.Context, hash []byte, nowMs int64) ([]byte, error)
 	useRegistrationCode(ctx context.Context, hash []byte, nowMs int64) (int64, error)
+
+	insertMailbox(ctx context.Context, id, codeHash, token1Hash []byte, createdMs, expiresMs int64) error
+	getMailbox(ctx context.Context, id []byte, nowMs int64) (mailboxRow, error)
+	lockMailbox(ctx context.Context, id []byte, nowMs int64) (mailboxRow, error)
+	getMailboxByCode(ctx context.Context, codeHash []byte, nowMs int64) ([]byte, error)
+	setMailboxPeer(ctx context.Context, id, token2Hash []byte, nowMs int64) (int64, error)
+	addMailboxMessage(ctx context.Context, id []byte, oldMessages, size int64) (int64, error)
+	insertMailboxMessage(ctx context.Context, mailboxID []byte, n int64, sender int, senderSeq int64, body []byte, createdMs int64) error
+	countSenderMessages(ctx context.Context, mailboxID []byte, sender int) (int64, error)
+	getSenderMessage(ctx context.Context, mailboxID []byte, sender int, senderSeq int64) (peerMessageRow, error)
+	listPeerMessages(ctx context.Context, mailboxID []byte, sender int, afterN int64) ([]peerMessageRow, error)
+	deleteMailbox(ctx context.Context, id []byte) (int64, error)
+	deleteExpiredMailboxes(ctx context.Context, nowMs int64) (int64, error)
 }
 
 // rollbackTimeout bounds the rollback of a failed or panicking transaction,

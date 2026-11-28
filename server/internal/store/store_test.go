@@ -405,7 +405,8 @@ func TestAccountKeysBackfill(t *testing.T) {
 	}
 	acct, _ := newAccount(t, db, "backfill")
 	// Put the database back to version 1, as an older server left it.
-	if err := db.b.q().execMigration(ctx, "DROP TABLE account_keys; DELETE FROM schema_migrations WHERE version = 2;"); err != nil {
+	// Migration 3 replaces its own tables, so it runs again cleanly.
+	if err := db.b.q().execMigration(ctx, "DROP TABLE account_keys; DELETE FROM schema_migrations WHERE version >= 2;"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

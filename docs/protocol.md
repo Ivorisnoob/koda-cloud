@@ -32,7 +32,7 @@ Cryptographic details - keys, envelopes, pairing, the device chain - are in [sec
 
 ## 2. HTTP API
 
-All endpoints except health, challenge, account creation and pairing require `Authorization: Bearer <session token>`.
+All endpoints except health, challenge, account creation and pairing require `Authorization: Bearer <session token>`. Pairing mailbox calls carry a participant token in the same header instead.
 
 ### Health
 | Method and path | Purpose |
@@ -60,15 +60,15 @@ All endpoints except health, challenge, account creation and pairing require `Au
 | `PUT /v1/recovery/bundle` | Replace the wrapped bundle and the recovery public key, when the recovery key is replaced. A new AIK or epoch replaces the bundle through `POST /v1/chain` instead, in the same transaction as its link. |
 
 ### Pairing mailboxes
-Unauthenticated by design, because the new device has no account yet. Each mailbox has a random id, a 10-minute life, a limit of two participants and a few kilobytes of messages, and is destroyed when the pairing ends. The server only relays: the pairing secret in the QR code (after `#`) and the pairing key never reach it, and the devices authenticate everything they post to each other ([security.md, section 5](security.md#5-pairing-a-device)).
+No session, by design, because the new device has no account yet; each participant gets its own participant token when it opens or joins, and every later call carries it. Each mailbox has a random id, an 8-character code, a 10-minute life, a limit of two participants and 16 messages (72 KB), and is destroyed when the pairing ends or a third device tries to join. Rules: [spec/v1/pairing.md](../spec/v1/pairing.md). The server only relays: the pairing secret in the QR code (after `#`) and the pairing key never reach it, and the devices authenticate everything they post to each other ([security.md, section 5](security.md#5-pairing-a-device)).
 
 | Method and path | Purpose |
 |---|---|
-| `POST /v1/pairing` | Open a mailbox; returns its id, a participant token, and an 8-character code for the no-camera flow |
-| `POST /v1/pairing/join` | `{code}` or `{mailbox_id}`; returns the second participant token |
-| `PUT /v1/pairing/{id}/messages` | Post the next message of the pairing exchange |
-| `GET /v1/pairing/{id}/messages?after=<n>` | Long-poll for the other side's message |
-| `DELETE /v1/pairing/{id}` | End it |
+| `POST /v1/pairing` | Open a mailbox; returns its id, a participant token, an 8-character code for the no-camera flow, and its expiry |
+| `POST /v1/pairing/join` | `{code}` or `{mailbox_id}`; returns the second participant token. A join to a mailbox that already has two participants destroys it |
+| `PUT /v1/pairing/{id}/messages` | Post the sender's next message, numbered by the sender (`seq`); an identical retry changes nothing |
+| `GET /v1/pairing/{id}/messages?after=<n>` | The other side's messages after `n`, waiting up to 20 s for one; also says whether the other side has joined |
+| `DELETE /v1/pairing/{id}` | End it (either participant) |
 
 ### Sync
 | Method and path | Purpose |
@@ -218,14 +218,14 @@ Members who may control the room send `room_command` messages; only the controll
 
 | Thing | Limit |
 |---|---|
-| Request body | 1 MB, except blob uploads; smaller per route (authentication 1 KB, chain append 16 KB, account creation 80 KB) |
+| Request body | 1 MB, except blob uploads; smaller per route (authentication 1 KB, pairing open and join 1 KB, chain append 80 KB, account creation 80 KB, pairing message 68 KB) |
 | Chain link | 8 KB signed payload; 10,000 links per chain, not counting removals |
 | Wrapped recovery bundle | 64 KB |
 | Ops per push | 500 |
 | Op ciphertext | 64 KB |
 | Blob | Server limit, 5 MB default |
 | Live frame | 64 KB |
-| Pairing mailbox | 10 min, 2 participants, 16 KB |
+| Pairing mailbox | 10 min, 2 participants, 16 messages, 68 KB per message and 72 KB in all (the sealed account bundle is as large as a wrapped recovery bundle) |
 | Invite | 7 days and 1 use by default, at most 30 days and 20 uses |
 
 Account-level limits (devices, storage, room size, restore days) come from the server's configuration and are reported by `GET /v1/account`.

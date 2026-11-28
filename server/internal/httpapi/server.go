@@ -21,6 +21,7 @@ import (
 	"github.com/Ivorisnoob/koda-cloud/server/internal/auth"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/health"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/limits"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/pairing"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
 )
 
@@ -44,11 +45,13 @@ const maintenanceRetry = 60 * time.Second
 
 // Deps is what the API needs.
 type Deps struct {
-	DB             *store.DB
-	Auth           *auth.Authenticator
-	Limits         *limits.Set
-	Plans          limits.Plans
-	Status         *health.Status
+	DB     *store.DB
+	Auth   *auth.Authenticator
+	Limits *limits.Set
+	Plans  limits.Plans
+	Status *health.Status
+	// Pairing runs the pairing mailboxes; nil makes one over DB.
+	Pairing        *pairing.Service
 	TrustedProxies []netip.Prefix
 	Registration   string
 	HSTS           bool
@@ -66,9 +69,16 @@ func New(d Deps) http.Handler {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	if d.Pairing == nil {
+		d.Pairing = pairing.New(d.DB, d.Now)
+	}
 	a := &api{Deps: d}
 	mux := http.NewServeMux()
-	seen := map[string]bool{}
+	// A path answers 405 for the methods it lacks. /v1/pairing/join gets
+	// no fallback of its own: the mux refuses one beside
+	// "DELETE /v1/pairing/{id}", and the fallback of /v1/pairing/{id}
+	// covers it.
+	seen := map[string]bool{"/v1/pairing/join": true}
 	route := func(method, path string, h http.Handler) {
 		mux.Handle(method+" "+path, h)
 		if !seen[path] {
@@ -89,6 +99,14 @@ func New(d Deps) http.Handler {
 	route("POST", "/v1/auth/challenge", a.gate(a.limitIP(limits.IPAuth, a.handle(maxBodyAuth, a.challenge))))
 	route("POST", "/v1/auth/session", a.gate(a.limitIP(limits.IPAuth, a.limitGlobal(limits.ServerAuth, a.handle(maxBodyAuth, a.session)))))
 	route("POST", "/v1/auth/logout", a.gate(a.authed(a.handle(maxBodyAuth, a.logout))))
+
+	// Pairing has no session: the new device has no account yet. Each
+	// mailbox call carries its participant token instead.
+	route("POST", "/v1/pairing", a.gate(a.limitIP(limits.IPPairing, a.limitGlobal(limits.ServerPairingOpen, a.handle(maxBodyAuth, a.openPairing)))))
+	route("POST", "/v1/pairing/join", a.gate(a.limitIP(limits.IPPairing, a.limitIP(limits.IPPairingJoin, a.handle(maxBodyAuth, a.joinPairing)))))
+	route("PUT", "/v1/pairing/{id}/messages", a.gate(a.limitIP(limits.IPPairing, a.limitMailbox(a.handle(maxBodyPairingMessage, a.postPairingMessage)))))
+	route("GET", "/v1/pairing/{id}/messages", a.gate(a.limitIP(limits.IPPairing, a.handle(0, a.getPairingMessages))))
+	route("DELETE", "/v1/pairing/{id}", a.gate(a.limitIP(limits.IPPairing, a.handle(0, a.closePairing))))
 
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, apierr.New(apierr.NotFound, ""))

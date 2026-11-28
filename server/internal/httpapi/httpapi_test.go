@@ -565,29 +565,39 @@ func FuzzRequests(f *testing.F) {
 	})
 	acct, first := e.createAccount("fuzz")
 	tok, _ := e.login(acct, first)
+	var mb cloudv1.OpenPairingResponse
+	want(f, e.call("POST", "/v1/pairing", "", nil, &mb), 201, "")
+	msgs := mailboxPath(mb.MailboxId, "/messages")
 	routes := []struct {
 		method, path string
-		authed       bool
+		token        string
 	}{
-		{"POST", "/v1/accounts", false},
-		{"POST", "/v1/auth/challenge", false},
-		{"POST", "/v1/auth/session", false},
-		{"POST", "/v1/chain", true},
-		{"GET", "/v1/chain", true},
-		{"POST", "/v1/auth/logout", false},
+		{"POST", "/v1/accounts", ""},
+		{"POST", "/v1/auth/challenge", ""},
+		{"POST", "/v1/auth/session", ""},
+		{"POST", "/v1/chain", tok},
+		{"GET", "/v1/chain", tok},
+		{"POST", "/v1/auth/logout", ""},
+		{"POST", "/v1/pairing", ""},
+		{"POST", "/v1/pairing/join", ""},
+		{"PUT", msgs, mb.Token},
 	}
 	seed, _ := proto.Marshal(&cloudv1.AppendChainRequest{Link: acct.Rotate()})
 	f.Add(uint8(3), seed)
 	g1, _ := proto.Marshal(createReq(chaintest.NewAccount("fuzz-seed", chaintest.NewDevice("fuzz-seed"))))
 	f.Add(uint8(0), g1)
 	f.Add(uint8(1), []byte{0x0a, 0x10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+	join, _ := proto.Marshal(&cloudv1.JoinPairingRequest{Code: mb.Code})
+	f.Add(uint8(7), join)
+	msg, _ := proto.Marshal(&cloudv1.PostPairingMessageRequest{Seq: 1, Body: []byte("m")})
+	f.Add(uint8(8), msg)
 	f.Fuzz(func(t *testing.T, route uint8, body []byte) {
 		rt := routes[int(route)%len(routes)]
 		req := httptest.NewRequest(rt.method, rt.path, bytes.NewReader(body))
 		req.RemoteAddr = "192.0.2.10:5555"
 		req.Header.Set("Content-Type", ProtobufType)
-		if rt.authed {
-			req.Header.Set("Authorization", "Bearer "+tok)
+		if rt.token != "" {
+			req.Header.Set("Authorization", "Bearer "+rt.token)
 		}
 		rec := httptest.NewRecorder()
 		e.h.ServeHTTP(rec, req)

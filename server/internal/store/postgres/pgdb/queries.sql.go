@@ -11,6 +11,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addMailboxMessage = `-- name: AddMailboxMessage :execrows
+UPDATE pairing_mailboxes SET messages = messages + 1, bytes_used = bytes_used + $1
+WHERE id = $2 AND messages = $3
+`
+
+type AddMailboxMessageParams struct {
+	Size        int64
+	ID          []byte
+	OldMessages int64
+}
+
+func (q *Queries) AddMailboxMessage(ctx context.Context, arg AddMailboxMessageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addMailboxMessage, arg.Size, arg.ID, arg.OldMessages)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countAccountKeysWithAIK = `-- name: CountAccountKeysWithAIK :one
 SELECT COUNT(*) FROM account_keys WHERE account_id = $1 AND aik_public = $2
 `
@@ -49,6 +68,22 @@ func (q *Queries) CountDevicesWithDXK(ctx context.Context, dxkPublic []byte) (in
 	return count, err
 }
 
+const countSenderMessages = `-- name: CountSenderMessages :one
+SELECT COUNT(*) FROM pairing_messages WHERE mailbox_id = $1 AND sender = $2
+`
+
+type CountSenderMessagesParams struct {
+	MailboxID []byte
+	Sender    int64
+}
+
+func (q *Queries) CountSenderMessages(ctx context.Context, arg CountSenderMessagesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countSenderMessages, arg.MailboxID, arg.Sender)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteDeviceSessions = `-- name: DeleteDeviceSessions :exec
 DELETE FROM sessions WHERE device_id = $1
 `
@@ -70,12 +105,36 @@ func (q *Queries) DeleteExpiredChallenges(ctx context.Context, nowMs int64) (int
 	return result.RowsAffected(), nil
 }
 
+const deleteExpiredMailboxes = `-- name: DeleteExpiredMailboxes :execrows
+DELETE FROM pairing_mailboxes WHERE expires_ms <= $1
+`
+
+func (q *Queries) DeleteExpiredMailboxes(ctx context.Context, nowMs int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredMailboxes, nowMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_ms <= $1
 `
 
 func (q *Queries) DeleteExpiredSessions(ctx context.Context, nowMs int64) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredSessions, nowMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteMailbox = `-- name: DeleteMailbox :execrows
+DELETE FROM pairing_mailboxes WHERE id = $1
+`
+
+func (q *Queries) DeleteMailbox(ctx context.Context, id []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMailbox, id)
 	if err != nil {
 		return 0, err
 	}
@@ -167,6 +226,55 @@ func (q *Queries) GetLinkHash(ctx context.Context, arg GetLinkHashParams) ([]byt
 	return link_hash, err
 }
 
+const getMailbox = `-- name: GetMailbox :one
+SELECT id, token1_hash, token2_hash, messages, bytes_used, expires_ms
+FROM pairing_mailboxes WHERE id = $1 AND expires_ms > $2
+`
+
+type GetMailboxParams struct {
+	ID    []byte
+	NowMs int64
+}
+
+type GetMailboxRow struct {
+	ID         []byte
+	Token1Hash []byte
+	Token2Hash []byte
+	Messages   int64
+	BytesUsed  int64
+	ExpiresMs  int64
+}
+
+func (q *Queries) GetMailbox(ctx context.Context, arg GetMailboxParams) (GetMailboxRow, error) {
+	row := q.db.QueryRow(ctx, getMailbox, arg.ID, arg.NowMs)
+	var i GetMailboxRow
+	err := row.Scan(
+		&i.ID,
+		&i.Token1Hash,
+		&i.Token2Hash,
+		&i.Messages,
+		&i.BytesUsed,
+		&i.ExpiresMs,
+	)
+	return i, err
+}
+
+const getMailboxByCode = `-- name: GetMailboxByCode :one
+SELECT id FROM pairing_mailboxes WHERE code_hash = $1 AND expires_ms > $2
+`
+
+type GetMailboxByCodeParams struct {
+	CodeHash []byte
+	NowMs    int64
+}
+
+func (q *Queries) GetMailboxByCode(ctx context.Context, arg GetMailboxByCodeParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getMailboxByCode, arg.CodeHash, arg.NowMs)
+	var id []byte
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getRecoveryBundle = `-- name: GetRecoveryBundle :one
 SELECT recovery_bundle FROM accounts WHERE id = $1
 `
@@ -204,6 +312,29 @@ func (q *Queries) GetSecret(ctx context.Context, name string) ([]byte, error) {
 	var value []byte
 	err := row.Scan(&value)
 	return value, err
+}
+
+const getSenderMessage = `-- name: GetSenderMessage :one
+SELECT n, body FROM pairing_messages
+WHERE mailbox_id = $1 AND sender = $2 AND sender_seq = $3
+`
+
+type GetSenderMessageParams struct {
+	MailboxID []byte
+	Sender    int64
+	SenderSeq int64
+}
+
+type GetSenderMessageRow struct {
+	N    int64
+	Body []byte
+}
+
+func (q *Queries) GetSenderMessage(ctx context.Context, arg GetSenderMessageParams) (GetSenderMessageRow, error) {
+	row := q.db.QueryRow(ctx, getSenderMessage, arg.MailboxID, arg.Sender, arg.SenderSeq)
+	var i GetSenderMessageRow
+	err := row.Scan(&i.N, &i.Body)
+	return i, err
 }
 
 const getSession = `-- name: GetSession :one
@@ -343,6 +474,58 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) erro
 		arg.DxkPublic,
 		arg.AddedSeq,
 		arg.AddedMs,
+	)
+	return err
+}
+
+const insertMailbox = `-- name: InsertMailbox :exec
+
+INSERT INTO pairing_mailboxes (id, code_hash, token1_hash, created_ms, expires_ms)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertMailboxParams struct {
+	ID         []byte
+	CodeHash   []byte
+	Token1Hash []byte
+	CreatedMs  int64
+	ExpiresMs  int64
+}
+
+// Pairing mailboxes (spec/v1/pairing.md).
+func (q *Queries) InsertMailbox(ctx context.Context, arg InsertMailboxParams) error {
+	_, err := q.db.Exec(ctx, insertMailbox,
+		arg.ID,
+		arg.CodeHash,
+		arg.Token1Hash,
+		arg.CreatedMs,
+		arg.ExpiresMs,
+	)
+	return err
+}
+
+const insertMailboxMessage = `-- name: InsertMailboxMessage :exec
+INSERT INTO pairing_messages (mailbox_id, n, sender, sender_seq, body, created_ms)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertMailboxMessageParams struct {
+	MailboxID []byte
+	N         int64
+	Sender    int64
+	SenderSeq int64
+	Body      []byte
+	CreatedMs int64
+}
+
+func (q *Queries) InsertMailboxMessage(ctx context.Context, arg InsertMailboxMessageParams) error {
+	_, err := q.db.Exec(ctx, insertMailboxMessage,
+		arg.MailboxID,
+		arg.N,
+		arg.Sender,
+		arg.SenderSeq,
+		arg.Body,
+		arg.CreatedMs,
 	)
 	return err
 }
@@ -491,6 +674,44 @@ func (q *Queries) ListChainLinks(ctx context.Context, arg ListChainLinksParams) 
 	return items, nil
 }
 
+const listPeerMessages = `-- name: ListPeerMessages :many
+SELECT n, body FROM pairing_messages
+WHERE mailbox_id = $1 AND sender = $2 AND n > $3
+ORDER BY n
+`
+
+type ListPeerMessagesParams struct {
+	MailboxID []byte
+	Sender    int64
+	AfterN    int64
+}
+
+type ListPeerMessagesRow struct {
+	N    int64
+	Body []byte
+}
+
+// The other participant's messages after n, in order.
+func (q *Queries) ListPeerMessages(ctx context.Context, arg ListPeerMessagesParams) ([]ListPeerMessagesRow, error) {
+	rows, err := q.db.Query(ctx, listPeerMessages, arg.MailboxID, arg.Sender, arg.AfterN)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPeerMessagesRow
+	for rows.Next() {
+		var i ListPeerMessagesRow
+		if err := rows.Scan(&i.N, &i.Body); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAccount = `-- name: LockAccount :one
 SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes
 FROM accounts WHERE id = $1
@@ -523,6 +744,41 @@ func (q *Queries) LockAccount(ctx context.Context, id []byte) (LockAccountRow, e
 		&i.ChainHeadHash,
 		&i.Epoch,
 		&i.BlobBytes,
+	)
+	return i, err
+}
+
+const lockMailbox = `-- name: LockMailbox :one
+SELECT id, token1_hash, token2_hash, messages, bytes_used, expires_ms
+FROM pairing_mailboxes WHERE id = $1 AND expires_ms > $2
+FOR UPDATE
+`
+
+type LockMailboxParams struct {
+	ID    []byte
+	NowMs int64
+}
+
+type LockMailboxRow struct {
+	ID         []byte
+	Token1Hash []byte
+	Token2Hash []byte
+	Messages   int64
+	BytesUsed  int64
+	ExpiresMs  int64
+}
+
+// Takes the mailbox's row lock for the rest of the transaction.
+func (q *Queries) LockMailbox(ctx context.Context, arg LockMailboxParams) (LockMailboxRow, error) {
+	row := q.db.QueryRow(ctx, lockMailbox, arg.ID, arg.NowMs)
+	var i LockMailboxRow
+	err := row.Scan(
+		&i.ID,
+		&i.Token1Hash,
+		&i.Token2Hash,
+		&i.Messages,
+		&i.BytesUsed,
+		&i.ExpiresMs,
 	)
 	return i, err
 }
@@ -589,6 +845,25 @@ func (q *Queries) SchemaVersion(ctx context.Context) (int64, error) {
 	var version int64
 	err := row.Scan(&version)
 	return version, err
+}
+
+const setMailboxPeer = `-- name: SetMailboxPeer :execrows
+UPDATE pairing_mailboxes SET token2_hash = $1
+WHERE id = $2 AND token2_hash IS NULL AND expires_ms > $3
+`
+
+type SetMailboxPeerParams struct {
+	Token2Hash []byte
+	ID         []byte
+	NowMs      int64
+}
+
+func (q *Queries) SetMailboxPeer(ctx context.Context, arg SetMailboxPeerParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setMailboxPeer, arg.Token2Hash, arg.ID, arg.NowMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const touchDevice = `-- name: TouchDevice :exec
