@@ -474,11 +474,824 @@ func (x *GetPairingMessagesResponse) GetExpiresMs() int64 {
 	return 0
 }
 
+type PairingStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Step:
+	//
+	//	*PairingStep_DeviceOffer
+	//	*PairingStep_Commitment
+	//	*PairingStep_KeyShare
+	//	*PairingStep_AccountOffer
+	//	*PairingStep_DeviceBinding
+	//	*PairingStep_AccountSecrets
+	//	*PairingStep_Finished
+	Step          isPairingStep_Step `protobuf_oneof:"step"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PairingStep) Reset() {
+	*x = PairingStep{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PairingStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PairingStep) ProtoMessage() {}
+
+func (x *PairingStep) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PairingStep.ProtoReflect.Descriptor instead.
+func (*PairingStep) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *PairingStep) GetStep() isPairingStep_Step {
+	if x != nil {
+		return x.Step
+	}
+	return nil
+}
+
+func (x *PairingStep) GetDeviceOffer() *DeviceOfferStep {
+	if x != nil {
+		if x, ok := x.Step.(*PairingStep_DeviceOffer); ok {
+			return x.DeviceOffer
+		}
+	}
+	return nil
+}
+
+func (x *PairingStep) GetCommitment() *CommitmentStep {
+	if x != nil {
+		if x, ok := x.Step.(*PairingStep_Commitment); ok {
+			return x.Commitment
+		}
+	}
+	return nil
+}
+
+func (x *PairingStep) GetKeyShare() *KeyShareStep {
+	if x != nil {
+		if x, ok := x.Step.(*PairingStep_KeyShare); ok {
+			return x.KeyShare
+		}
+	}
+	return nil
+}
+
+func (x *PairingStep) GetAccountOffer() *AccountOfferStep {
+	if x != nil {
+		if x, ok := x.Step.(*PairingStep_AccountOffer); ok {
+			return x.AccountOffer
+		}
+	}
+	return nil
+}
+
+func (x *PairingStep) GetDeviceBinding() *DeviceBindingStep {
+	if x != nil {
+		if x, ok := x.Step.(*PairingStep_DeviceBinding); ok {
+			return x.DeviceBinding
+		}
+	}
+	return nil
+}
+
+func (x *PairingStep) GetAccountSecrets() *AccountSecretsStep {
+	if x != nil {
+		if x, ok := x.Step.(*PairingStep_AccountSecrets); ok {
+			return x.AccountSecrets
+		}
+	}
+	return nil
+}
+
+func (x *PairingStep) GetFinished() *FinishedStep {
+	if x != nil {
+		if x, ok := x.Step.(*PairingStep_Finished); ok {
+			return x.Finished
+		}
+	}
+	return nil
+}
+
+type isPairingStep_Step interface {
+	isPairingStep_Step()
+}
+
+type PairingStep_DeviceOffer struct {
+	DeviceOffer *DeviceOfferStep `protobuf:"bytes,1,opt,name=device_offer,json=deviceOffer,proto3,oneof"`
+}
+
+type PairingStep_Commitment struct {
+	Commitment *CommitmentStep `protobuf:"bytes,2,opt,name=commitment,proto3,oneof"`
+}
+
+type PairingStep_KeyShare struct {
+	KeyShare *KeyShareStep `protobuf:"bytes,3,opt,name=key_share,json=keyShare,proto3,oneof"`
+}
+
+type PairingStep_AccountOffer struct {
+	AccountOffer *AccountOfferStep `protobuf:"bytes,4,opt,name=account_offer,json=accountOffer,proto3,oneof"`
+}
+
+type PairingStep_DeviceBinding struct {
+	DeviceBinding *DeviceBindingStep `protobuf:"bytes,5,opt,name=device_binding,json=deviceBinding,proto3,oneof"`
+}
+
+type PairingStep_AccountSecrets struct {
+	AccountSecrets *AccountSecretsStep `protobuf:"bytes,6,opt,name=account_secrets,json=accountSecrets,proto3,oneof"`
+}
+
+type PairingStep_Finished struct {
+	Finished *FinishedStep `protobuf:"bytes,7,opt,name=finished,proto3,oneof"`
+}
+
+func (*PairingStep_DeviceOffer) isPairingStep_Step() {}
+
+func (*PairingStep_Commitment) isPairingStep_Step() {}
+
+func (*PairingStep_KeyShare) isPairingStep_Step() {}
+
+func (*PairingStep_AccountOffer) isPairingStep_Step() {}
+
+func (*PairingStep_DeviceBinding) isPairingStep_Step() {}
+
+func (*PairingStep_AccountSecrets) isPairingStep_Step() {}
+
+func (*PairingStep_Finished) isPairingStep_Step() {}
+
+// The new device's public keys: M_N.
+type DeviceOffer struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 16 random bytes, the id the device will have in the chain.
+	DeviceId []byte `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	// Ed25519 DSK, 32 bytes.
+	DskPublic []byte `protobuf:"bytes,2,opt,name=dsk_public,json=dskPublic,proto3" json:"dsk_public,omitempty"`
+	// X25519 DXK, 32 bytes.
+	DxkPublic []byte `protobuf:"bytes,3,opt,name=dxk_public,json=dxkPublic,proto3" json:"dxk_public,omitempty"`
+	// X25519 ephemeral key e_N, 32 bytes, used for this pairing only.
+	EphemeralPublic []byte `protobuf:"bytes,4,opt,name=ephemeral_public,json=ephemeralPublic,proto3" json:"ephemeral_public,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *DeviceOffer) Reset() {
+	*x = DeviceOffer{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceOffer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceOffer) ProtoMessage() {}
+
+func (x *DeviceOffer) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceOffer.ProtoReflect.Descriptor instead.
+func (*DeviceOffer) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *DeviceOffer) GetDeviceId() []byte {
+	if x != nil {
+		return x.DeviceId
+	}
+	return nil
+}
+
+func (x *DeviceOffer) GetDskPublic() []byte {
+	if x != nil {
+		return x.DskPublic
+	}
+	return nil
+}
+
+func (x *DeviceOffer) GetDxkPublic() []byte {
+	if x != nil {
+		return x.DxkPublic
+	}
+	return nil
+}
+
+func (x *DeviceOffer) GetEphemeralPublic() []byte {
+	if x != nil {
+		return x.EphemeralPublic
+	}
+	return nil
+}
+
+// The existing device's account statement: A.
+type AccountStatement struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 16 bytes.
+	AccountId []byte `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	// The AIK in force, 32 bytes.
+	AikPublic []byte `protobuf:"bytes,2,opt,name=aik_public,json=aikPublic,proto3" json:"aik_public,omitempty"`
+	// The chain head the existing device has verified, before it adds the
+	// new device.
+	HeadSeq       uint64 `protobuf:"varint,3,opt,name=head_seq,json=headSeq,proto3" json:"head_seq,omitempty"`
+	HeadHash      []byte `protobuf:"bytes,4,opt,name=head_hash,json=headHash,proto3" json:"head_hash,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccountStatement) Reset() {
+	*x = AccountStatement{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccountStatement) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccountStatement) ProtoMessage() {}
+
+func (x *AccountStatement) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccountStatement.ProtoReflect.Descriptor instead.
+func (*AccountStatement) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AccountStatement) GetAccountId() []byte {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *AccountStatement) GetAikPublic() []byte {
+	if x != nil {
+		return x.AikPublic
+	}
+	return nil
+}
+
+func (x *AccountStatement) GetHeadSeq() uint64 {
+	if x != nil {
+		return x.HeadSeq
+	}
+	return 0
+}
+
+func (x *AccountStatement) GetHeadHash() []byte {
+	if x != nil {
+		return x.HeadHash
+	}
+	return nil
+}
+
+type DeviceOfferStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A serialized DeviceOffer (M_N), exact bytes.
+	Offer []byte `protobuf:"bytes,1,opt,name=offer,proto3" json:"offer,omitempty"`
+	// 32 bytes when the existing device showed the code; empty otherwise.
+	Tag           []byte `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeviceOfferStep) Reset() {
+	*x = DeviceOfferStep{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceOfferStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceOfferStep) ProtoMessage() {}
+
+func (x *DeviceOfferStep) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceOfferStep.ProtoReflect.Descriptor instead.
+func (*DeviceOfferStep) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *DeviceOfferStep) GetOffer() []byte {
+	if x != nil {
+		return x.Offer
+	}
+	return nil
+}
+
+func (x *DeviceOfferStep) GetTag() []byte {
+	if x != nil {
+		return x.Tag
+	}
+	return nil
+}
+
+type CommitmentStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 32 bytes, committing to M_N before the existing device's key is known.
+	Commitment    []byte `protobuf:"bytes,1,opt,name=commitment,proto3" json:"commitment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommitmentStep) Reset() {
+	*x = CommitmentStep{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommitmentStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommitmentStep) ProtoMessage() {}
+
+func (x *CommitmentStep) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommitmentStep.ProtoReflect.Descriptor instead.
+func (*CommitmentStep) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *CommitmentStep) GetCommitment() []byte {
+	if x != nil {
+		return x.Commitment
+	}
+	return nil
+}
+
+type KeyShareStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// X25519 ephemeral key e_E, 32 bytes.
+	EphemeralPublic []byte `protobuf:"bytes,1,opt,name=ephemeral_public,json=ephemeralPublic,proto3" json:"ephemeral_public,omitempty"`
+	// A serialized AccountStatement (A), exact bytes.
+	Statement     []byte `protobuf:"bytes,2,opt,name=statement,proto3" json:"statement,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeyShareStep) Reset() {
+	*x = KeyShareStep{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeyShareStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeyShareStep) ProtoMessage() {}
+
+func (x *KeyShareStep) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeyShareStep.ProtoReflect.Descriptor instead.
+func (*KeyShareStep) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *KeyShareStep) GetEphemeralPublic() []byte {
+	if x != nil {
+		return x.EphemeralPublic
+	}
+	return nil
+}
+
+func (x *KeyShareStep) GetStatement() []byte {
+	if x != nil {
+		return x.Statement
+	}
+	return nil
+}
+
+type AccountOfferStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A serialized AccountStatement (A), exact bytes.
+	Statement []byte `protobuf:"bytes,1,opt,name=statement,proto3" json:"statement,omitempty"`
+	// 32 bytes.
+	Tag           []byte `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccountOfferStep) Reset() {
+	*x = AccountOfferStep{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccountOfferStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccountOfferStep) ProtoMessage() {}
+
+func (x *AccountOfferStep) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccountOfferStep.ProtoReflect.Descriptor instead.
+func (*AccountOfferStep) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *AccountOfferStep) GetStatement() []byte {
+	if x != nil {
+		return x.Statement
+	}
+	return nil
+}
+
+func (x *AccountOfferStep) GetTag() []byte {
+	if x != nil {
+		return x.Tag
+	}
+	return nil
+}
+
+type DeviceBindingStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The new device's entry for the add_device link, as chain.proto defines
+	// it, with an empty sealed_label.
+	Entry         *DeviceEntry `protobuf:"bytes,1,opt,name=entry,proto3" json:"entry,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeviceBindingStep) Reset() {
+	*x = DeviceBindingStep{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceBindingStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceBindingStep) ProtoMessage() {}
+
+func (x *DeviceBindingStep) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceBindingStep.ProtoReflect.Descriptor instead.
+func (*DeviceBindingStep) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *DeviceBindingStep) GetEntry() *DeviceEntry {
+	if x != nil {
+		return x.Entry
+	}
+	return nil
+}
+
+type AccountSecretsStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The hash of the add_device link the existing device appended, 32 bytes.
+	LinkHash []byte `protobuf:"bytes,1,opt,name=link_hash,json=linkHash,proto3" json:"link_hash,omitempty"`
+	// HPKE enc (32) || ciphertext of a serialized AccountSecrets.
+	SealedSecrets []byte `protobuf:"bytes,2,opt,name=sealed_secrets,json=sealedSecrets,proto3" json:"sealed_secrets,omitempty"`
+	// 32 bytes.
+	Confirm       []byte `protobuf:"bytes,3,opt,name=confirm,proto3" json:"confirm,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccountSecretsStep) Reset() {
+	*x = AccountSecretsStep{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccountSecretsStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccountSecretsStep) ProtoMessage() {}
+
+func (x *AccountSecretsStep) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccountSecretsStep.ProtoReflect.Descriptor instead.
+func (*AccountSecretsStep) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *AccountSecretsStep) GetLinkHash() []byte {
+	if x != nil {
+		return x.LinkHash
+	}
+	return nil
+}
+
+func (x *AccountSecretsStep) GetSealedSecrets() []byte {
+	if x != nil {
+		return x.SealedSecrets
+	}
+	return nil
+}
+
+func (x *AccountSecretsStep) GetConfirm() []byte {
+	if x != nil {
+		return x.Confirm
+	}
+	return nil
+}
+
+type FinishedStep struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 32 bytes.
+	Tag           []byte `protobuf:"bytes,1,opt,name=tag,proto3" json:"tag,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishedStep) Reset() {
+	*x = FinishedStep{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishedStep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishedStep) ProtoMessage() {}
+
+func (x *FinishedStep) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishedStep.ProtoReflect.Descriptor instead.
+func (*FinishedStep) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *FinishedStep) GetTag() []byte {
+	if x != nil {
+		return x.Tag
+	}
+	return nil
+}
+
+// The account secrets, as the new device receives them. Never seen by the
+// server in the clear.
+type AccountSecrets struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 16 bytes.
+	AccountId []byte `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	// The AIK's 32-byte Ed25519 seed (the RFC 8032 private key).
+	AikSeed []byte `protobuf:"bytes,2,opt,name=aik_seed,json=aikSeed,proto3" json:"aik_seed,omitempty"`
+	// The AXK's 32-byte X25519 private key.
+	AxkPrivate []byte `protobuf:"bytes,3,opt,name=axk_private,json=axkPrivate,proto3" json:"axk_private,omitempty"`
+	// Every ARK the account has had, epoch 0 first, without gaps.
+	Epochs []*EpochKey `protobuf:"bytes,4,rep,name=epochs,proto3" json:"epochs,omitempty"`
+	// Public halves of the recovery sealing and signing keys, 32 bytes each.
+	RxkPublic     []byte `protobuf:"bytes,5,opt,name=rxk_public,json=rxkPublic,proto3" json:"rxk_public,omitempty"`
+	RskPublic     []byte `protobuf:"bytes,6,opt,name=rsk_public,json=rskPublic,proto3" json:"rsk_public,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccountSecrets) Reset() {
+	*x = AccountSecrets{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccountSecrets) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccountSecrets) ProtoMessage() {}
+
+func (x *AccountSecrets) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccountSecrets.ProtoReflect.Descriptor instead.
+func (*AccountSecrets) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *AccountSecrets) GetAccountId() []byte {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *AccountSecrets) GetAikSeed() []byte {
+	if x != nil {
+		return x.AikSeed
+	}
+	return nil
+}
+
+func (x *AccountSecrets) GetAxkPrivate() []byte {
+	if x != nil {
+		return x.AxkPrivate
+	}
+	return nil
+}
+
+func (x *AccountSecrets) GetEpochs() []*EpochKey {
+	if x != nil {
+		return x.Epochs
+	}
+	return nil
+}
+
+func (x *AccountSecrets) GetRxkPublic() []byte {
+	if x != nil {
+		return x.RxkPublic
+	}
+	return nil
+}
+
+func (x *AccountSecrets) GetRskPublic() []byte {
+	if x != nil {
+		return x.RskPublic
+	}
+	return nil
+}
+
+type EpochKey struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Epoch uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// 32 bytes.
+	Ark           []byte `protobuf:"bytes,2,opt,name=ark,proto3" json:"ark,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EpochKey) Reset() {
+	*x = EpochKey{}
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EpochKey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EpochKey) ProtoMessage() {}
+
+func (x *EpochKey) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_pairing_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EpochKey.ProtoReflect.Descriptor instead.
+func (*EpochKey) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_pairing_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *EpochKey) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *EpochKey) GetArk() []byte {
+	if x != nil {
+		return x.Ark
+	}
+	return nil
+}
+
 var File_koda_cloud_v1_pairing_proto protoreflect.FileDescriptor
 
 const file_koda_cloud_v1_pairing_proto_rawDesc = "" +
 	"\n" +
-	"\x1bkoda/cloud/v1/pairing.proto\x12\rkoda.cloud.v1\"\x14\n" +
+	"\x1bkoda/cloud/v1/pairing.proto\x12\rkoda.cloud.v1\x1a\x19koda/cloud/v1/chain.proto\"\x14\n" +
 	"\x12OpenPairingRequest\"}\n" +
 	"\x13OpenPairingResponse\x12\x1d\n" +
 	"\n" +
@@ -510,7 +1323,67 @@ const file_koda_cloud_v1_pairing_proto_rawDesc = "" +
 	"\vpeer_joined\x18\x02 \x01(\bR\n" +
 	"peerJoined\x12\x1d\n" +
 	"\n" +
-	"expires_ms\x18\x03 \x01(\x03R\texpiresMsBGZEgithub.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1b\x06proto3"
+	"expires_ms\x18\x03 \x01(\x03R\texpiresMs\"\xf3\x03\n" +
+	"\vPairingStep\x12C\n" +
+	"\fdevice_offer\x18\x01 \x01(\v2\x1e.koda.cloud.v1.DeviceOfferStepH\x00R\vdeviceOffer\x12?\n" +
+	"\n" +
+	"commitment\x18\x02 \x01(\v2\x1d.koda.cloud.v1.CommitmentStepH\x00R\n" +
+	"commitment\x12:\n" +
+	"\tkey_share\x18\x03 \x01(\v2\x1b.koda.cloud.v1.KeyShareStepH\x00R\bkeyShare\x12F\n" +
+	"\raccount_offer\x18\x04 \x01(\v2\x1f.koda.cloud.v1.AccountOfferStepH\x00R\faccountOffer\x12I\n" +
+	"\x0edevice_binding\x18\x05 \x01(\v2 .koda.cloud.v1.DeviceBindingStepH\x00R\rdeviceBinding\x12L\n" +
+	"\x0faccount_secrets\x18\x06 \x01(\v2!.koda.cloud.v1.AccountSecretsStepH\x00R\x0eaccountSecrets\x129\n" +
+	"\bfinished\x18\a \x01(\v2\x1b.koda.cloud.v1.FinishedStepH\x00R\bfinishedB\x06\n" +
+	"\x04step\"\x93\x01\n" +
+	"\vDeviceOffer\x12\x1b\n" +
+	"\tdevice_id\x18\x01 \x01(\fR\bdeviceId\x12\x1d\n" +
+	"\n" +
+	"dsk_public\x18\x02 \x01(\fR\tdskPublic\x12\x1d\n" +
+	"\n" +
+	"dxk_public\x18\x03 \x01(\fR\tdxkPublic\x12)\n" +
+	"\x10ephemeral_public\x18\x04 \x01(\fR\x0fephemeralPublic\"\x88\x01\n" +
+	"\x10AccountStatement\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\fR\taccountId\x12\x1d\n" +
+	"\n" +
+	"aik_public\x18\x02 \x01(\fR\taikPublic\x12\x19\n" +
+	"\bhead_seq\x18\x03 \x01(\x04R\aheadSeq\x12\x1b\n" +
+	"\thead_hash\x18\x04 \x01(\fR\bheadHash\"9\n" +
+	"\x0fDeviceOfferStep\x12\x14\n" +
+	"\x05offer\x18\x01 \x01(\fR\x05offer\x12\x10\n" +
+	"\x03tag\x18\x02 \x01(\fR\x03tag\"0\n" +
+	"\x0eCommitmentStep\x12\x1e\n" +
+	"\n" +
+	"commitment\x18\x01 \x01(\fR\n" +
+	"commitment\"W\n" +
+	"\fKeyShareStep\x12)\n" +
+	"\x10ephemeral_public\x18\x01 \x01(\fR\x0fephemeralPublic\x12\x1c\n" +
+	"\tstatement\x18\x02 \x01(\fR\tstatement\"B\n" +
+	"\x10AccountOfferStep\x12\x1c\n" +
+	"\tstatement\x18\x01 \x01(\fR\tstatement\x12\x10\n" +
+	"\x03tag\x18\x02 \x01(\fR\x03tag\"E\n" +
+	"\x11DeviceBindingStep\x120\n" +
+	"\x05entry\x18\x01 \x01(\v2\x1a.koda.cloud.v1.DeviceEntryR\x05entry\"r\n" +
+	"\x12AccountSecretsStep\x12\x1b\n" +
+	"\tlink_hash\x18\x01 \x01(\fR\blinkHash\x12%\n" +
+	"\x0esealed_secrets\x18\x02 \x01(\fR\rsealedSecrets\x12\x18\n" +
+	"\aconfirm\x18\x03 \x01(\fR\aconfirm\" \n" +
+	"\fFinishedStep\x12\x10\n" +
+	"\x03tag\x18\x01 \x01(\fR\x03tag\"\xda\x01\n" +
+	"\x0eAccountSecrets\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\fR\taccountId\x12\x19\n" +
+	"\baik_seed\x18\x02 \x01(\fR\aaikSeed\x12\x1f\n" +
+	"\vaxk_private\x18\x03 \x01(\fR\n" +
+	"axkPrivate\x12/\n" +
+	"\x06epochs\x18\x04 \x03(\v2\x17.koda.cloud.v1.EpochKeyR\x06epochs\x12\x1d\n" +
+	"\n" +
+	"rxk_public\x18\x05 \x01(\fR\trxkPublic\x12\x1d\n" +
+	"\n" +
+	"rsk_public\x18\x06 \x01(\fR\trskPublic\"2\n" +
+	"\bEpochKey\x12\x14\n" +
+	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\x10\n" +
+	"\x03ark\x18\x02 \x01(\fR\x03arkBGZEgithub.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1b\x06proto3"
 
 var (
 	file_koda_cloud_v1_pairing_proto_rawDescOnce sync.Once
@@ -524,7 +1397,7 @@ func file_koda_cloud_v1_pairing_proto_rawDescGZIP() []byte {
 	return file_koda_cloud_v1_pairing_proto_rawDescData
 }
 
-var file_koda_cloud_v1_pairing_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_koda_cloud_v1_pairing_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_koda_cloud_v1_pairing_proto_goTypes = []any{
 	(*OpenPairingRequest)(nil),         // 0: koda.cloud.v1.OpenPairingRequest
 	(*OpenPairingResponse)(nil),        // 1: koda.cloud.v1.OpenPairingResponse
@@ -534,14 +1407,36 @@ var file_koda_cloud_v1_pairing_proto_goTypes = []any{
 	(*PostPairingMessageResponse)(nil), // 5: koda.cloud.v1.PostPairingMessageResponse
 	(*PairingMessage)(nil),             // 6: koda.cloud.v1.PairingMessage
 	(*GetPairingMessagesResponse)(nil), // 7: koda.cloud.v1.GetPairingMessagesResponse
+	(*PairingStep)(nil),                // 8: koda.cloud.v1.PairingStep
+	(*DeviceOffer)(nil),                // 9: koda.cloud.v1.DeviceOffer
+	(*AccountStatement)(nil),           // 10: koda.cloud.v1.AccountStatement
+	(*DeviceOfferStep)(nil),            // 11: koda.cloud.v1.DeviceOfferStep
+	(*CommitmentStep)(nil),             // 12: koda.cloud.v1.CommitmentStep
+	(*KeyShareStep)(nil),               // 13: koda.cloud.v1.KeyShareStep
+	(*AccountOfferStep)(nil),           // 14: koda.cloud.v1.AccountOfferStep
+	(*DeviceBindingStep)(nil),          // 15: koda.cloud.v1.DeviceBindingStep
+	(*AccountSecretsStep)(nil),         // 16: koda.cloud.v1.AccountSecretsStep
+	(*FinishedStep)(nil),               // 17: koda.cloud.v1.FinishedStep
+	(*AccountSecrets)(nil),             // 18: koda.cloud.v1.AccountSecrets
+	(*EpochKey)(nil),                   // 19: koda.cloud.v1.EpochKey
+	(*DeviceEntry)(nil),                // 20: koda.cloud.v1.DeviceEntry
 }
 var file_koda_cloud_v1_pairing_proto_depIdxs = []int32{
-	6, // 0: koda.cloud.v1.GetPairingMessagesResponse.messages:type_name -> koda.cloud.v1.PairingMessage
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	6,  // 0: koda.cloud.v1.GetPairingMessagesResponse.messages:type_name -> koda.cloud.v1.PairingMessage
+	11, // 1: koda.cloud.v1.PairingStep.device_offer:type_name -> koda.cloud.v1.DeviceOfferStep
+	12, // 2: koda.cloud.v1.PairingStep.commitment:type_name -> koda.cloud.v1.CommitmentStep
+	13, // 3: koda.cloud.v1.PairingStep.key_share:type_name -> koda.cloud.v1.KeyShareStep
+	14, // 4: koda.cloud.v1.PairingStep.account_offer:type_name -> koda.cloud.v1.AccountOfferStep
+	15, // 5: koda.cloud.v1.PairingStep.device_binding:type_name -> koda.cloud.v1.DeviceBindingStep
+	16, // 6: koda.cloud.v1.PairingStep.account_secrets:type_name -> koda.cloud.v1.AccountSecretsStep
+	17, // 7: koda.cloud.v1.PairingStep.finished:type_name -> koda.cloud.v1.FinishedStep
+	20, // 8: koda.cloud.v1.DeviceBindingStep.entry:type_name -> koda.cloud.v1.DeviceEntry
+	19, // 9: koda.cloud.v1.AccountSecrets.epochs:type_name -> koda.cloud.v1.EpochKey
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_koda_cloud_v1_pairing_proto_init() }
@@ -549,13 +1444,23 @@ func file_koda_cloud_v1_pairing_proto_init() {
 	if File_koda_cloud_v1_pairing_proto != nil {
 		return
 	}
+	file_koda_cloud_v1_chain_proto_init()
+	file_koda_cloud_v1_pairing_proto_msgTypes[8].OneofWrappers = []any{
+		(*PairingStep_DeviceOffer)(nil),
+		(*PairingStep_Commitment)(nil),
+		(*PairingStep_KeyShare)(nil),
+		(*PairingStep_AccountOffer)(nil),
+		(*PairingStep_DeviceBinding)(nil),
+		(*PairingStep_AccountSecrets)(nil),
+		(*PairingStep_Finished)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koda_cloud_v1_pairing_proto_rawDesc), len(file_koda_cloud_v1_pairing_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

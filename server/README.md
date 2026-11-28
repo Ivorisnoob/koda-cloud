@@ -54,4 +54,5 @@ Test vectors in `spec/vectors/` are regenerated from the server's tests:
 cd server
 go test ./internal/chain -run TestVectors -update
 go test ./internal/auth -run TestVectors -update
+cd ../spec/gen && go test ./... -update             # pairing, made outside the server
 ```

@@ -1,8 +1,8 @@
 # v1 pairing mailboxes
 
-A pairing mailbox relays the messages of one pairing between a new device N and a device E already on the account (security.md section 5). The server only relays: it never sees the pairing secret or the pairing key, and message bodies are opaque to it. This file fixes the mailbox. The messages the devices exchange through it, and how they seal and authenticate them, are fixed by security.md section 5; their exact byte layouts and vectors are added here before any app implements pairing.
+A pairing mailbox relays the messages of one pairing between a new device N and a device E already on the account (security.md section 5). The server only relays: it never sees the pairing secret or the pairing key, and message bodies are opaque to it. This file fixes both halves: the mailbox, which the server runs, and [the exchange](#the-exchange), which the two devices run through it and the server cannot read.
 
-Messages are in `proto/koda/cloud/v1/pairing.proto`.
+Messages are in `proto/koda/cloud/v1/pairing.proto`; vectors in [`vectors/v1/pairing.json`](../vectors/v1/pairing.json).
 
 ## Participants and tokens
 
@@ -86,3 +86,103 @@ A code has 40 bits. With the join limit, one address makes at most about 50 gues
 ## What the server keeps
 
 The mailbox id, `SHA-256` of the code and of each token, the expiry, and the message bodies with their sender and numbers. Nothing about the account being joined. Expired mailboxes are deleted by the janitor; codes, tokens and bodies are never logged.
+
+## The exchange
+
+What N and E post to each other. The server relays it without decoding it. It authenticates both directions through something the server cannot touch (security.md section 5): a secret on the screen, or digits the person compares.
+
+### Notation
+
+- `||` is concatenation. `ctx(c)` is the ASCII context string `c` followed by one `0x00` byte. No context contains `0x00`, so no value made for one purpose is valid for another.
+- `H(x)` is SHA-256. `HMAC(K, c, x)` is HMAC-SHA-256 with key `K` over `ctx(c) || x`. `HKDF(ikm, salt, info, L)` is HKDF-SHA-256 (RFC 5869); `-` is an empty salt.
+- `mb` is the mailbox's 16-byte id.
+- Every value fed to a hash, tag or derivation below is fixed length, so no two inputs share an encoding.
+- HPKE is the v1 suite of security.md section 2: base mode, `DHKEM(X25519, HKDF-SHA256)`, `HKDF-SHA256`, `ChaCha20Poly1305` (RFC 9180 ids `0x0020`, `0x0001`, `0x0003`), single-shot.
+
+### Messages
+
+Every mailbox body is one serialized `PairingStep` with exactly one arm set. Every message of the exchange is decoded under the strict rules of [encoding.md](encoding.md) (`AccountSecrets.epochs` is its one repeated field), and every hash and tag is over the bytes as received, never re-encoded.
+
+| Value | What it is |
+|---|---|
+| `M_N` | A serialized `DeviceOffer`: N's `device_id`, `dsk_public`, `dxk_public`, and a fresh X25519 key `e_N` used only for this pairing. `h_N = H(M_N)` |
+| `A` | A serialized `AccountStatement`: the `account_id`, the AIK in force, and the chain head `(head_seq, head_hash)` E has verified from genesis, before it adds N. `h_A = H(A)` |
+| `entry` | N's `DeviceEntry` for the link that adds it (chain.md), with `sealed_label` empty |
+
+A receiver checks every key it receives as signatures.md says (Ed25519 for the DSK and AIK, X25519 for the DXK, `e_N` and `e_E`) and every id and hash for its length, and ends the pairing on any failure.
+
+### Flows
+
+There are three flows. Each ends with the same three steps, once both devices hold the **pairing key** `K` and N holds an authenticated `A`.
+
+**N shows the code** (the default). N opens the mailbox, posts step 1, and shows
+
+```
+koda-cloud://pair?v=1&s=<origin>&m=<mailbox id>&d=<h_N>#<t>
+```
+
+`origin` is the server's canonical origin (auth.md), percent-encoded; `mailbox id` is in its URL form; `h_N` and the 32-byte random **pairing secret** `t` are base64url without padding. The secret is after `#` and is never sent anywhere. `K = HKDF(t, -, "koda-cloud/v1/pair-key", 32)`.
+
+| # | From | Step | Contents |
+|---|---|---|---|
+| 1 | N | `device_offer` | `offer = M_N`, no tag |
+| 2 | E | `account_offer` | `statement = A`, `tag = HMAC(K, "koda-cloud/v1/pair-account", mb \|\| h_N \|\| h_A)` |
+
+E scans the code, refuses an `origin` other than its own server's, joins with the mailbox id, reads step 1, and requires `H(offer)` to equal `d` in constant time. It asks the person to confirm the device, then posts step 2. N checks the tag in constant time before it uses `A`.
+
+**E shows the code** (a computer without a camera, scanned by a phone). E opens the mailbox and shows the same URI with `a=<H(aik_public)>` in place of `d`, where `aik_public` is the AIK in force; `K` is derived from `t` as above. N joins with the mailbox id.
+
+| # | From | Step | Contents |
+|---|---|---|---|
+| 1 | N | `device_offer` | `offer = M_N`, `tag = HMAC(K, "koda-cloud/v1/pair-device", mb \|\| h_N)` |
+| 2 | E | `account_offer` | as above |
+
+E checks step 1's tag in constant time, then asks the person to confirm. N requires step 2's tag to verify and `H(aik_public)` of `A` to equal `a`.
+
+**Digits** (two computers, no camera). N opens the mailbox and shows its 8-character code; the person types it on E, which joins with it.
+
+| # | From | Step | Contents |
+|---|---|---|---|
+| 1 | N | `commitment` | `commitment = H(ctx("koda-cloud/v1/pair-commit") \|\| M_N)` |
+| 2 | E | `key_share` | E's fresh X25519 key `e_E`, and `statement = A` |
+| 3 | N | `device_offer` | `offer = M_N`, no tag |
+
+N posts step 3 only after it has read step 2; E requires the commitment to match `M_N`. Both then compute
+
+```
+T      = H(ctx("koda-cloud/v1/pair-transcript") || mb || commitment || e_E || h_A || h_N)
+digits = big-endian uint64 of HKDF(T, -, "koda-cloud/v1/pair-digits", 8), mod 1 000 000, as 6 decimal digits
+K      = HKDF(X25519(e_N, e_E), T, "koda-cloud/v1/pair-key", 32)
+```
+
+refuse an all-zero X25519 result, and show the digits. The person confirms they match on both screens.
+
+Why this holds against a server in the middle: the commitment fixes `M_N` before anyone sees `e_E`, and it hashes under its own context, so it does not reveal `h_N`. The digits depend on `h_N` and on `e_E`, so the server must pick the `e_E` it sends N before it can compute N's digits, and must commit to an `M_N` towards E before it sees E's `e_E`. Each side's digits are then random to it, and they match at most one time in a million.
+
+**Then, in every flow:**
+
+| # | From | Step | Contents |
+|---|---|---|---|
+| n | N | `device_binding` | `entry`. Its `device_keys` holds exactly `M_N`'s `device_id`, `dsk_public` and `dxk_public` and an empty `sealed_label`; its `device_signature` is N's binding signature (chain.md) under `A`'s `account_id` and AIK |
+| n+1 | E | `account_secrets` | `link_hash`, `sealed_secrets`, `confirm`, below |
+| n+2 | N | `finished` | `tag = HMAC(K, "koda-cloud/v1/pair-finished", mb \|\| h_N \|\| link_hash)` |
+
+- N signs its binding only once `A` is authenticated: by step 2's tag, or by the person confirming the digits. In the digits flow, posting `device_binding` is N's confirmation.
+- E requires `device_keys` to be exactly as stated and the signature to verify, then appends the `add_device` link with `entry` (`POST /v1/chain`). Posting the link is E's confirmation. `link_hash` is that link's hash (chain.md).
+- `sealed_secrets = enc || ct`: HPKE to `e_N`, info `koda-cloud/v1/pair-secrets`, associated data `mb || h_N`, over a serialized `AccountSecrets`.
+- `confirm = HMAC(K, "koda-cloud/v1/pair-confirm", mb || h_N || h_A || link_hash || H(sealed_secrets))`.
+
+N checks `confirm` in constant time before it uses anything in that step: anyone who knows `e_N`'s public half can seal something to it, the server included, but only a holder of `K` can produce `confirm`. N then opens the secrets and requires:
+
+1. `account_id` equals `A`'s, and the public key of `aik_seed` equals `A`'s AIK;
+2. `epochs` runs from epoch 0 without gaps, every ARK is 32 bytes, and `rxk_public` and `rsk_public` pass their key checks;
+3. after signing in with its DSK (auth.md), the chain it fetches verifies from genesis and contains `A`'s head, and after it the link with hash `link_hash`, signed by `A`'s AIK, adding exactly `entry`;
+4. the newest epoch in `epochs` is the chain's epoch at that link.
+
+Then N posts `finished`, deletes `e_N`, `t` and `K`, and closes the mailbox. E shows the pairing as done once the `finished` tag verifies. N then names itself with a `rename_device` link: its label is sealed under an account key, which N has only now.
+
+Either device ends the pairing and closes the mailbox on a wrong hash, tag, commitment, signature or key, a step out of order, the mailbox going away, or the person declining. A pairing that ends before N opens the secrets leaves N with nothing of the account.
+
+### Vectors
+
+[`vectors/v1/pairing.json`](../vectors/v1/pairing.json) holds every value above for one pairing: the keys of both devices and of the account, `M_N`, `A`, `entry`, the chain with the link adding N, the account secrets and their sealed form, the digits flow's commitment, transcript, shared secret and digits, and for each flow its code, pairing key, tags and every mailbox body in order. HPKE sealing is randomized, so a client checks opening against `sealed_secrets`, and checks its own sealing by opening what it sealed. The vectors are generated by `spec/gen`, outside the server, which never seals or opens anything; the server's tests check the chain in them with the server's own verifier.

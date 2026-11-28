@@ -22,6 +22,8 @@ where `context` is an ASCII string from the table. Because every context is foll
 | `koda-cloud/v1/aik-possession` | new AIK | the same hand-over statement | [chain.md](chain.md) |
 | `koda-cloud/v1/recovery-bundle` | AIK in force | the bundle's contents, account id and chain head, inside the sealed bundle (the server never sees it) | security.md section 10 |
 
+Pairing adds no signature context: the new device's binding is the `device-binding` signature above. Its tags and derivations have contexts of their own, listed in [pairing.md](pairing.md#the-exchange).
+
 New purposes get new contexts. Account deletion and recovery, when they are specified, each get their own.
 
 ## Ed25519 public keys

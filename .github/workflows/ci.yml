@@ -44,3 +44,7 @@ jobs:
       - name: Check for known vulnerabilities
         working-directory: tools
         run: go tool govulncheck -C ../server ./...
+
+      - name: Check the pairing vectors
+        working-directory: spec/gen
+        run: go vet ./... && go test ./...
