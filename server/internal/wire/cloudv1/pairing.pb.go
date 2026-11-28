@@ -721,7 +721,8 @@ type AccountStatement struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 16 bytes.
 	AccountId []byte `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	// The AIK in force, 32 bytes.
+	// The AIK that signs the link after the head: the one in force after
+	// applying it. 32 bytes.
 	AikPublic []byte `protobuf:"bytes,2,opt,name=aik_public,json=aikPublic,proto3" json:"aik_public,omitempty"`
 	// The chain head the existing device has verified, before it adds the
 	// new device.

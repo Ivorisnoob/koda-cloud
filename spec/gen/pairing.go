@@ -31,6 +31,8 @@ const (
 	ctxChainLink     = "koda-cloud/v1/chain-link"
 	ctxChainLinkHash = "koda-cloud/v1/chain-link-hash"
 	ctxBinding       = "koda-cloud/v1/device-binding"
+	// From spec/v1/auth.md.
+	ctxServerID = "koda-cloud/v1/server-id"
 )
 
 const origin = "https://cloud.example.org"
@@ -203,6 +205,7 @@ type PairingVectors struct {
 	Comment  string            `json:"comment"`
 	Contexts map[string]string `json:"contexts"`
 	Origin   string            `json:"origin"`
+	ServerID string            `json:"server_id"`
 
 	MailboxID   string `json:"mailbox_id"`
 	MailboxText string `json:"mailbox_id_text"`
@@ -300,7 +303,8 @@ func BuildPairing(seal sealer) PairingVectors {
 	hA := sum(statement)
 
 	// Step 3, then the digits and the pairing key.
-	transcript := sum(ctx(ctxTranscript), mailbox, commitment, eE.PublicKey().Bytes(), hA, hN)
+	serverID := sum(ctx(ctxServerID), []byte(origin))
+	transcript := sum(ctx(ctxTranscript), serverID, mailbox, commitment, eE.PublicKey().Bytes(), hA, hN)
 	digits := fmt.Sprintf("%06d", binary.BigEndian.Uint64(kdf(transcript, nil, infoDigits, 8))%1_000_000)
 	shared, err := eN.ECDH(eE.PublicKey())
 	if err != nil {
@@ -358,8 +362,10 @@ func BuildPairing(seal sealer) PairingVectors {
 			"pair_confirm": ctxPairConfirm, "pair_finished": ctxPairFinished,
 			"pair_key_info": infoPairKey, "pair_digits_info": infoDigits, "pair_secrets_info": infoPairSecrets,
 			"chain_link": ctxChainLink, "chain_link_hash": ctxChainLinkHash, "device_binding": ctxBinding,
+			"server_id": ctxServerID,
 		},
 		Origin:        origin,
+		ServerID:      h(serverID),
 		MailboxID:     h(mailbox),
 		MailboxText:   idText.EncodeToString(mailbox),
 		QR:            "koda-cloud://pair?v=1&s=" + url.QueryEscape(origin) + "&m=" + idText.EncodeToString(mailbox),

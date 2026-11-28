@@ -122,7 +122,8 @@ message DeviceOffer {
 message AccountStatement {
   // 16 bytes.
   bytes account_id = 1;
-  // The AIK in force, 32 bytes.
+  // The AIK that signs the link after the head: the one in force after
+  // applying it. 32 bytes.
   bytes aik_public = 2;
   // The chain head the existing device has verified, before it adds the
   // new device.

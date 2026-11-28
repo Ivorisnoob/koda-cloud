@@ -92,10 +92,10 @@ The mailbox id, `SHA-256` of the code and of each token, the expiry, and the mes
 
 ### Notation
 
-- `||` is concatenation. `ctx(c)` is the ASCII string `c` followed by one `0x00` byte; it prefixes every hash and HMAC input below. No context contains `0x00`, so no value made for one purpose is valid for another.
+- `||` is concatenation. `ctx(c)` is the ASCII string `c` followed by one `0x00` byte. It prefixes a hash input only where written, and every HMAC input through `HMAC` below. No context contains `0x00`, so no value made for one purpose is valid for another.
 - `H(x)` is SHA-256. `HMAC(K, c, x)` is HMAC-SHA-256 with key `K` over `ctx(c) || x`.
 - `HKDF(ikm, salt, info, L)` is HKDF-SHA-256 (RFC 5869); `-` is an empty salt. Its `info`, like HPKE's, is the ASCII label alone, without `0x00`.
-- `mb` is the mailbox's 16-byte id.
+- `mb` is the mailbox's 16-byte id. `sid` is the `server_id` of auth.md, which each device computes itself from the server it is configured with, never from the code or the server's answers.
 - Every input to a hash, HMAC or derivation is fixed length, or is hashed whole first, so no two inputs share an encoding.
 - HPKE is the v1 suite of security.md section 2: base mode, `DHKEM(X25519, HKDF-SHA256)`, `HKDF-SHA256`, `ChaCha20Poly1305` (RFC 9180 ids `0x0020`, `0x0001`, `0x0003`), single-shot.
 
@@ -107,7 +107,7 @@ Every mailbox body is one serialized `PairingStep` with exactly one arm set. Eve
 |---|---|
 | `M_N` | A serialized `DeviceOffer`: N's `device_id`, `dsk_public`, `dxk_public`, a fresh X25519 key `e_N`, and a fresh 32-byte random `nonce`. `h_N = H(M_N)` |
 | `C` | N's commitment: `H(ctx("koda-cloud/v1/pair-commit") \|\| M_N)` |
-| `A` | A serialized `AccountStatement`: the `account_id`, the AIK in force, and the chain head `(head_seq, head_hash)` E has verified from genesis, before it adds N. `h_A = H(A)` |
+| `A` | A serialized `AccountStatement`: the `account_id`, the chain head `(head_seq, head_hash)` E has verified from genesis, before it adds N, and the AIK that signs the next link: the AIK in force after applying the head (for a `remove_device` head, its `new_aik_public`; chain.md). `h_A = H(A)` |
 | `e_E` | E's fresh X25519 key |
 | `keys`, `sig` | N's `DeviceEntry`: `device_keys` (a serialized `DeviceKeys` with `M_N`'s `device_id`, `dsk_public`, `dxk_public` and an empty `sealed_label`) and `device_signature`, N's binding signature under `A`'s account and AIK (chain.md). Both are compared and hashed as the exact byte strings received |
 
@@ -121,7 +121,7 @@ Either device opens the mailbox and shows its code, as 8 characters to type or a
 koda-cloud://pair?v=1&s=<origin>&m=<mailbox id>
 ```
 
-with exactly these three parameters, once each: `v` is `1`; `origin` is the server's canonical origin (auth.md), percent-encoded; `mailbox id` is in its URL form. Anything else is refused. The QR code holds no secret: it only saves typing. The other device joins. A device joining by either form refuses an `origin` other than the server it is configured with (E: its account's server; N: the one the person chose).
+with exactly these three parameters, once each: `v` is `1`; `origin` is the server's canonical origin (auth.md), percent-encoded; `mailbox id` is in its URL form. Anything else is refused. The QR code holds no secret: it only saves typing. The other device joins. A device joining by QR code refuses an `origin` other than the server it is configured with (E: its account's server; N: the one the person chose). A typed code names no server, so `sid` in `T` is what makes both devices agree on one: two devices talking to different servers never see the same digits.
 
 Who opened the mailbox does not change the exchange: N always commits, E always shares its key.
 
@@ -139,12 +139,12 @@ Who opened the mailbox does not change the exchange: N always commits, E always 
 **After step 3** both devices compute
 
 ```
-T      = H(ctx("koda-cloud/v1/pair-transcript") || mb || C || e_E || h_A || h_N)
+T      = H(ctx("koda-cloud/v1/pair-transcript") || sid || mb || C || e_E || h_A || h_N)
 digits = big-endian uint64 of HKDF(T, -, "koda-cloud/v1/pair-digits", 8), mod 1 000 000, as 6 decimal digits
 K      = HKDF(X25519(e_N, e_E), T, "koda-cloud/v1/pair-key", 32)
 ```
 
-refuse an all-zero X25519 result, and show the digits. E first requires `C` to equal `H(ctx("koda-cloud/v1/pair-commit") || M_N)`. The person confirms on **both** screens that the digits match; E's screen also names the device it is about to add.
+refuse an all-zero X25519 result, and show the digits. E first requires `C` to equal `H(ctx("koda-cloud/v1/pair-commit") || M_N)`. The person confirms on **both** screens that the digits match; E asks only whether to add the device showing them, since N has no name in the account until step 6.
 
 - N posts step 4 only once the person has confirmed on N. Posting it is N's confirmation.
 - E acts on step 4 only once the person has confirmed on E. It requires the tag to verify in constant time, `keys` to hold exactly `M_N`'s device id and keys with an empty label, and `sig` to verify. It then appends the `add_device` link whose `DeviceEntry` is exactly `keys` and `sig`, at `head_seq + 1` (`POST /v1/chain`). If the chain has moved since E wrote `A` (`chain_conflict`), E ends this attempt and the person starts again. Appending is E's confirmation. `link_hash` is the link's hash (chain.md).
@@ -156,28 +156,28 @@ refuse an all-zero X25519 result, and show the digits. E first requires `C` to e
 1. `account_id` equal to `A`'s, `aik_seed` of 32 bytes whose public key is `A`'s AIK, `axk_private` of 32 bytes;
 2. `epochs` not empty, in order from epoch 0 without gaps, each ARK 32 bytes; `rxk_public` and `rsk_public` passing their key checks.
 
-It keeps the secrets staged, not installed. After signing in with its DSK (auth.md) it fetches the chain, verifies it from genesis, and requires that the link at `head_seq` has hash `head_hash` and the AIK in force there is `A`'s; that the link at `head_seq + 1` has hash `link_hash`, is signed by that AIK, and adds exactly `keys` and `sig`; that no later link removes N; and that the newest epoch in `epochs` is the chain's epoch at that link. Only then does it install the account durably, post step 6, and delete `e_N` and `K`. On any failure it wipes what it staged.
+It keeps the secrets staged, not installed. After signing in with its DSK (auth.md) it fetches the chain, verifies it from genesis, and requires that the link at `head_seq` has hash `head_hash` and the AIK in force after it is `A`'s; that the link at `head_seq + 1` has hash `link_hash`, is signed by that AIK, and adds exactly `keys` and `sig`; that no later link removes N; and that the newest epoch in `epochs` is the chain's epoch at that link. If later links moved the epoch or the AIK, N takes those keys from the key updates sealed to its DXK (security.md section 9) before it uses the account, and starts again if it cannot get them. Only then does it install the account durably, post step 6, and delete `e_N` and `K`. On any failure it wipes what it staged.
 
-**On step 6**, E checks the tag in constant time, shows the pairing as done, and closes the mailbox. N then names itself with a `rename_device` link: its label is sealed under an account key, which N has only now.
+N posts step 6 again, as the same message, until E closes the mailbox or its own deadline passes. **On step 6**, E checks the tag in constant time, shows the pairing as done, and closes the mailbox. If E appended but never sees step 6, it shows N as added but unconfirmed, and the person can remove it from the device list. N then names itself with a `rename_device` link: its label is sealed under an account key, which N has only now.
 
 ### One attempt, one guess
 
 The digits are worth one guess per attempt only if nothing can be swapped once seen. So:
 
 - Each device accepts the first message of each step and nothing later: a message that repeats an accepted step, or arrives out of order, ends the attempt. A repeated delivery never advances the state or replaces an accepted value.
-- Every attempt uses a fresh `e_N`, `nonce` and `e_E`, and a fresh mailbox. Starting again takes an action by the person; a device never retries an exchange on its own.
+- A device runs one attempt at a time. Every attempt uses a fresh `e_N`, `nonce` and `e_E`, and a fresh mailbox. Starting again takes an action by the person; a device never retries an exchange on its own. If the other device cannot join (someone else took the place), the person starts again with a new code.
 - Each device ends the attempt by its own clock 10 minutes after it started, whatever the server says, and wipes `e_N`, `e_E`, `K` and anything staged.
 
-With that, a party in the middle (the server, or anyone who joined with a code they saw) has to choose the `e_E` it gives N before N reveals `M_N`, and commit towards E before E's `e_E` exists. Each side's digits are then random to it, and both match at most one time in a million. The commitment hides `M_N` because `M_N` carries a fresh random nonce, whatever else about N is known.
+With that, a party in the middle (the server, or anyone who joined with a code they saw) has to choose the `e_E` it gives N before N reveals `M_N`, and commit towards E before E's `e_E` exists. Each side's digits are then random to it, and both match about one time in a million per attempt. The commitment hides `M_N` because `M_N` carries a fresh random nonce, whatever else about N is known.
 
 ### What each step proves
 
-- The digits: that both devices saw the same `C`, `e_E`, `A` and `M_N`. That fixes N's keys for E, the account for N, and gives both the same `K`, which no one else can derive.
+- The digits: that both devices saw the same server, `C`, `e_E`, `A` and `M_N`. That fixes N's keys for E, the account for N, and gives both the same `K`, which no one else can derive.
 - The binding tag: that this entry was posted in this attempt by the holder of `K`, so a binding from an abandoned attempt cannot be replayed into a later one.
 - `confirm`: that the secrets come from E in this attempt and that E appended exactly this link.
 - `finished`: that N has the account installed.
 
-The chain only shows what the server serves. E writes `A` from its own verified head and never from a view older than one it has seen; N's checks then tie the link adding it to that head. A server that withholds every newer link from both can still show them an older chain; the devices' head comparison in sync catches it (security.md section 4).
+The chain only shows what the server serves. E writes `A` from its own verified head and never from a view older than one it has seen; N's checks then tie the link adding it to that head. A server that withholds every newer link from both can still show them an older chain; the devices' head comparison in sync catches it once either device sees the other branch, and a server that keeps them apart forever can delay that (security.md section 4).
 
 ### Vectors
 
