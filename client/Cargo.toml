@@ -1,0 +1,37 @@
+[package]
+name = "koda-client"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Koda Cloud for the apps: account state, the API's bodies, pairing and sync, behind a C ABI"
+license-file = "../LICENSE"
+publish = false
+
+[lib]
+# staticlib for the apps, rlib for this crate's own tests and examples.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+koda-core = { path = "../core" }
+# The same versions core uses: the client makes and holds the keys core takes.
+ed25519-dalek = "3.0.0"
+x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
+zeroize = "1.9.2"
+# The C ABI speaks JSON, so every app binds the same two functions.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+# Panics unwind so the C ABI can catch them and answer with an error rather
+# than end the app; none crosses it.
+lto = true
+codegen-units = 1

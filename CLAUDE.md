@@ -7,7 +7,8 @@ Guidance for working in Koda Cloud. Read `docs/security.md` before changing anyt
 The sync, handoff and friends service for the Koda family: Koda for Android (`Ivorisnoob/Koda`, the reference app), Koda for iPhone and Mac (`Ivorisnoob/iKoda`) and Koda for Windows (`Ivorisnoob/koda-windows`). Open source; anyone can run a server. Status: the server's Phase 1 (device chain, authentication, pairing, sync, snapshots, recovery, deletion) is built; `core/` is started (signatures, strict decoding, chain verification and writing, ops and snapshots, pairing values and the pairing state machines); friends, MLS delivery and the live connection are not.
 
 - `server/` - Go. Stores ciphertext, verifies device signatures, orders messages, enforces limits.
-- `core/` - Rust. The client side of the protocol for every app (crypto, MLS, sync log, merge types), bound to Kotlin and Swift with UniFFI and to C# through a C ABI.
+- `core/` - Rust. The client side of the protocol for every app (crypto, MLS, sync log, merge types).
+- `client/` - Rust. What the apps link: account state, the API's bodies, pairing and sync, behind a C ABI taking JSON (`koda_call`, `koda_free`). `cargo run --example e2e -- <server>` drives a real server through it.
 - `proto/` - Protobuf schema. `spec/` - versioned protocol text and test vectors; `spec/` wins over `docs/`.
 
 ## Invariants
@@ -52,6 +53,7 @@ cd server && go vet ./... && CGO_ENABLED=1 go test -race ./...
 cd tools && go tool govulncheck -C ../server ./...     # build tools are pinned in tools/go.mod
 cd core && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo audit
 cd spec/gen && go vet ./... && go test ./...           # vectors the server cannot make
+cd client && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
 Regenerating code (`buf`, `sqlc`) and the test vectors: see `server/README.md`.

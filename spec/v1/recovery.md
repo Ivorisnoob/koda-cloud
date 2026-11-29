@@ -4,7 +4,36 @@ How a person gets back into their account after losing every device, how a linke
 
 ## Keys
 
-The recovery key `RK` is 256 random bits shown once as 24 words; no device keeps it. From it a device derives the recovery sealing key (RXK, X25519), to whose public half the account secrets bundle is sealed, and the recovery signing key (RSK, Ed25519), whose public half the server stores as the account's `recovery_public_key`. The derivations and the bundle's contents are client-side and are fixed with `core/`; the server sees only the RSK public key and the sealed bundle.
+The recovery key `RK` is 256 random bits shown once as 24 words; no device keeps it. From it a device derives the recovery sealing key (RXK, X25519), to whose public half the account secrets bundle is sealed, and the recovery signing key (RSK, Ed25519), whose public half the server stores as the account's `recovery_public_key`. The server sees only the RSK public key and the sealed bundle.
+
+### Words
+
+The 24 words are BIP-39's: `RK` followed by the first byte of `SHA-256(RK)`, 264 bits read as 24 groups of 11 bits, most significant first, each an index into BIP-39's English list (2048 words, `core/src/recovery/english.txt`, SHA-256 `2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda`). Words are compared in lowercase, separated by any whitespace; an unknown word or a wrong checksum is refused. BIP-39's seed derivation (PBKDF2 with a passphrase) is not used: the words are only a spelling of `RK`.
+
+### Derivations
+
+```
+RSK seed = HKDF(RK, -, "koda-cloud/v1/recovery-signing-key", 32)    Ed25519 seed (RFC 8032)
+RXK      = HKDF(RK, -, "koda-cloud/v1/recovery-sealing-key", 32)    X25519 private key
+```
+
+HKDF is HKDF-SHA-256 with an empty salt; the info strings are the ASCII labels alone.
+
+### The bundle
+
+```
+RecoveryBundleContents { bytes account_id = 1; uint64 head_seq = 2; bytes head_hash = 3; bytes secrets = 4; }
+RecoveryBundle         { bytes contents = 1; bytes signature = 2; }
+wrapped_recovery_bundle = enc (32) || HPKE.Seal(RXK public, info "koda-cloud/v1/recovery-bundle", aad = account_id (16), RecoveryBundle)
+```
+
+- `secrets` is a serialized `AccountSecrets` (pairing.proto), the secrets as they are at the chain head `(head_seq, head_hash)`.
+- `signature` is the AIK in force's, with context `koda-cloud/v1/recovery-bundle`, over `contents` as serialized.
+- HPKE is the v1 suite (security.md section 2), base mode, single shot. The whole value is at most 64 KB.
+
+A recovering device opens it with RXK, decodes both messages strictly (encoding.md), requires `account_id` to be the account's in both, and then trusts it only through the chain (below).
+
+Every device seals a new bundle with the chain head it writes: a device that writes a `remove_device` or `rotate_epoch` seals the secrets of the head that link makes (the new AIK and epoch included). Vectors for the words, the derivations and a bundle are still to be added to `vectors/v1/`.
 
 A recovery public key belongs to at most one account on a server. Registering, or replacing to, a key another account has is `409 account_exists`.
 

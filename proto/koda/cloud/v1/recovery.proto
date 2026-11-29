@@ -68,3 +68,22 @@ message DeleteAccountRequest {
   // account_id (16) || device_id (16) || nonce (32).
   bytes signature = 2;
 }
+
+// The recovery bundle, as the recovery key opens it (spec/v1/recovery.md, "The bundle"). The
+// server never sees these: it stores the sealed bytes.
+message RecoveryBundleContents {
+  // 16 bytes.
+  bytes account_id = 1;
+  // The chain head the secrets belong to.
+  uint64 head_seq = 2;
+  bytes head_hash = 3;
+  // A serialized AccountSecrets (pairing.proto).
+  bytes secrets = 4;
+}
+
+message RecoveryBundle {
+  // A serialized RecoveryBundleContents, exact bytes.
+  bytes contents = 1;
+  // The AIK in force's signature over contents, context koda-cloud/v1/recovery-bundle. 64 bytes.
+  bytes signature = 2;
+}

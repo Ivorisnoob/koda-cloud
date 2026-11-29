@@ -388,6 +388,133 @@ func (x *DeleteAccountRequest) GetSignature() []byte {
 	return nil
 }
 
+// The recovery bundle, as the recovery key opens it (spec/v1/recovery.md, "The bundle"). The
+// server never sees these: it stores the sealed bytes.
+type RecoveryBundleContents struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 16 bytes.
+	AccountId []byte `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	// The chain head the secrets belong to.
+	HeadSeq  uint64 `protobuf:"varint,2,opt,name=head_seq,json=headSeq,proto3" json:"head_seq,omitempty"`
+	HeadHash []byte `protobuf:"bytes,3,opt,name=head_hash,json=headHash,proto3" json:"head_hash,omitempty"`
+	// A serialized AccountSecrets (pairing.proto).
+	Secrets       []byte `protobuf:"bytes,4,opt,name=secrets,proto3" json:"secrets,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecoveryBundleContents) Reset() {
+	*x = RecoveryBundleContents{}
+	mi := &file_koda_cloud_v1_recovery_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecoveryBundleContents) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecoveryBundleContents) ProtoMessage() {}
+
+func (x *RecoveryBundleContents) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_recovery_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecoveryBundleContents.ProtoReflect.Descriptor instead.
+func (*RecoveryBundleContents) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_recovery_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *RecoveryBundleContents) GetAccountId() []byte {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *RecoveryBundleContents) GetHeadSeq() uint64 {
+	if x != nil {
+		return x.HeadSeq
+	}
+	return 0
+}
+
+func (x *RecoveryBundleContents) GetHeadHash() []byte {
+	if x != nil {
+		return x.HeadHash
+	}
+	return nil
+}
+
+func (x *RecoveryBundleContents) GetSecrets() []byte {
+	if x != nil {
+		return x.Secrets
+	}
+	return nil
+}
+
+type RecoveryBundle struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A serialized RecoveryBundleContents, exact bytes.
+	Contents []byte `protobuf:"bytes,1,opt,name=contents,proto3" json:"contents,omitempty"`
+	// The AIK in force's signature over contents, context koda-cloud/v1/recovery-bundle. 64 bytes.
+	Signature     []byte `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecoveryBundle) Reset() {
+	*x = RecoveryBundle{}
+	mi := &file_koda_cloud_v1_recovery_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecoveryBundle) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecoveryBundle) ProtoMessage() {}
+
+func (x *RecoveryBundle) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_recovery_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecoveryBundle.ProtoReflect.Descriptor instead.
+func (*RecoveryBundle) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_recovery_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *RecoveryBundle) GetContents() []byte {
+	if x != nil {
+		return x.Contents
+	}
+	return nil
+}
+
+func (x *RecoveryBundle) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
+}
+
 var File_koda_cloud_v1_recovery_proto protoreflect.FileDescriptor
 
 const file_koda_cloud_v1_recovery_proto_rawDesc = "" +
@@ -415,6 +542,15 @@ const file_koda_cloud_v1_recovery_proto_rawDesc = "" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\"J\n" +
 	"\x14DeleteAccountRequest\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x12\x1c\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\"\x89\x01\n" +
+	"\x16RecoveryBundleContents\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\fR\taccountId\x12\x19\n" +
+	"\bhead_seq\x18\x02 \x01(\x04R\aheadSeq\x12\x1b\n" +
+	"\thead_hash\x18\x03 \x01(\fR\bheadHash\x12\x18\n" +
+	"\asecrets\x18\x04 \x01(\fR\asecrets\"J\n" +
+	"\x0eRecoveryBundle\x12\x1a\n" +
+	"\bcontents\x18\x01 \x01(\fR\bcontents\x12\x1c\n" +
 	"\tsignature\x18\x02 \x01(\fR\tsignatureBGZEgithub.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1b\x06proto3"
 
 var (
@@ -429,7 +565,7 @@ func file_koda_cloud_v1_recovery_proto_rawDescGZIP() []byte {
 	return file_koda_cloud_v1_recovery_proto_rawDescData
 }
 
-var file_koda_cloud_v1_recovery_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_koda_cloud_v1_recovery_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_koda_cloud_v1_recovery_proto_goTypes = []any{
 	(*RecoveryChallengeRequest)(nil), // 0: koda.cloud.v1.RecoveryChallengeRequest
 	(*RecoveryBundleRequest)(nil),    // 1: koda.cloud.v1.RecoveryBundleRequest
@@ -437,10 +573,12 @@ var file_koda_cloud_v1_recovery_proto_goTypes = []any{
 	(*RecoveryAddDeviceRequest)(nil), // 3: koda.cloud.v1.RecoveryAddDeviceRequest
 	(*ReplaceRecoveryRequest)(nil),   // 4: koda.cloud.v1.ReplaceRecoveryRequest
 	(*DeleteAccountRequest)(nil),     // 5: koda.cloud.v1.DeleteAccountRequest
-	(*ChainLink)(nil),                // 6: koda.cloud.v1.ChainLink
+	(*RecoveryBundleContents)(nil),   // 6: koda.cloud.v1.RecoveryBundleContents
+	(*RecoveryBundle)(nil),           // 7: koda.cloud.v1.RecoveryBundle
+	(*ChainLink)(nil),                // 8: koda.cloud.v1.ChainLink
 }
 var file_koda_cloud_v1_recovery_proto_depIdxs = []int32{
-	6, // 0: koda.cloud.v1.RecoveryAddDeviceRequest.link:type_name -> koda.cloud.v1.ChainLink
+	8, // 0: koda.cloud.v1.RecoveryAddDeviceRequest.link:type_name -> koda.cloud.v1.ChainLink
 	1, // [1:1] is the sub-list for method output_type
 	1, // [1:1] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
@@ -460,7 +598,7 @@ func file_koda_cloud_v1_recovery_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koda_cloud_v1_recovery_proto_rawDesc), len(file_koda_cloud_v1_recovery_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

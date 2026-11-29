@@ -16,6 +16,8 @@
 //!   builds, and the links a device writes to it (chain.md).
 //! - [`data`]: ops and snapshots: their plaintext, signatures and envelopes
 //!   (data.md).
+//! - [`recovery`]: the recovery key, its words, RSK and RXK, and the
+//!   recovery bundle (recovery.md).
 //! - [`pairing`]: the derivations, tags and sealing of the pairing exchange,
 //!   and the exchange itself as one object per device and attempt
 //!   (pairing.md).
@@ -29,6 +31,8 @@ mod error;
 pub mod pairing;
 pub mod pb;
 mod primitives;
+pub mod recovery;
 pub mod sig;
 
 pub use error::{Error, Result};
+pub use primitives::random;

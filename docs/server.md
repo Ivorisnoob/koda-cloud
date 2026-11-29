@@ -124,6 +124,10 @@ plans:
 
 `sync_mb` is the encrypted library: ops and snapshots, with their restore points. It is small next to media. Every op is padded to at least 256 bytes, so a heavy listener's history grows by about 25 KB a day, and compaction keeps only recent ops; a snapshot holds about 100 bytes per play, so a few MB for a year of heavy listening, and playlists, likes and settings stay under 1 MB. Restore points are the bulk: a copy of each changed snapshot for every week or so kept. The defaults leave years of room for typical use: 50 MB with 7 restore days, 500 MB with 365. Over the limit, new ops wait while compaction drops the oldest restore points first (spec/v1/sync.md).
 
+### Running it
+
+The binary needs nothing beside its configuration and `data_dir`. Either run it directly (`go build -o bin/koda-cloud ./cmd/koda-cloud`, then `bin/koda-cloud --config koda-cloud.yaml`) or as the container `server/Dockerfile` builds, whose data lives in the `/data` volume. Either way it sits behind a TLS proxy that serves `public_url` and forwards to it (`trusted_proxies` names the proxy), or terminates TLS itself with `tls`. The public URL is part of every account's identity on the server (auth.md), so it must not change once devices have signed in.
+
 An account whose plan the configuration no longer defines gets the default plan, never fewer rights to its data. With `registration: invite`, `koda-cloud registration-code [--valid 168h]` prints a one-time code; the server keeps only its hash.
 
 A self-hosted server can set `default` to a plan with every limit raised. Plans are assigned to accounts by the server's admin command or by a billing integration (section 7); the apps only read the result.

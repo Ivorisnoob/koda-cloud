@@ -89,3 +89,43 @@ jobs:
 
       - name: Check for known vulnerabilities
         run: cargo install cargo-audit --locked && cargo audit
+
+  # The apps' client, and the whole protocol end to end: a real server binary driven by the
+  # client's own calls (create an account, pair a second device, sync both ways).
+  client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt && rustup default stable
+
+      - name: Format, lint and test
+        working-directory: client
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+      - name: End to end against the server
+        run: |
+          set -euo pipefail
+          (cd server && CGO_ENABLED=0 go build -o bin/koda-cloud ./cmd/koda-cloud)
+          mkdir -p e2e
+          KODA_CLOUD_LISTEN=127.0.0.1:8090 KODA_CLOUD_PUBLIC_URL=http://localhost:8090 \
+            KODA_CLOUD_DATA_DIR=e2e/data server/bin/koda-cloud > e2e/server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8090/ping && break; sleep 1; done
+          (cd client && cargo run --locked --example e2e -- http://localhost:8090)
+
+      - name: Check for known vulnerabilities
+        working-directory: client
+        run: cargo install cargo-audit --locked && cargo audit
+
+      - name: Build the container image
+        working-directory: server
+        run: docker build -t koda-cloud .

@@ -361,6 +361,18 @@ impl Feeds {
         self.last.get(&(*device_id, coll.to_owned())).copied()
     }
 
+    /// Every feed applied so far, as `(device, collection, seq, op hash)`, for
+    /// keeping across launches and for an op's `seen`.
+    pub fn entries(&self) -> Vec<([u8; 16], String, u64, [u8; 32])> {
+        let mut v: Vec<_> = self
+            .last
+            .iter()
+            .map(|((d, c), (s, h))| (*d, c.clone(), *s, *h))
+            .collect();
+        v.sort();
+        v
+    }
+
     /// Takes a restored snapshot's heads as the last applied.
     pub fn restore(&mut self, coll: &str, heads: &[FeedPoint]) {
         for h in heads {

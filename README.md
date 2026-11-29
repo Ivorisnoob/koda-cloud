@@ -9,7 +9,7 @@ It is end-to-end encrypted. Your devices encrypt everything before it leaves the
 [![Go](https://img.shields.io/badge/server-Go-00ADD8.svg)](server/)
 
 > [!WARNING]
-> **Koda Cloud is not ready for real use yet.** No Koda app connects to it, device pairing, sync and recovery are not built, and the security design has open questions still being settled. Run it to read, test or help build it - not to hold anyone's data. This notice goes when the first release is.
+> **Koda Cloud is not ready for real use yet.** Koda for iPhone and Mac connects to it for testing, recovery and removing devices are not built in the apps, and the security design has open questions still being settled. Run it to read, test or help build it - not to hold anyone's data. This notice goes when the first release is.
 
 ## What it will do
 
@@ -41,8 +41,9 @@ The full list, in the order it will be built: [docs/features.md](docs/features.m
 | Snapshots, restore points and compaction | Built, with a written spec |
 | Recovery with the 24 words, replacing them, account deletion | Built, with a written spec and test vectors |
 | Friends, rooms, the live connection, admin API | Later |
-| `core/`, the shared client library the apps will use | Started: signatures, strict decoding, verifying and writing the chain, the op and snapshot format, and pairing as a state machine for each device, checked against every test vector. Next steps: [docs/roadmap.md](docs/roadmap.md) |
-| Koda apps connecting to it | Not started |
+| `core/`, the shared client library the apps will use | Started: signatures, strict decoding, verifying and writing the chain, the op and snapshot format, pairing as a state machine for each device, and recovery keys, checked against every test vector. Next steps: [docs/roadmap.md](docs/roadmap.md) |
+| `client/`, what the apps link: account state, the API's bodies, pairing and sync behind a C ABI | Built, and run end to end against the server in CI |
+| Koda apps connecting to it | Koda for iPhone and Mac, for testing: likes, saved music and playlists |
 
 ## Try the server
 
@@ -73,7 +74,8 @@ Configuration, tests and code generation: [server/README.md](server/README.md). 
 | Path | Language | Role |
 |---|---|---|
 | `server/` | Go | Accounts, device registry, encrypted sync log, blob store, pairing mailboxes, the live connection, room message ordering. Never holds a decryption key. |
-| `core/` | Rust | The client side of the protocol, shared by every app: cryptography, MLS, sync log, merging, codecs. Bound to Kotlin and Swift with UniFFI and to C# through its C ABI, so every app encrypts and merges the same way. Started. |
+| `core/` | Rust | The client side of the protocol, shared by every app: cryptography, MLS, sync log, merging, codecs. Started. |
+| `client/` | Rust | What the apps link: one device's account, the API's bodies, pairing and sync, as a static library with a two-function C ABI that takes JSON, so every app encrypts and merges the same way. |
 | `proto/` | Protobuf | The wire schema both sides are generated from. |
 | `spec/` | Markdown | Versioned protocol documents and test vectors. Any client that passes the vectors interoperates. |
 | `tools/` | Go | Pinned versions of the build tools (`buf`, `sqlc`, `govulncheck`). |
