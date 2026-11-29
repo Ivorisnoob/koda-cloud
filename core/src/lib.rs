@@ -12,11 +12,12 @@
 //!   (signatures.md).
 //! - [`auth`]: the server identity and the messages devices sign to the
 //!   server (auth.md, recovery.md).
-//! - [`chain`]: the device chain, verified from genesis, and the state it
-//!   builds (chain.md).
+//! - [`chain`]: the device chain, verified from genesis, the state it
+//!   builds, and the links a device writes to it (chain.md).
 //! - [`data`]: ops and snapshots: their plaintext, signatures and envelopes
 //!   (data.md).
-//! - [`pairing`]: the derivations, tags and sealing of the pairing exchange
+//! - [`pairing`]: the derivations, tags and sealing of the pairing exchange,
+//!   and the exchange itself as one object per device and attempt
 //!   (pairing.md).
 //!
 //! Every value is checked against `spec/vectors/v1/` in this crate's tests.

@@ -3,7 +3,8 @@
 //! account secrets.
 //!
 //! The order of the steps and the checks each device makes on each message
-//! are pairing.md's; this module gives the values those steps compute.
+//! are pairing.md's. This module gives the values those steps compute, and
+//! [`NewDevice`] and [`ExistingDevice`] run the steps themselves.
 
 use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
@@ -12,9 +13,12 @@ use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
 use x25519_dalek::{PublicKey as XPublic, StaticSecret};
 use zeroize::Zeroizing;
 
-use crate::pb::{self, Field};
+use crate::pb::{self, Enc, Field};
 use crate::primitives::{ct_eq, hash_ctx, hkdf, hmac, sha256};
 use crate::{Error, Result};
+
+mod session;
+pub use session::{ATTEMPT_MS, ExistingDevice, NewDevice, Output};
 
 const COMMIT: &str = "koda-cloud/v1/pair-commit";
 const TRANSCRIPT: &str = "koda-cloud/v1/pair-transcript";
@@ -287,6 +291,26 @@ impl Step {
             }
         })
     }
+
+    /// The serialized `PairingStep`, as a mailbox body.
+    pub fn encode(&self) -> Vec<u8> {
+        let (arm, inner) = match self {
+            Step::Commitment { commitment } => (2, Enc::new().bytes(1, commitment)),
+            Step::KeyShare { e_e, statement } => (3, Enc::new().bytes(1, e_e).bytes(2, statement)),
+            Step::DeviceOffer { offer } => (1, Enc::new().bytes(1, offer)),
+            Step::DeviceBinding { keys, signature, tag } => {
+                let entry = Enc::new().bytes(1, keys).bytes(2, signature).finish();
+                (5, Enc::new().bytes(1, &entry).bytes(2, tag))
+            }
+            Step::AccountSecrets {
+                link_hash,
+                sealed,
+                confirm,
+            } => (6, Enc::new().bytes(1, link_hash).bytes(2, sealed).bytes(3, confirm)),
+            Step::Finished { tag } => (7, Enc::new().bytes(1, tag)),
+        };
+        Enc::new().bytes(arm, &inner.finish()).finish()
+    }
 }
 
 /// A decoded `DeviceOffer`, keys checked.
@@ -332,6 +356,110 @@ impl DeviceOffer {
         crate::sig::x25519_public(&o.dxk_public)?;
         crate::sig::x25519_public(&o.e_n)?;
         Ok(o)
+    }
+
+    /// The serialized offer, `M_N`.
+    pub fn encode(&self) -> Vec<u8> {
+        Enc::new()
+            .bytes(1, &self.device_id)
+            .bytes(2, &self.dsk_public)
+            .bytes(3, &self.dxk_public)
+            .bytes(4, &self.e_n)
+            .bytes(5, &self.nonce)
+            .finish()
+    }
+}
+
+/// The most epochs `AccountSecrets` may list: more than a body could hold.
+const MAX_EPOCHS: usize = MAX_BODY / 36;
+
+/// The account secrets every linked device holds (security.md section 3),
+/// as step 5 carries them. Debug output never shows a secret.
+pub struct AccountSecrets {
+    /// The account.
+    pub account_id: [u8; 16],
+    /// The AIK in force, as its Ed25519 seed.
+    pub aik_seed: Zeroizing<[u8; 32]>,
+    /// The AXK's X25519 private key.
+    pub axk_private: Zeroizing<[u8; 32]>,
+    /// Every ARK the account has had: `epochs[e]` is epoch `e`'s.
+    pub epochs: Vec<Zeroizing<[u8; 32]>>,
+    /// The recovery sealing key's public half.
+    pub rxk_public: [u8; 32],
+    /// The recovery signing key's public half.
+    pub rsk_public: [u8; 32],
+}
+
+impl std::fmt::Debug for AccountSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountSecrets")
+            .field("epochs", &self.epochs.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AccountSecrets {
+    /// The AIK's public key.
+    pub fn aik_public(&self) -> [u8; 32] {
+        crate::sig::signing_key(&self.aik_seed).verifying_key().to_bytes()
+    }
+
+    /// The newest epoch whose ARK is here.
+    pub fn newest_epoch(&self) -> u64 {
+        self.epochs.len().saturating_sub(1) as u64
+    }
+
+    /// The serialized `AccountSecrets`.
+    pub fn encode(&self) -> Zeroizing<Vec<u8>> {
+        let mut e = Enc::new()
+            .bytes(1, &self.account_id)
+            .bytes(2, self.aik_seed.as_slice())
+            .bytes(3, self.axk_private.as_slice());
+        for (epoch, ark) in self.epochs.iter().enumerate() {
+            let k = Zeroizing::new(Enc::new().uint(1, epoch as u64).bytes(2, ark.as_slice()).finish());
+            e = e.bytes(4, &k);
+        }
+        Zeroizing::new(e.bytes(5, &self.rxk_public).bytes(6, &self.rsk_public).finish())
+    }
+
+    /// Decodes opened secrets strictly, with the checks of pairing.md, "On
+    /// step 5", that need nothing but the secrets: every key of its size, the
+    /// epochs from 0 in order without gaps, and the recovery keys passing
+    /// their checks. Whose account and AIK they are is for the caller.
+    pub fn decode(b: &[u8]) -> Result<AccountSecrets> {
+        let m = pb::decode(
+            b,
+            &[
+                Field::bytes(1, 16),
+                Field::bytes(2, 32),
+                Field::bytes(3, 32),
+                Field::repeated(4, 64, MAX_EPOCHS),
+                Field::bytes(5, 32),
+                Field::bytes(6, 32),
+            ],
+        )?;
+        let mut epochs = Vec::new();
+        for (i, k) in m.all(4).enumerate() {
+            let k = pb::decode(k, &[Field::varint(1), Field::bytes(2, 32)])?;
+            if k.u64(1) != i as u64 {
+                return Err(Error::Malformed("epochs not in order from 0"));
+            }
+            epochs.push(Zeroizing::new(exact32(k.bytes(2), "ark")?));
+        }
+        if epochs.is_empty() {
+            return Err(Error::Malformed("no epochs"));
+        }
+        let s = AccountSecrets {
+            account_id: m.bytes(1).try_into().map_err(|_| Error::Malformed("account id"))?,
+            aik_seed: Zeroizing::new(exact32(m.bytes(2), "aik seed")?),
+            axk_private: Zeroizing::new(exact32(m.bytes(3), "axk")?),
+            epochs,
+            rxk_public: exact32(m.bytes(5), "rxk")?,
+            rsk_public: exact32(m.bytes(6), "rsk")?,
+        };
+        crate::sig::x25519_public(&s.rxk_public)?;
+        crate::sig::ed25519_public(&s.rsk_public)?;
+        Ok(s)
     }
 }
 

@@ -570,3 +570,84 @@ fn chain_valid_and_invalid() {
         }
     }
 }
+
+#[test]
+fn chain_writing_reproduces_the_vectors() {
+    use koda_core::chain::Entry;
+    // chaintest's times: genesis at BaseTimeMs, each later link 1 s after.
+    const BASE_MS: i64 = 1_764_000_000_000;
+    let v = vectors("chain_links.json");
+    let account_id = a16(&v["account_id"]);
+    let valid = v["valid"].as_array().unwrap();
+    let aiks: Vec<_> = v["aiks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| sig::signing_key(&a32(&a["seed"])))
+        .collect();
+    let dev = |label: &str| {
+        let d = v["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["label"] == label)
+            .unwrap();
+        (
+            a16(&d["device_id"]),
+            sig::signing_key(&a32(&d["dsk_seed"])),
+            a32(&d["dxk_public"]),
+        )
+    };
+    let entry = |label: &str, aik: &ed25519_dalek::SigningKey| {
+        let (id, dsk, dxk) = dev(label);
+        let sealed = format!("sealed label {label}");
+        Entry::new(
+            &account_id,
+            aik.verifying_key().as_bytes(),
+            &id,
+            &dsk,
+            &dxk,
+            sealed.as_bytes(),
+        )
+        .unwrap()
+    };
+    let same = |got: &koda_core::chain::Link, i: usize| {
+        let want = &valid[i];
+        assert_eq!(got.seq, want["seq"].as_u64().unwrap(), "{}", want["name"]);
+        assert_eq!(got.payload, hx(&want["signed_payload"]), "{}", want["name"]);
+        assert_eq!(got.signature, hx(&want["signature"]), "{}", want["name"]);
+        assert_eq!(got.hash.to_vec(), hx(&want["link_hash"]), "{}", want["name"]);
+    };
+
+    let g = Chain::write_genesis(&account_id, &aiks[0], &entry("phone", &aiks[0]), BASE_MS).unwrap();
+    same(&g, 0);
+    let mut chain = Chain::genesis(&account_id, &g.payload, &g.signature).unwrap();
+    let keep = |c: &mut Chain, l: koda_core::chain::Link, i: usize| {
+        same(&l, i);
+        c.append(&l.payload, &l.signature).unwrap();
+    };
+    let at = |seq: i64| BASE_MS + seq * 1000;
+    let (laptop, _, _) = dev("laptop");
+    let (tablet, _, _) = dev("tablet");
+    let (phone, _, _) = dev("phone");
+
+    let l = chain
+        .write_add_device(&aiks[0], &entry("laptop", &aiks[0]), at(1))
+        .unwrap();
+    keep(&mut chain, l, 1);
+    let l = chain
+        .write_rename_device(&aiks[0], &laptop, b"new sealed label", at(2))
+        .unwrap();
+    keep(&mut chain, l, 2);
+    let l = chain
+        .write_add_device(&aiks[0], &entry("tablet", &aiks[0]), at(3))
+        .unwrap();
+    keep(&mut chain, l, 3);
+    let l = chain
+        .write_remove_device(&aiks[0], &phone, &tablet, &aiks[1], at(4))
+        .unwrap();
+    keep(&mut chain, l, 4);
+    let l = chain.write_rotate_epoch(&aiks[1], at(5)).unwrap();
+    keep(&mut chain, l, 5);
+    assert_eq!(chain.head_seq() as usize, valid.len() - 1);
+}

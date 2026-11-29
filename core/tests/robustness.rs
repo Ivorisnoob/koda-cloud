@@ -213,3 +213,56 @@ fn chain_never_panics() {
         assert!(c.head_seq() <= 1);
     }
 }
+
+#[test]
+fn entries_never_panic() {
+    use koda_core::chain::{Chain, Entry};
+    use koda_core::sig;
+    let v = vectors("chain_links.json");
+    let account_id: [u8; 16] = hx(&v["account_id"]).try_into().unwrap();
+    let aik = sig::signing_key(&hx(&v["aik_seed"]).try_into().unwrap());
+    let valid = v["valid"].as_array().unwrap();
+    let base = Chain::genesis(
+        &account_id,
+        &hx(&valid[0]["signed_payload"]),
+        &hx(&valid[0]["signature"]),
+    )
+    .unwrap();
+    let d = &v["devices"][1];
+    let entry = Entry::new(
+        &account_id,
+        aik.verifying_key().as_bytes(),
+        &hx(&d["device_id"]).try_into().unwrap(),
+        &sig::signing_key(&hx(&d["dsk_seed"]).try_into().unwrap()),
+        &hx(&d["dxk_public"]).try_into().unwrap(),
+        b"sealed label laptop",
+    )
+    .unwrap();
+    let mut r = Rng(0x656e_7472);
+    for i in 0..ROUNDS {
+        let (keys, signature) = if i % 2 == 0 {
+            (mutate(&mut r, &entry.device_keys), entry.device_signature.to_vec())
+        } else {
+            (entry.device_keys.clone(), mutate(&mut r, &entry.device_signature))
+        };
+        // A received entry that decodes is still refused by the writer
+        // unless it is the device's own, signed binding.
+        if let Ok(e) = Entry::from_parts(&keys, &signature) {
+            let written = base.write_add_device(&aik, &e, 0);
+            assert!(written.is_err() || e == entry);
+        }
+        assert_eq!(base.head_seq(), 0);
+    }
+}
+
+#[test]
+fn account_secrets_never_panic() {
+    use koda_core::pairing::AccountSecrets;
+    let v = vectors("pairing.json");
+    let secrets = hx(&v["account_secrets"]);
+    AccountSecrets::decode(&secrets).unwrap();
+    let mut r = Rng(0x7365_6372);
+    for _ in 0..ROUNDS {
+        let _ = AccountSecrets::decode(&mutate(&mut r, &secrets));
+    }
+}

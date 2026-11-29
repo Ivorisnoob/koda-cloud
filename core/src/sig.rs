@@ -115,6 +115,13 @@ pub fn signing_key(seed: &[u8; 32]) -> SigningKey {
     SigningKey::from_bytes(seed)
 }
 
+/// A fresh Ed25519 key from the operating system's random source: a new
+/// AIK for a genesis or a removal, or a new device's DSK.
+pub fn generate_signing_key() -> SigningKey {
+    let seed = zeroize::Zeroizing::new(crate::primitives::random::<32>());
+    SigningKey::from_bytes(&seed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

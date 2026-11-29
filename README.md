@@ -41,7 +41,7 @@ The full list, in the order it will be built: [docs/features.md](docs/features.m
 | Snapshots, restore points and compaction | Built, with a written spec |
 | Recovery with the 24 words, replacing them, account deletion | Built, with a written spec and test vectors |
 | Friends, rooms, the live connection, admin API | Later |
-| `core/`, the shared client library the apps will use | Started: signatures, strict decoding, chain verification, the op and snapshot format and the pairing values, checked against every test vector. Next steps: [docs/roadmap.md](docs/roadmap.md) |
+| `core/`, the shared client library the apps will use | Started: signatures, strict decoding, verifying and writing the chain, the op and snapshot format, and pairing as a state machine for each device, checked against every test vector. Next steps: [docs/roadmap.md](docs/roadmap.md) |
 | Koda apps connecting to it | Not started |
 
 ## Try the server

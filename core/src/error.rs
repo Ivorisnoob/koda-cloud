@@ -27,6 +27,9 @@ pub enum Error {
         /// What failed.
         reason: &'static str,
     },
+    /// A pairing attempt that has ended: expired, cancelled, or ended by an
+    /// earlier failure or a message out of order. The person starts again.
+    Ended(&'static str),
 }
 
 /// The crate's result type.
@@ -41,6 +44,7 @@ impl fmt::Display for Error {
             Error::Conflict(why) => write!(f, "chain conflict: {why}"),
             Error::LimitReached(what) => write!(f, "limit reached: {what}"),
             Error::Refused { step, reason } => write!(f, "refused at step {step}: {reason}"),
+            Error::Ended(why) => write!(f, "pairing ended: {why}"),
         }
     }
 }

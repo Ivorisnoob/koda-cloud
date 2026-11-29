@@ -9,6 +9,9 @@
 
 use ed25519_dalek::VerifyingKey;
 
+mod write;
+pub use write::Entry;
+
 use crate::data::ChainView;
 use crate::pb::{self, Field, Msg};
 use crate::primitives::{array32, ct_eq, hash_ctx};
@@ -299,6 +302,14 @@ impl Chain {
     /// Verifies the next link and applies it. On any refusal the chain is
     /// left as it was.
     pub fn append(&mut self, payload: &[u8], signature: &[u8]) -> Result<&Link> {
+        let link = self.check(payload, signature)?;
+        self.apply(link);
+        Ok(self.links.last().expect("just pushed"))
+    }
+
+    /// Verifies the next link without applying it: what [`Chain::append`]
+    /// would accept, and the link it would add.
+    pub fn check(&self, payload: &[u8], signature: &[u8]) -> Result<Link> {
         check_envelope(payload, signature)?;
         let aik = self.aik();
         let aik_key = sig::ed25519_public(&aik)?;
@@ -403,10 +414,25 @@ impl Chain {
             }
         };
 
-        // Verified: apply it.
-        match &body {
+        Ok(Link {
+            seq,
+            hash: link_hash(payload),
+            created_ms: m.i64(5),
+            body,
+            payload: payload.to_vec(),
+            signature: signature.to_vec(),
+        })
+    }
+
+    /// Applies a link [`Chain::check`] accepted at the current head.
+    fn apply(&mut self, link: Link) {
+        let seq = link.seq;
+        match &link.body {
             Body::AddDevice { device } => {
-                let label = pb::decode(&device.device_keys, DEVICE_KEYS)?.bytes(4).to_vec();
+                let label = pb::decode(&device.device_keys, DEVICE_KEYS)
+                    .expect("decoded when the link was checked")
+                    .bytes(4)
+                    .to_vec();
                 self.devices.push(DeviceRecord {
                     device: device.clone(),
                     added_seq: seq,
@@ -434,17 +460,9 @@ impl Chain {
                     d.sealed_label = sealed_label.clone();
                 }
             }
-            Body::Genesis { .. } => unreachable!("refused above"),
+            Body::Genesis { .. } => unreachable!("check refuses a second genesis"),
         }
-        self.links.push(Link {
-            seq,
-            hash: link_hash(payload),
-            created_ms: m.i64(5),
-            body,
-            payload: payload.to_vec(),
-            signature: signature.to_vec(),
-        });
-        Ok(self.links.last().expect("just pushed"))
+        self.links.push(link);
     }
 
     /// The account.
