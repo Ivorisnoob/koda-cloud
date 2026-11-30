@@ -62,7 +62,8 @@ pub enum Output {
     /// [`ExistingDevice::append_refused`].
     Append(Link),
     /// N: sign in to `account_id` with this device's DSK (auth.md), fetch
-    /// the chain, verify it from genesis and pass it to
+    /// the chain and verify it from genesis, then fetch this device's key
+    /// updates (keys.md; usually none), and pass both to
     /// [`NewDevice::chain_fetched`].
     FetchChain {
         /// The account N is joining.
@@ -309,15 +310,25 @@ impl NewDevice {
         Ok(out)
     }
 
-    /// The chain N fetched after signing in, verified from genesis. Checks
-    /// that it is the account N confirmed with the link adding N where E
-    /// said, and gives the secrets to install.
-    pub fn chain_fetched(&mut self, chain: &Chain, now_ms: i64) -> Result<Vec<Output>> {
+    /// The chain N fetched after signing in, verified from genesis, and the
+    /// key updates sealed to N's DXK (`dxk`) that it fetched after it, as
+    /// `(seq, sealed)`. Checks that the chain is the account N confirmed,
+    /// with the link adding N where E said. If later links moved the epoch
+    /// or the AIK, takes those keys from the updates (keys.md, "Receiving"),
+    /// and ends the attempt if one is missing or refused. Gives the secrets
+    /// to install, at the chain's epoch and AIK.
+    pub fn chain_fetched(
+        &mut self,
+        chain: &Chain,
+        dxk: &StaticSecret,
+        updates: &[(u64, Vec<u8>)],
+        now_ms: i64,
+    ) -> Result<Vec<Output>> {
         let NState::AwaitChain {
             agreed,
             entry,
             link_hash,
-            secrets,
+            mut secrets,
         } = take(&mut self.state, self.deadline, now_ms)?
         else {
             return Err(OUT_OF_ORDER);
@@ -330,12 +341,18 @@ impl NewDevice {
             &entry.device_signature,
             secrets.newest_epoch(),
         )?;
-        // A later link moved the epoch or the AIK. N would take those keys
-        // from the key updates sealed to its DXK, which are not specified
-        // yet (roadmap), so it cannot use the account: the person starts
-        // again from the account as it is now.
-        if chain.epoch() != secrets.newest_epoch() || chain.aik() != agreed.a.aik_public {
-            return Err(Error::Conflict("the account changed during the pairing"));
+        if crate::recovery::x25519_public(dxk) != self.offer.dxk_public {
+            return Err(Error::BadKey("not this device's DXK"));
+        }
+        // Later links that moved the epoch or the AIK: N takes those keys
+        // from the updates sealed to its DXK. The server stores a link's
+        // updates with it, so one missing from what N fetched after the
+        // chain is being withheld, and the person starts again.
+        match crate::keys::apply_updates(&mut secrets, chain, &self.offer.device_id, dxk, updates)? {
+            crate::keys::Applied::Current => {}
+            crate::keys::Applied::Missing(_) => {
+                return Err(Error::Conflict("a key update of the account is missing"));
+            }
         }
         self.state = Some(NState::AwaitInstall { k: agreed.k, link_hash });
         Ok(vec![Output::Install(secrets)])

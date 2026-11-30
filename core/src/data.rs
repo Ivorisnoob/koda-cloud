@@ -418,15 +418,22 @@ fn chain_check(
     Ok(dsk)
 }
 
-/// Receives one op (data.md, "Receiving an op"). A refusal names its step;
-/// at step 5, a device whose chain may be behind fetches it and tries again.
-pub fn receive_op(
-    keys: &impl Keys,
-    chain: &impl ChainView,
-    feeds: &mut Feeds,
-    d: &Delivered,
-    ct: &[u8],
-) -> Result<Received> {
+/// An op opened and decoded: steps 1 to 4 of "Receiving an op".
+struct Opened {
+    op: OpPayload,
+    payload: Vec<u8>,
+    signature: Vec<u8>,
+}
+
+/// Opens a device's own op, sealed and not yet pushed, to write it again
+/// under a new epoch (keys.md, "After `stale_epoch`"): steps 1 to 4 of
+/// "Receiving an op", without the chain and signature checks, which the
+/// device made when it wrote it.
+pub fn open_own_op(keys: &impl Keys, d: &Delivered, ct: &[u8]) -> Result<OpPayload> {
+    open_op(keys, d, ct).map(|o| o.op)
+}
+
+fn open_op(keys: &impl Keys, d: &Delivered, ct: &[u8]) -> Result<Opened> {
     // 1
     if !OP_SIZES.contains(&ct.len()) || ct[0] != SUITE_V1 {
         return refuse(1, "size or suite");
@@ -472,10 +479,29 @@ pub fn receive_op(
     {
         return refuse(4, "fields differ from the envelope's");
     }
+    Ok(Opened {
+        op,
+        payload: payload.to_vec(),
+        signature: so.bytes(2).to_vec(),
+    })
+}
+
+/// Receives one op (data.md, "Receiving an op"). A refusal names its step;
+/// at step 5, a device whose chain may be behind fetches it and tries again.
+pub fn receive_op(
+    keys: &impl Keys,
+    chain: &impl ChainView,
+    feeds: &mut Feeds,
+    d: &Delivered,
+    ct: &[u8],
+) -> Result<Received> {
+    // 1 to 4
+    let Opened { op, payload, signature } = open_op(keys, d, ct)?;
+    let payload = &payload[..];
     // 5
     let dsk = chain_check(chain, 5, d.device_id, op.chain_seq, &op.chain_hash, op.epoch)?;
     // 6
-    if sig::verify(&dsk, contexts::OP, payload, so.bytes(2)).is_err() {
+    if sig::verify(&dsk, contexts::OP, payload, &signature).is_err() {
         return refuse(6, "signature");
     }
     // 7

@@ -140,6 +140,20 @@ func (q *Queries) DeleteAccount(ctx context.Context, id []byte) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const deleteDeviceKeyUpdates = `-- name: DeleteDeviceKeyUpdates :exec
+DELETE FROM key_updates WHERE account_id = $1 AND device_id = $2
+`
+
+type DeleteDeviceKeyUpdatesParams struct {
+	AccountID []byte
+	DeviceID  []byte
+}
+
+func (q *Queries) DeleteDeviceKeyUpdates(ctx context.Context, arg DeleteDeviceKeyUpdatesParams) error {
+	_, err := q.db.Exec(ctx, deleteDeviceKeyUpdates, arg.AccountID, arg.DeviceID)
+	return err
+}
+
 const deleteDeviceSessions = `-- name: DeleteDeviceSessions :exec
 DELETE FROM sessions WHERE device_id = $1
 `
@@ -757,6 +771,30 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) erro
 	return err
 }
 
+const insertKeyUpdate = `-- name: InsertKeyUpdate :exec
+
+INSERT INTO key_updates (account_id, seq, device_id, sealed)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertKeyUpdateParams struct {
+	AccountID []byte
+	Seq       int64
+	DeviceID  []byte
+	Sealed    []byte
+}
+
+// Key updates (spec/v1/keys.md).
+func (q *Queries) InsertKeyUpdate(ctx context.Context, arg InsertKeyUpdateParams) error {
+	_, err := q.db.Exec(ctx, insertKeyUpdate,
+		arg.AccountID,
+		arg.Seq,
+		arg.DeviceID,
+		arg.Sealed,
+	)
+	return err
+}
+
 const insertMailbox = `-- name: InsertMailbox :exec
 
 INSERT INTO pairing_mailboxes (id, code_hash, token1_hash, created_ms, expires_ms)
@@ -1191,6 +1229,50 @@ func (q *Queries) ListFeeds(ctx context.Context, accountID []byte) ([]ListFeedsR
 	for rows.Next() {
 		var i ListFeedsRow
 		if err := rows.Scan(&i.DeviceID, &i.Collection, &i.HeadSeq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKeyUpdates = `-- name: ListKeyUpdates :many
+SELECT seq, sealed FROM key_updates
+WHERE account_id = $1 AND device_id = $2 AND seq > $3
+ORDER BY seq
+LIMIT $4
+`
+
+type ListKeyUpdatesParams struct {
+	AccountID []byte
+	DeviceID  []byte
+	AfterSeq  int64
+	MaxRows   int32
+}
+
+type ListKeyUpdatesRow struct {
+	Seq    int64
+	Sealed []byte
+}
+
+func (q *Queries) ListKeyUpdates(ctx context.Context, arg ListKeyUpdatesParams) ([]ListKeyUpdatesRow, error) {
+	rows, err := q.db.Query(ctx, listKeyUpdates,
+		arg.AccountID,
+		arg.DeviceID,
+		arg.AfterSeq,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListKeyUpdatesRow
+	for rows.Next() {
+		var i ListKeyUpdatesRow
+		if err := rows.Scan(&i.Seq, &i.Sealed); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

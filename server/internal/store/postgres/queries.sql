@@ -316,3 +316,18 @@ DELETE FROM recovery_grants WHERE expires_ms <= sqlc.arg(now_ms);
 -- references accounts, directly or through devices, with ON DELETE CASCADE.
 -- name: DeleteAccount :execrows
 DELETE FROM accounts WHERE id = sqlc.arg(id);
+
+-- Key updates (spec/v1/keys.md).
+
+-- name: InsertKeyUpdate :exec
+INSERT INTO key_updates (account_id, seq, device_id, sealed)
+VALUES (sqlc.arg(account_id), sqlc.arg(seq), sqlc.arg(device_id), sqlc.arg(sealed));
+
+-- name: ListKeyUpdates :many
+SELECT seq, sealed FROM key_updates
+WHERE account_id = sqlc.arg(account_id) AND device_id = sqlc.arg(device_id) AND seq > sqlc.arg(after_seq)
+ORDER BY seq
+LIMIT sqlc.arg(max_rows);
+
+-- name: DeleteDeviceKeyUpdates :exec
+DELETE FROM key_updates WHERE account_id = sqlc.arg(account_id) AND device_id = sqlc.arg(device_id);

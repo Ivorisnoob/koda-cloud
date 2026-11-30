@@ -123,6 +123,71 @@ message AppendChainRequest {
   // the server, which replaces the stored bundle in the same transaction
   // that stores the link.
   bytes wrapped_recovery_bundle = 2;
+  // The new epoch's ARK, and for a removal the new AIK, sealed to each
+  // device active after the link, the submitter included
+  // (spec/v1/keys.md). Required, one per such device, when the link is a
+  // remove_device or rotate_epoch; must be empty otherwise. At most 1000.
+  // Opaque to the server, which stores them in the same transaction that
+  // stores the link.
+  repeated KeyUpdate key_updates = 3;
+}
+
+// One device's key update, as the submitter sends it.
+message KeyUpdate {
+  // 16 bytes: the recipient.
+  bytes device_id = 1;
+  // enc (32) || HPKE ciphertext of a SignedKeyUpdate, sealed to the
+  // recipient's DXK. 1 to 512 bytes.
+  bytes sealed = 2;
+}
+
+// GET /v1/key-updates?after=<seq>
+message GetKeyUpdatesResponse {
+  // The session's device's key updates, ascending by seq, after `after`.
+  repeated StoredKeyUpdate updates = 1;
+  // True when more follow; ask again after the last seq returned.
+  bool has_more = 2;
+}
+
+message StoredKeyUpdate {
+  // The seq of the remove_device or rotate_epoch link it goes with.
+  uint64 seq = 1;
+  // As KeyUpdate.sealed.
+  bytes sealed = 2;
+}
+
+// What a key update holds, once opened by its recipient. The server never
+// sees these. Strictly decoded (spec/v1/encoding.md).
+message KeyUpdateContents {
+  // 16 bytes.
+  bytes account_id = 1;
+  // The link it goes with: its seq and its 32-byte hash.
+  uint64 seq = 2;
+  bytes link_hash = 3;
+  // 16 bytes: the recipient.
+  bytes device_id = 4;
+  // The link's new epoch and its 32-byte ARK.
+  uint64 epoch = 5;
+  bytes ark = 6;
+  // A removal's new AIK, as its 32-byte Ed25519 seed; empty for a rotation.
+  bytes aik_seed = 7;
+}
+
+message SignedKeyUpdate {
+  // A serialized KeyUpdateContents, exact bytes.
+  bytes contents = 1;
+  // Ed25519 signature by the AIK in force after the link over
+  // "koda-cloud/v1/key-update" || 0x00 || contents. 64 bytes.
+  bytes signature = 2;
+}
+
+// A device's name and platform, inside a sealed_label (spec/v1/chain.md,
+// "Labels"). The server never sees these. Strictly decoded.
+message DeviceLabel {
+  // 1 to 64 bytes of UTF-8.
+  string name = 1;
+  // 0 to 32 bytes: android, ios, macos, windows.
+  string platform = 2;
 }
 
 message AppendChainResponse {

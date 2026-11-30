@@ -60,6 +60,10 @@ impl Fixture {
         sig::signing_key(&a32(&self.v["new_device"]["dsk_seed"]))
     }
 
+    fn n_dxk(&self) -> StaticSecret {
+        StaticSecret::from(a32(&self.v["new_device"]["dxk_private"]))
+    }
+
     fn secrets(&self) -> AccountSecrets {
         AccountSecrets::decode(&hx(&self.v["account_secrets"])).unwrap()
     }
@@ -141,7 +145,7 @@ impl Fixture {
         let out = e.appended(now)?;
         let out = n.receive(&pick("account_secrets", posted(&out, 0)), now)?;
         assert!(matches!(out[0], Output::FetchChain { .. }));
-        let out = n.chain_fetched(&self.joined, now)?;
+        let out = n.chain_fetched(&self.joined, &self.n_dxk(), &[], now)?;
         assert!(matches!(out[0], Output::Install(_)));
         let out = n.installed(now)?;
         let out = e.receive(&pick("finished", posted(&out, 0)), now)?;
@@ -198,7 +202,7 @@ fn the_vectors_pairing_message_by_message() {
     assert_eq!(link_hash, want.hash);
     let out = n.receive(&posted(&out, 0), now).unwrap();
     assert!(matches!(out[0], Output::FetchChain { account_id } if account_id == a16(&f.v["account_id"])));
-    let out = n.chain_fetched(&f.joined, now).unwrap();
+    let out = n.chain_fetched(&f.joined, &f.n_dxk(), &[], now).unwrap();
     let Output::Install(s) = &out[0] else {
         panic!("no install")
     };
@@ -409,19 +413,44 @@ fn n_installs_only_on_the_chain_it_confirmed() {
     let f = fixture();
     // Without the link adding N.
     let mut n = n_awaiting_chain(&f);
-    assert!(n.chain_fetched(&f.genesis, f.now).is_err());
+    assert!(n.chain_fetched(&f.genesis, &f.n_dxk(), &[], f.now).is_err());
     assert!(n.is_ended(f.now));
 
-    // With a later link that moved the epoch: N has no key update to take
-    // the new ARK from, so it starts again.
-    let mut n = n_awaiting_chain(&f);
+    // With a later link that moved the epoch, N takes the new ARK from its
+    // key update, and installs the secrets of the chain's epoch.
     let aik = sig::signing_key(&a32(&f.v["aik_seed"]));
     let mut moved = f.joined.clone();
     let l = moved.write_rotate_epoch(&aik, f.now).unwrap();
+    let ark: [u8; 32] = random();
+    let sealed = crate::keys::seal_updates(&moved, &l, &ark, &aik).unwrap();
     moved.append(&l.payload, &l.signature).unwrap();
+    let n_id = a16(&f.v["new_device"]["device_id"]);
+    let mine = vec![(2, sealed.iter().find(|s| s.device_id == n_id).unwrap().sealed.clone())];
+    let mut n = n_awaiting_chain(&f);
+    let out = n.chain_fetched(&moved, &f.n_dxk(), &mine, f.now).unwrap();
+    let Output::Install(s) = &out[0] else {
+        panic!("no install")
+    };
+    assert_eq!((s.newest_epoch(), *s.epochs[1]), (1, ark));
+
+    // Without its update, or with another device's, N starts again.
+    let mut n = n_awaiting_chain(&f);
     assert_eq!(
-        n.chain_fetched(&moved, f.now).unwrap_err(),
-        Error::Conflict("the account changed during the pairing")
+        n.chain_fetched(&moved, &f.n_dxk(), &[], f.now).unwrap_err(),
+        Error::Conflict("a key update of the account is missing")
+    );
+    assert!(n.is_ended(f.now));
+    let theirs = vec![(2, sealed.iter().find(|s| s.device_id != n_id).unwrap().sealed.clone())];
+    let mut n = n_awaiting_chain(&f);
+    assert!(matches!(
+        n.chain_fetched(&moved, &f.n_dxk(), &theirs, f.now),
+        Err(Error::Refused { step: 1, .. })
+    ));
+    // Nor does N take a DXK that is not its own.
+    let mut n = n_awaiting_chain(&f);
+    assert!(
+        n.chain_fetched(&f.joined, &StaticSecret::from([5; 32]), &[], f.now)
+            .is_err()
     );
 
     // A later link that changes neither is fine.
@@ -432,7 +461,7 @@ fn n_installs_only_on_the_chain_it_confirmed() {
         .unwrap();
     renamed.append(&l.payload, &l.signature).unwrap();
     assert!(matches!(
-        n.chain_fetched(&renamed, f.now).unwrap()[0],
+        n.chain_fetched(&renamed, &f.n_dxk(), &[], f.now).unwrap()[0],
         Output::Install(_)
     ));
 }
@@ -505,7 +534,8 @@ fn fresh_devices_pair_with_fresh_keys() {
 
     let n_dsk = sig::generate_signing_key();
     let n_id: [u8; 16] = random();
-    let n_dxk = XPublic::from(&StaticSecret::from(random::<32>())).to_bytes();
+    let n_dxk_private = StaticSecret::from(random::<32>());
+    let n_dxk = XPublic::from(&n_dxk_private).to_bytes();
     let (mut n, out) = NewDevice::start(&sid, &mb, &n_id, n_dsk.verifying_key().as_bytes(), &n_dxk, now).unwrap();
     let mut e = ExistingDevice::start(&sid, &mb, chain.clone(), s, now).unwrap();
 
@@ -521,7 +551,7 @@ fn fresh_devices_pair_with_fresh_keys() {
     chain.append(&link.payload, &link.signature).unwrap();
     let out = e.appended(now).unwrap();
     n.receive(&posted(&out, 0), now).unwrap();
-    let out = n.chain_fetched(&chain, now).unwrap();
+    let out = n.chain_fetched(&chain, &n_dxk_private, &[], now).unwrap();
     let Output::Install(got) = &out[0] else { panic!() };
     assert_eq!(got.encode(), sent);
     let out = n.installed(now).unwrap();

@@ -35,7 +35,9 @@ const (
 	maxBodyDefault = 1 << 20
 	maxBodyAccount = 80 << 10 // wrapped bundle (64 KB) + genesis (8 KB) + framing
 	maxBodyAuth    = 1 << 10
-	maxBodyChain   = 80 << 10 // re-sealed recovery bundle (64 KB) + link (8 KB) + framing
+	// Re-sealed recovery bundle (64 KB) + link (8 KB) + up to 1000 key
+	// updates of 512 bytes, each with its device id and framing.
+	maxBodyChain = 640 << 10
 )
 
 // handlerTimeout bounds every handler, inside the server's write timeout.
@@ -101,6 +103,7 @@ func New(d Deps) http.Handler {
 	route("GET", "/v1/account", a.gate(a.authed(a.handle(0, a.getAccount))))
 	route("GET", "/v1/chain", a.gate(a.authed(a.handle(0, a.getChain))))
 	route("POST", "/v1/chain", a.gate(a.authed(a.handle(maxBodyChain, a.appendChain))))
+	route("GET", "/v1/key-updates", a.gate(a.authed(a.handle(0, a.getKeyUpdates))))
 	route("DELETE", "/v1/account", a.gate(a.authed(a.handle(maxBodyAuth, a.deleteAccount))))
 	route("POST", "/v1/account/delete-challenge", a.gate(a.authed(a.handle(maxBodyAuth, a.deleteChallenge))))
 

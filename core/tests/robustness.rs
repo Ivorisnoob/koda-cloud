@@ -256,6 +256,68 @@ fn entries_never_panic() {
 }
 
 #[test]
+fn key_updates_never_panic() {
+    use koda_core::chain::Chain;
+    use koda_core::keys;
+    use x25519_dalek::StaticSecret;
+    let v = vectors("keys.json");
+    let account_id: [u8; 16] = hx(&v["account_id"]).try_into().unwrap();
+    let links: Vec<(Vec<u8>, Vec<u8>)> = v["chain"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (hx(&l["signed_payload"]), hx(&l["signature"])))
+        .collect();
+    let chain = Chain::verify(&account_id, links.iter().map(|(p, s)| (&p[..], &s[..]))).unwrap();
+    let d = &v["devices"]["new"];
+    let id: [u8; 16] = hx(&d["device_id"]).try_into().unwrap();
+    let dxk = StaticSecret::from(<[u8; 32]>::try_from(hx(&d["dxk_private"])).unwrap());
+    let dxk_public: [u8; 32] = hx(&d["dxk_public"]).try_into().unwrap();
+    let mine: Vec<&Value> = v["updates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|u| u["recipient"] == "new")
+        .collect();
+    let mut r = Rng(0x6b65_7973);
+    for i in 0..ROUNDS / 4 {
+        let u = mine[i % mine.len()];
+        let seq = u["seq"].as_u64().unwrap();
+        let newest = u["epoch"].as_u64().unwrap() - 1;
+        // Mutated plaintext, sealed properly, reaches steps 2 to 5; a
+        // mutation may leave it valid only if it changed nothing.
+        let signed = mutate(&mut r, &hx(&u["signed_key_update"]));
+        if let Ok(sealed) = keys::seal_signed(&dxk_public, &account_id, seq, &id, &signed)
+            && keys::open_update(&chain, &id, &dxk, seq, &sealed, newest).is_ok()
+        {
+            assert_eq!(signed, hx(&u["signed_key_update"]));
+        }
+        // Mutated sealed bytes, and any seq and epoch.
+        let sealed = mutate(&mut r, &hx(&u["sealed"]));
+        let _ = keys::open_update(&chain, &id, &dxk, r.next() % 6, &sealed, r.next() % 4);
+    }
+}
+
+#[test]
+fn labels_never_panic() {
+    use koda_core::label;
+    let v = vectors("labels.json");
+    let acct = Acct {
+        id: hx(&v["account_id"]).try_into().unwrap(),
+        ark: hx(&v["ark"]).try_into().unwrap(),
+    };
+    let device_id: [u8; 16] = hx(&v["device_id"]).try_into().unwrap();
+    let sealed = hx(&v["sealed_label"]);
+    let mut r = Rng(0x6c61_6265);
+    for _ in 0..ROUNDS {
+        let m = mutate(&mut r, &sealed);
+        if label::open(&acct, &device_id, &m).is_ok() {
+            assert!(m == sealed || m.is_empty());
+        }
+    }
+}
+
+#[test]
 fn account_secrets_never_panic() {
     use koda_core::pairing::AccountSecrets;
     let v = vectors("pairing.json");

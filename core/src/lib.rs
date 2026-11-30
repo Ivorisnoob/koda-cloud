@@ -18,6 +18,10 @@
 //!   (data.md).
 //! - [`recovery`]: the recovery key, its words, RSK and RXK, and the
 //!   recovery bundle (recovery.md).
+//! - [`keys`]: key updates, a new epoch's ARK and a removal's new AIK
+//!   sealed to each remaining device (keys.md).
+//! - [`label`]: device names and platforms, sealed in the chain (chain.md,
+//!   "Labels").
 //! - [`pairing`]: the derivations, tags and sealing of the pairing exchange,
 //!   and the exchange itself as one object per device and attempt
 //!   (pairing.md).
@@ -28,6 +32,8 @@ pub mod auth;
 pub mod chain;
 pub mod data;
 mod error;
+pub mod keys;
+pub mod label;
 pub mod pairing;
 pub mod pb;
 mod primitives;

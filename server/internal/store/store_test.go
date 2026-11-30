@@ -90,8 +90,63 @@ func appendLink(t *testing.T, db *DB, acct *chaintest.Account, by *chaintest.Dev
 	if err != nil {
 		return err
 	}
-	_, err = db.AppendLink(context.Background(), acct.ID, by.ID, tok, 2000, chaintest.Bundle(l), verifier(l))
+	_, err = db.AppendLink(context.Background(), acct.ID, by.ID, tok, 2000, chaintest.Bundle(l), keyUpdates(t, db, acct.ID, l), verifier(l))
 	return err
+}
+
+// Key updates are stored with the link that carries them, for exactly the
+// devices active after it, and go when their device is removed.
+func TestKeyUpdatesFollowTheDevices(t *testing.T) {
+	eachDialect(t, func(t *testing.T, db *DB) {
+		ctx := context.Background()
+		acct, first := newAccount(t, db, "key-updates")
+		second := chaintest.NewDevice(t.Name() + "/second/" + ids.New().String())
+		if err := appendLink(t, db, acct, first, acct.Add(second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := appendLink(t, db, acct, first, acct.Rotate()); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range []*chaintest.Device{first, second} {
+			got, err := db.KeyUpdates(ctx, acct.ID, d.ID, 0, 10)
+			if err != nil || len(got) != 1 || got[0].Seq != 2 {
+				t.Fatalf("%s after the rotation: %v, %v", d.Label, got, err)
+			}
+		}
+		// Another account's device id finds nothing here.
+		if got, _ := db.KeyUpdates(ctx, ids.New(), first.ID, 0, 10); len(got) != 0 {
+			t.Fatalf("key updates under another account: %v", got)
+		}
+		if err := appendLink(t, db, acct, first, acct.Remove(second)); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := db.KeyUpdates(ctx, acct.ID, second.ID, 0, 10); len(got) != 0 {
+			t.Fatalf("a removed device kept its key updates: %v", got)
+		}
+		got, err := db.KeyUpdates(ctx, acct.ID, first.ID, 2, 10)
+		if err != nil || len(got) != 1 || got[0].Seq != 3 {
+			t.Fatalf("after the removal: %v, %v", got, err)
+		}
+	})
+}
+
+// keyUpdates returns the key updates a client sends with l: for a removal
+// or rotation, one per device active after it, as the store lists them now.
+func keyUpdates(t *testing.T, db *DB, accountID ids.ID, l *cloudv1.ChainLink) []KeyUpdate {
+	t.Helper()
+	active, err := db.ActiveDevices(context.Background(), accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []KeyUpdate
+	for _, u := range chaintest.KeyUpdates(l, active) {
+		id, err := ids.FromBytes(u.GetDeviceId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, KeyUpdate{DeviceID: id, Sealed: u.GetSealed()})
+	}
+	return out
 }
 
 func newSession(acct *chaintest.Account, d *chaintest.Device, nonce []byte) NewSession {
@@ -222,7 +277,7 @@ func TestRemovalHandsOverAIK(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 2000, []byte("x"), verifier(add)); !errors.Is(err, ErrConflict) {
+		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 2000, []byte("x"), nil, verifier(add)); !errors.Is(err, ErrConflict) {
 			t.Fatalf("bundle with an add: %v", err)
 		}
 		if err := appendLink(t, db, acct, first, add); err != nil {
@@ -283,7 +338,7 @@ func TestConcurrentAppendsOneWins(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, errs[i] = db.AppendLink(context.Background(), acct.ID, first.ID, tok, 2000, nil, verifier(links[i]))
+				_, errs[i] = db.AppendLink(context.Background(), acct.ID, first.ID, tok, 2000, nil, nil, verifier(links[i]))
 			}()
 		}
 		wg.Wait()
@@ -328,11 +383,11 @@ func TestReplayAndCodes(t *testing.T) {
 		if err := db.DeleteSession(ctx, tok); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 2000, nil, verifier(acct.Rotate())); !errors.Is(err, ErrSessionGone) {
+		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 2000, nil, nil, verifier(acct.Rotate())); !errors.Is(err, ErrSessionGone) {
 			t.Fatalf("append after logout: %v", err)
 		}
 		tok, _ = session(t, db, acct, first)
-		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 4000, nil, verifier(acct.Rotate())); !errors.Is(err, ErrSessionGone) {
+		if _, err := db.AppendLink(ctx, acct.ID, first.ID, tok, 4000, nil, nil, verifier(acct.Rotate())); !errors.Is(err, ErrSessionGone) {
 			t.Fatalf("append with expired session: %v", err)
 		}
 
@@ -409,8 +464,8 @@ func TestAccountKeysBackfill(t *testing.T) {
 	acct, _ := newAccount(t, db, "backfill")
 	// Put the database back to version 1, as an older server left it.
 	// Migration 3 replaces its own tables, so it runs again cleanly; the
-	// column migration 4 adds and what migrations 5 and 6 add go too.
-	if err := db.b.q().execMigration(ctx, "DROP TABLE account_keys; ALTER TABLE accounts DROP COLUMN sync_bytes; DROP TABLE snapshot_parts; DROP TABLE snapshot_heads; DROP TABLE recovery_grants; DROP INDEX accounts_recovery_public; DELETE FROM schema_migrations WHERE version >= 2;"); err != nil {
+	// column migration 4 adds and what migrations 5 to 7 add go too.
+	if err := db.b.q().execMigration(ctx, "DROP TABLE key_updates; DROP TABLE account_keys; ALTER TABLE accounts DROP COLUMN sync_bytes; DROP TABLE snapshot_parts; DROP TABLE snapshot_heads; DROP TABLE recovery_grants; DROP INDEX accounts_recovery_public; DELETE FROM schema_migrations WHERE version >= 2;"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

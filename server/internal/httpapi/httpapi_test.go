@@ -249,16 +249,62 @@ func TestFullFlow(t *testing.T) {
 	}
 	want(t, e.call("GET", "/v1/chain?after=18446744073709551615", tok2, nil, &ch), 200, "")
 
-	// The second device removes the first.
-	// It must send the re-sealed recovery bundle with the removal.
+	// Both devices have key updates waiting only once a link that changes
+	// the secrets carries them.
+	var ku cloudv1.GetKeyUpdatesResponse
+	want(t, e.call("GET", "/v1/key-updates", tok1, nil, &ku), 200, "")
+	if len(ku.Updates) != 0 || ku.HasMore {
+		t.Fatalf("key updates before any: %v", &ku)
+	}
+	for _, q := range []string{"?after=", "?after=-1", "?after=01", "?after=1&after=2", "?other=1"} {
+		want(t, e.call("GET", "/v1/key-updates"+q, tok1, nil, nil), 400, apierr.Malformed)
+	}
+
+	// The second device removes the first. It must send the re-sealed
+	// recovery bundle with the removal, and a key update for exactly the
+	// devices that remain, itself included.
 	saved := *acct
 	want(t, e.call("POST", "/v1/chain", tok2, &cloudv1.AppendChainRequest{Link: acct.Remove(first)}, nil), 400, apierr.Malformed)
 	*acct = saved
 	rm := acct.Remove(first)
-	want(t, e.call("POST", "/v1/chain", tok2, &cloudv1.AppendChainRequest{Link: rm, WrappedRecoveryBundle: chaintest.Bundle(rm)}, &ap), 200, "")
+	update := func(d *chaintest.Device, sealed string) *cloudv1.KeyUpdate {
+		return &cloudv1.KeyUpdate{DeviceId: d.ID.Bytes(), Sealed: []byte(sealed)}
+	}
+	for name, updates := range map[string][]*cloudv1.KeyUpdate{
+		"none":            nil,
+		"for the removed": {update(first, "a")},
+		"also removed":    {update(second, "a"), update(first, "b")},
+		"twice":           {update(second, "a"), update(second, "b")},
+		"empty":           {update(second, "")},
+		"too large":       {update(second, string(make([]byte, maxKeyUpdate+1)))},
+		"unknown device":  {update(chaintest.NewDevice("flow/nobody"), "a")},
+	} {
+		r := e.call("POST", "/v1/chain", tok2, &cloudv1.AppendChainRequest{Link: rm, WrappedRecoveryBundle: chaintest.Bundle(rm), KeyUpdates: updates}, nil)
+		if r.code != 400 {
+			t.Fatalf("key updates %s: status %d", name, r.code)
+		}
+		want(t, r, 400, apierr.Malformed)
+	}
+	sealed := "sealed to the second device"
+	want(t, e.call("POST", "/v1/chain", tok2, &cloudv1.AppendChainRequest{Link: rm, WrappedRecoveryBundle: chaintest.Bundle(rm), KeyUpdates: []*cloudv1.KeyUpdate{update(second, sealed)}}, &ap), 200, "")
 	want(t, e.call("GET", "/v1/account", tok1, nil, nil), 401, apierr.SessionExpired)
 	_, r = e.login(acct, first)
 	want(t, r, 401, apierr.DeviceRemoved)
+
+	// The remaining device fetches its own key update, after any seq below
+	// the removal's.
+	want(t, e.call("GET", "/v1/key-updates", tok2, nil, &ku), 200, "")
+	if len(ku.Updates) != 1 || ku.Updates[0].Seq != 2 || string(ku.Updates[0].Sealed) != sealed || ku.HasMore {
+		t.Fatalf("key updates %v", &ku)
+	}
+	want(t, e.call("GET", "/v1/key-updates?after=1", tok2, nil, &ku), 200, "")
+	if len(ku.Updates) != 1 {
+		t.Fatalf("after=1: %v", &ku)
+	}
+	want(t, e.call("GET", "/v1/key-updates?after=2", tok2, nil, &ku), 200, "")
+	if len(ku.Updates) != 0 {
+		t.Fatalf("after=2: %v", &ku)
+	}
 
 	// Logout.
 	want(t, e.call("POST", "/v1/auth/logout", tok2, nil, nil), 204, "")
@@ -283,10 +329,21 @@ func TestChainAdversarial(t *testing.T) {
 	p.Body = &cloudv1.ChainLinkPayload_RotateEpoch{RotateEpoch: &cloudv1.RotateEpoch{Epoch: 1}}
 	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: acct.Sign(p)}, nil), 409, apierr.ChainConflict)
 
-	// An identical retry succeeds without a second effect.
+	// An identical retry succeeds without a second effect, whatever key
+	// updates it carries.
 	l := acct.Rotate()
+	own := []*cloudv1.KeyUpdate{{DeviceId: first.ID.Bytes(), Sealed: []byte("k")}}
+	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: l, WrappedRecoveryBundle: chaintest.Bundle(l), KeyUpdates: own}, nil), 200, "")
 	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: l, WrappedRecoveryBundle: chaintest.Bundle(l)}, nil), 200, "")
-	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: l, WrappedRecoveryBundle: chaintest.Bundle(l)}, nil), 200, "")
+	var ku cloudv1.GetKeyUpdatesResponse
+	want(t, e.call("GET", "/v1/key-updates", tok, nil, &ku), 200, "")
+	if len(ku.Updates) != 1 {
+		t.Fatalf("retry stored key updates again: %v", &ku)
+	}
+	// Key updates travel only with a link that changes the secrets.
+	saved0 := *acct
+	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: acct.Add(chaintest.NewDevice("adv/ku")), KeyUpdates: own}, nil), 400, apierr.Malformed)
+	*acct = saved0
 	var info cloudv1.AccountInfo
 	e.call("GET", "/v1/account", tok, nil, &info)
 	if info.Epoch != 1 || info.HeadSeq != 1 {

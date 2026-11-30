@@ -1,6 +1,6 @@
 # v1 collections (draft)
 
-What an op's `change` holds and how it merges, for the collections that sync so far (data.md leaves `change` opaque). **Draft**: this is what Koda for iPhone and Mac sends today, written down so the other apps can match it. It changes only by adding fields until the owner fixes it, and is replaced by protocol.md section 4's types where they differ (below).
+What an op's `change` holds and how it merges, for the collections that sync so far, and what a snapshot's body holds (data.md leaves both opaque). **Draft**: `likes` and `playlists` are what Koda for iPhone and Mac sends today, written down so the other apps can match it; `history` and the snapshot body are written from protocol.md section 4 before any app sends them. It changes only by adding fields until the owner fixes it, and is replaced by protocol.md section 4's types where they differ (below).
 
 ## Encoding
 
@@ -15,7 +15,7 @@ Every change is one UTF-8 JSON object:
 
 ## Merge
 
-Each key is a **last-writer-wins register**. A device keeps, for every key, the clock of the newest change it has applied or written, `(hlc_ms, hlc_count, device_id)` from the op (data.md, "The clock"), ordered as data.md orders ops. A change applies only when it is newer than that; an older one is dropped, a removal included. The clock is kept after a removal, so a stale add delivered late cannot bring an item back.
+In `likes` and `playlists` each key is a **last-writer-wins register**. A device keeps, for every key, the clock of the newest change it has applied or written, `(hlc_ms, hlc_count, device_id)` from the op (data.md, "The clock"), ordered as data.md orders ops. A change applies only when it is newer than that; an older one is dropped, a removal included. The clock is kept after a removal, so a stale add delivered late cannot bring an item back.
 
 A device turns its own local edits into changes by comparing its library with what it last synced (written or applied), so edits made offline or by any path are sent, and what arrived from others is not sent back. Two devices joining an account each send everything they hold: their libraries meet as the union.
 
@@ -36,6 +36,50 @@ The listener's own playlists. Key: the playlist's UUID in its canonical text for
 
 This is a whole-playlist register, simpler than protocol.md's per-field registers and Fugue song list: two devices editing one playlist's songs at once keep only the later edit. Replacing it with the per-field merge is a known gap.
 
+## `history`
+
+Every play of a song, as protocol.md section 4 says: a **grow-only map keyed by play id**, where a play's `heard_ms` merges as the maximum, and clearing is a tombstone over a range of time. Not a last-writer-wins register: a play once added is never removed by an older or newer add, only hidden by a clear.
+
+### Keys and items
+
+| Key | Item |
+|---|---|
+| `play:<song id>:<at>` | one play: `song` (a song as in `likes`), `at` (milliseconds since the Unix epoch, UTC, when it started), `heard_ms`? (how long it was actually heard) |
+| `clear:<from>:<to>` | a clear: `from` and `to` (milliseconds, inclusive) |
+| `clear:<from>:<to>:<song id>` | a clear of one song's plays: `from`, `to`, `song` (its video id) |
+
+`<at>`, `<from>` and `<to>` are decimal, without sign or leading zeros. A play's id is the song's video id and the time the play started, to the millisecond: what Koda for Android's backup identifies a play by (`songId`, `timestamp`; it already counts two plays of one song within ten seconds as one), and what every app can compute from a play it has, so a backup imported on two devices gives one play, not two. An app whose own plays carry another id (Koda for iPhone and Mac's `PlayEvent.id`) keys them by song and start time all the same.
+
+`v` is never `null` in `history`: removing is a clear. An item whose `at`, `from`, `to` or song differs from its key, or a clear with `from` after `to`, is left alone, as an item a receiver cannot read.
+
+### Merge
+
+A device keeps, for each play key, the item and the clock of the newest change it has applied to it, and the set of clears.
+
+- A play change applies always. Its `heard_ms` becomes the larger of the kept one and the change's (one that has none counts as 0). Its `song` becomes the change's when the change is newer than the kept clock (data.md, "The clock"), so every device shows one title for a play whatever order the changes came in; the kept clock moves to the newer.
+- A clear change adds the clear. Clears are never removed.
+- A play is shown when no clear covers it: a clear of all songs covers it when `from <= at <= to`, a clear of one song when it is also that song's.
+
+Both sets only grow and the rules above take the maximum, so any order of the same changes gives the same plays, hidden and shown alike. A play written after a clear, inside its range, stays hidden: a clear is of a range of time, not of what one device had seen.
+
+Removing one play is a clear of that song from its `at` to its `at`; removing every play of a song is a clear of that song from 0 to the current time; clearing history is a clear from 0 to the current time. A device that keeps no plays older than some date writes nothing: plays it drops are still in the account.
+
+## Snapshots
+
+A snapshot's `body` (data.md, "Snapshots") is the collection's state, in one form for every collection: each key's newest change with its clock, so that restoring a snapshot is applying changes, whatever the merge.
+
+```json
+{"items": [{"k": "<key>", "v": <item> | null, "c": [<hlc_ms>, <hlc_count>, "<device id, hex>"]}, ...]}
+```
+
+- One item per key the writer has applied or written: `v` as the collection's merge leaves it (for `history`, `heard_ms` the largest seen), and `c` the clock of the newest change to that key. A removed key keeps its item with `v` null, so the removal survives the snapshot.
+- Items are in key order (by UTF-8 bytes), each key once.
+- A restoring device applies each item as a change of `c`'s clock, then the ops after the snapshot's heads. Applying a snapshot to state that already holds some of the changes is the same as applying those changes again: nothing.
+
+The heads of a snapshot are the last op of each feed of the collection its writer had applied, its own included, so the writer pushes its own waiting ops of the collection before it writes one.
+
+A device writes a snapshot of a collection after about 1,000 ops of it (applied or written) or a week since its first op after the last one, whichever is first (protocol.md section 4). A new device restores the current snapshot of each collection before it pulls.
+
 ## Not yet
 
-`history`, `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `youtube_accounts`, `settings`, and snapshots of any collection (until then, a new device reads every op from the start of the log, and the server keeps every op).
+`subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `youtube_accounts`, `settings`.

@@ -242,6 +242,31 @@ func Bundle(l *cloudv1.ChainLink) []byte {
 	return nil
 }
 
+// KeyUpdates returns the key updates a client would send with l, given the
+// devices active before it: for a removal or rotation, one placeholder per
+// device active after it (the server never opens them, spec/v1/keys.md);
+// none for any other link.
+func KeyUpdates(l *cloudv1.ChainLink, active []ids.ID) []*cloudv1.KeyUpdate {
+	var p cloudv1.ChainLinkPayload
+	if err := proto.Unmarshal(l.GetSignedPayload(), &p); err != nil {
+		return nil
+	}
+	if p.GetRemoveDevice() == nil && p.GetRotateEpoch() == nil {
+		return nil
+	}
+	var out []*cloudv1.KeyUpdate
+	for _, id := range active {
+		if rd := p.GetRemoveDevice(); rd != nil && string(rd.GetDeviceId()) == string(id[:]) {
+			continue
+		}
+		out = append(out, &cloudv1.KeyUpdate{
+			DeviceId: id.Bytes(),
+			Sealed:   []byte(fmt.Sprintf("key update for seq %d, device %s", p.GetSeq(), id)),
+		})
+	}
+	return out
+}
+
 // HeadState returns the server-side head for this account.
 func (a *Account) HeadState() chain.Head {
 	return chain.Head{AccountID: a.ID, Seq: a.Seq, Hash: a.Head, AIK: a.AIKPublic(), Epoch: a.Epoch}

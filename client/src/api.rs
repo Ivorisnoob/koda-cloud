@@ -19,6 +19,7 @@ use x25519_dalek::StaticSecret;
 
 use crate::account::{self, Account, copy_secrets};
 use crate::codec::{array, b32, b64, b64url, hex, read, unb64, unhex};
+use crate::recover::Recovering;
 
 enum Pair {
     New {
@@ -41,6 +42,7 @@ struct Registry {
     next: u64,
     accounts: HashMap<u64, Account>,
     pairs: HashMap<u64, Pair>,
+    recoveries: HashMap<u64, Recovering>,
 }
 
 impl Registry {
@@ -109,6 +111,12 @@ fn acct<'a>(reg: &'a mut Registry, p: &Value) -> Result<&'a mut Account> {
         .ok_or(Error::Malformed("no such account handle"))
 }
 
+fn recovering<'a>(reg: &'a mut Registry, p: &Value) -> Result<&'a mut Recovering> {
+    reg.recoveries
+        .get_mut(&n(p, "recovery")?)
+        .ok_or(Error::Malformed("no such recovery"))
+}
+
 fn output(o: Output, link: &mut Option<Link>) -> Value {
     match o {
         Output::Post { seq, body } => json!({"type": "post", "seq": seq, "body": b64(&body)}),
@@ -143,7 +151,13 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
 
         // --- Accounts
         "account.create" => {
-            let c = Account::create(s(p, "origin")?, ms(p)?)?;
+            // This device's name and platform, sealed into its genesis
+            // entry, when given.
+            let label = p["name"].as_str().map(|name| koda_core::label::Label {
+                name: name.to_owned(),
+                platform: p["platform"].as_str().unwrap_or("").to_owned(),
+            });
+            let c = Account::create_named(s(p, "origin")?, label.as_ref(), ms(p)?)?;
             let id = reg.id();
             let words = c.words.to_string();
             reg.accounts.insert(id, c.account);
@@ -175,7 +189,137 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
                 "epoch": chain.map(|c| c.epoch()),
                 "pending": a.pending_count(),
                 "devices": a.devices(),
+                "keys": a.key_state(),
             }))
+        }
+        "account.key_updates_after" => Ok(json!({"after": acct(reg, p)?.key_updates_after()})),
+        "account.key_updates_page" => {
+            let a = acct(reg, p)?;
+            let more = a.take_key_updates_page(&bytes(p, "body")?)?;
+            Ok(json!({"has_more": more}))
+        }
+        "account.apply_key_updates" => Ok(json!({"keys": acct(reg, p)?.apply_key_updates()?})),
+        "account.remove_device" => {
+            let device: [u8; 16] = array(&unhex(s(p, "device_id")?)?, "device id")?;
+            let now = ms(p)?;
+            Ok(json!({"body": b64(&acct(reg, p)?.remove_device_body(&device, now)?)}))
+        }
+        "account.rename" => {
+            let device: [u8; 16] = array(&unhex(s(p, "device_id")?)?, "device id")?;
+            let now = ms(p)?;
+            let platform = p["platform"].as_str().unwrap_or("").to_owned();
+            let body = acct(reg, p)?.rename_body(&device, s(p, "name")?, &platform, now)?;
+            Ok(json!({ "body": b64(&body) }))
+        }
+        "account.rotate_epoch" => {
+            let now = ms(p)?;
+            Ok(json!({"body": b64(&acct(reg, p)?.rotate_epoch_body(now)?)}))
+        }
+        "account.chain_written" => {
+            acct(reg, p)?.chain_written()?;
+            Ok(json!({}))
+        }
+        "account.chain_refused" => {
+            acct(reg, p)?.chain_refused();
+            Ok(json!({}))
+        }
+        "account.push_stale" => Ok(json!({"rewritten": acct(reg, p)?.push_stale()?})),
+
+        // --- Replacing the recovery key, deleting the account
+        "account.replace_recovery" => {
+            let (words, body) = acct(reg, p)?.replace_recovery_body()?;
+            Ok(json!({"words": words.as_str(), "body": b64(&body)}))
+        }
+        "account.recovery_replaced" => {
+            acct(reg, p)?.recovery_replaced()?;
+            Ok(json!({}))
+        }
+        "account.delete" => {
+            let body = acct(reg, p)?.delete_body(&bytes(p, "challenge")?)?;
+            Ok(json!({ "body": b64(&body) }))
+        }
+
+        // --- Recovering an account from its words
+        "recovery.start" => {
+            let r = Recovering::start(s(p, "origin")?, s(p, "words")?)?;
+            let id = reg.id();
+            reg.recoveries.insert(id, r);
+            Ok(json!({ "recovery": id }))
+        }
+        "recovery.challenge" => Ok(json!({"body": b64(&recovering(reg, p)?.challenge_body())})),
+        "recovery.bundle" => {
+            let body = recovering(reg, p)?.bundle_body(&bytes(p, "challenge")?)?;
+            Ok(json!({ "body": b64(&body) }))
+        }
+        "recovery.take_bundle" => {
+            let token = recovering(reg, p)?.take_bundle(&bytes(p, "body")?)?;
+            Ok(json!({ "token": token }))
+        }
+        "recovery.chain_after" => Ok(json!({"after": recovering(reg, p)?.chain_after()})),
+        "recovery.chain_page" => {
+            let more = recovering(reg, p)?.take_chain_page(&bytes(p, "body")?)?;
+            Ok(json!({ "has_more": more }))
+        }
+        "recovery.add_device" => {
+            let now = ms(p)?;
+            let label = p["name"].as_str().map(|name| koda_core::label::Label {
+                name: name.to_owned(),
+                platform: p["platform"].as_str().unwrap_or("").to_owned(),
+            });
+            let body = recovering(reg, p)?.add_device_body(label.as_ref(), now)?;
+            Ok(json!({ "body": b64(&body) }))
+        }
+        "recovery.done" => {
+            let r = reg
+                .recoveries
+                .remove(&n(p, "recovery")?)
+                .ok_or(Error::Malformed("no such recovery"))?;
+            let a = r.into_account()?;
+            let id = reg.id();
+            reg.accounts.insert(id, a);
+            Ok(json!({ "account": id }))
+        }
+        "recovery.close" => {
+            reg.recoveries.remove(&n(p, "recovery")?);
+            Ok(json!({}))
+        }
+
+        // --- Snapshots
+        "account.snapshot_due" => {
+            let now = ms(p)?;
+            Ok(json!({"collections": acct(reg, p)?.snapshot_due(now)}))
+        }
+        "account.snapshot" => {
+            let now = ms(p)?;
+            let a = acct(reg, p)?;
+            let body = a.snapshot_body(s(p, "collection")?, &bytes(p, "body")?, now)?;
+            Ok(json!({"body": b64(&body), "parts": a.snapshot_parts()}))
+        }
+        "account.snapshot_part" => {
+            let part = u32::try_from(n(p, "n")?).map_err(|_| Error::Malformed("part"))?;
+            Ok(json!({"body": b64(&acct(reg, p)?.snapshot_part(part)?)}))
+        }
+        "account.snapshot_uploaded" => {
+            acct(reg, p)?.snapshot_uploaded();
+            Ok(json!({}))
+        }
+        "account.snapshot_pick" => {
+            let list = bytes(p, "body")?;
+            Ok(
+                match acct(reg, p)?.snapshot_pick(&list, s(p, "collection")?)? {
+                    Some((id, parts)) => json!({"snapshot_id": b32(&id), "parts": parts}),
+                    None => json!({"snapshot_id": null, "parts": 0}),
+                },
+            )
+        }
+        "account.snapshot_take_part" => {
+            let part = u32::try_from(n(p, "n")?).map_err(|_| Error::Malformed("part"))?;
+            acct(reg, p)?.snapshot_take_part(part, &bytes(p, "body")?)?;
+            Ok(json!({}))
+        }
+        "account.snapshot_restore" => {
+            let (collection, body) = acct(reg, p)?.snapshot_restore()?;
+            Ok(json!({"collection": collection, "body": b64(&body)}))
         }
         "account.challenge" => Ok(json!({"body": b64(&acct(reg, p)?.challenge_body())})),
         "account.session" => {
@@ -423,8 +567,10 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
                 .get_mut(&handle)
                 .ok_or(Error::Malformed("no such account handle"))?;
             let chain = a.chain().ok_or(Error::Malformed("no chain"))?.clone();
+            let updates = a.fetched_key_updates().to_vec();
+            let dxk = StaticSecret::from(a.dxk().to_bytes());
             let mut shown = Vec::new();
-            for o in m.chain_fetched(&chain, now)? {
+            for o in m.chain_fetched(&chain, &dxk, &updates, now)? {
                 if let Output::Install(secrets) = o {
                     a.install(secrets);
                     shown.push(json!({"type": "install"}));

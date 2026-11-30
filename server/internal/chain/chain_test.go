@@ -3,6 +3,8 @@ package chain_test
 import (
 	"context"
 	"crypto/ed25519"
+	"fmt"
+	"math"
 	"testing"
 
 	"github.com/Ivorisnoob/koda-cloud/server/internal/apierr"
@@ -298,6 +300,17 @@ func TestDeviceLimit(t *testing.T) {
 	if _, err := h.append(h.acct.Add(chaintest.NewDevice("limit/3")), 3); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// No plan or recovery grant takes an account past MaxActiveDevices, so a
+// removal's key updates always fit one request (spec/v1/keys.md).
+func TestActiveDeviceCap(t *testing.T) {
+	h, _ := newHarness(t, "cap")
+	for i := len(h.led.devices); i < chain.MaxActiveDevices; i++ {
+		h.led.devices[chaintest.ID(fmt.Sprintf("cap/filler/%d", i))] = memDevice{account: h.acct.ID, active: true}
+	}
+	_, err := h.append(h.acct.Add(chaintest.NewDevice("cap/one-too-many")), math.MaxInt32)
+	wantCode(t, err, apierr.LimitReached)
 }
 
 func TestDSKReuseAcrossAccounts(t *testing.T) {

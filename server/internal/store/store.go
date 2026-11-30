@@ -235,6 +235,10 @@ type queries interface {
 	deleteRecoveryGrant(ctx context.Context, tokenHash []byte) (int64, error)
 	deleteExpiredRecoveryGrants(ctx context.Context, nowMs int64) (int64, error)
 	deleteAccount(ctx context.Context, accountID []byte) (int64, error)
+
+	insertKeyUpdate(ctx context.Context, accountID []byte, seq int64, deviceID, sealed []byte) error
+	listKeyUpdates(ctx context.Context, accountID, deviceID []byte, afterSeq int64, maxRows int32) ([]keyUpdateRow, error)
+	deleteDeviceKeyUpdates(ctx context.Context, accountID, deviceID []byte) error
 }
 
 // rollbackTimeout bounds the rollback of a failed or panicking transaction,
@@ -444,8 +448,10 @@ type VerifyFunc func(ctx context.Context, head chain.Head, plan string, led chai
 // recoveryBundle, when not empty, replaces the account's wrapped recovery
 // bundle in the same transaction. Only a link that changes the secrets the
 // bundle holds (chain.ChangesSecrets) may carry one; verify enforces which
-// links must.
-func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessionHash []byte, nowMs int64, recoveryBundle []byte, verify VerifyFunc) (*chain.Result, error) {
+// links must. keyUpdates are stored with such a link and must name exactly
+// the devices active after it (ErrKeyUpdates); any other link takes none.
+// A retry of a stored link ignores both.
+func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessionHash []byte, nowMs int64, recoveryBundle []byte, keyUpdates []KeyUpdate, verify VerifyFunc) (*chain.Result, error) {
 	var res *chain.Result
 	err := d.b.writeTx(ctx, func(q queries) error {
 		ar, err := q.getAccount(ctx, accountID[:], true)
@@ -467,7 +473,7 @@ func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessio
 		if res.Duplicate {
 			return nil
 		}
-		return d.storeLink(ctx, q, accountID, acct, res.Link, nowMs, recoveryBundle)
+		return d.storeLink(ctx, q, accountID, acct, res.Link, nowMs, recoveryBundle, keyUpdates)
 	})
 	if err != nil {
 		return nil, err
@@ -481,8 +487,9 @@ func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessio
 //
 // recoveryBundle, when not empty, replaces the account's wrapped recovery
 // bundle. Only a link that changes the secrets the bundle holds
-// (chain.ChangesSecrets) may carry one.
-func (d *DB) storeLink(ctx context.Context, q queries, accountID ids.ID, acct Account, l *chain.Link, nowMs int64, recoveryBundle []byte) error {
+// (chain.ChangesSecrets) may carry one, and such a link stores its key
+// updates, which must name exactly the devices active after it.
+func (d *DB) storeLink(ctx context.Context, q queries, accountID ids.ID, acct Account, l *chain.Link, nowMs int64, recoveryBundle []byte, keyUpdates []KeyUpdate) error {
 	seq, err := toInt64(l.Seq)
 	if err != nil {
 		return err
@@ -492,6 +499,11 @@ func (d *DB) storeLink(ctx context.Context, q queries, accountID ids.ID, acct Ac
 		return ErrConflict
 	}
 	if err != nil {
+		return err
+	}
+	// Before the removal below, so the devices active now are the ones
+	// the updates are checked against.
+	if err := storeKeyUpdates(ctx, q, accountID, l, seq, keyUpdates); err != nil {
 		return err
 	}
 	switch l.Kind {
@@ -512,6 +524,10 @@ func (d *DB) storeLink(ctx context.Context, q queries, accountID ids.ID, acct Ac
 			return ErrConflict
 		}
 		if err := q.deleteDeviceSessions(ctx, l.TargetDevice[:]); err != nil {
+			return err
+		}
+		// A removed device fetches nothing more; its updates go with it.
+		if err := q.deleteDeviceKeyUpdates(ctx, accountID[:], l.TargetDevice[:]); err != nil {
 			return err
 		}
 		// Every link after this one is signed by the new AIK. The

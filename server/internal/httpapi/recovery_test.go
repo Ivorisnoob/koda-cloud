@@ -64,7 +64,8 @@ func TestRecoveryFlow(t *testing.T) {
 	want(t, r, 200, "")
 	want(t, e.call("POST", "/v1/sync/push", tok, ops("likes", 1, "x"), nil), 403, apierr.LimitReached)
 	rm := acct.Remove(lost)
-	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: rm, WrappedRecoveryBundle: chaintest.Bundle(rm)}, nil), 200, "")
+	kept := []*cloudv1.KeyUpdate{{DeviceId: found.ID.Bytes(), Sealed: []byte("k")}}
+	want(t, e.call("POST", "/v1/chain", tok, &cloudv1.AppendChainRequest{Link: rm, WrappedRecoveryBundle: chaintest.Bundle(rm), KeyUpdates: kept}, nil), 200, "")
 	// The removal moved the account to epoch 1.
 	push := &cloudv1.PushRequest{Ops: []*cloudv1.Op{{Collection: "likes", Seq: 1, Epoch: 1, Ciphertext: []byte("x")}}}
 	want(t, e.call("POST", "/v1/sync/push", tok, push, nil), 200, "")

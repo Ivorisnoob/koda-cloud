@@ -27,7 +27,7 @@ Every stored op also gets the account's next **position**, an account-wide count
 - **All or nothing**: a push with any refused op stores none.
 - `heads` lists, for every feed the push named, in the order first named, `{device_id, collection, seq}` after the push.
 
-`sequence_conflict` on a push the device did not retry means another install holds the same device id: the app stops and asks to re-pair (protocol.md section 4). `stale_epoch` means the account has moved to a new epoch (a device was removed or the epoch rotated): the device fetches the new keys, re-encrypts its pending ops under the new epoch and pushes again.
+`sequence_conflict` on a push the device did not retry means another install holds the same device id: the app stops and asks to re-pair (protocol.md section 4). `stale_epoch` means the account has moved to a new epoch (a device was removed or the epoch rotated): the device fetches the new keys, writes its pending ops again under the new epoch and pushes again ([keys.md](keys.md), "After `stale_epoch`").
 
 Pushes are rate limited per account (`account_push`).
 

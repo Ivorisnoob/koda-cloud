@@ -8,6 +8,7 @@
 pub mod account;
 pub mod api;
 pub mod codec;
+pub mod recover;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

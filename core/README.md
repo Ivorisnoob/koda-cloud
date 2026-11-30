@@ -8,7 +8,10 @@ The client side of the Koda Cloud protocol, shared by every Koda app. It follows
 | `sig` | The Ed25519 and X25519 profile and every signing context | signatures.md |
 | `auth` | The server identity and the messages devices sign to the server | auth.md, recovery.md |
 | `chain` | The device chain verified from genesis, and the devices, AIKs and epochs it builds; writing every kind of link, each checked by the verifier before it is returned | chain.md |
-| `data` | Ops and snapshots: plaintext, signatures, envelopes, and the receiving checks | data.md |
+| `data` | Ops and snapshots: plaintext, signatures, envelopes, and the receiving checks; opening a device's own waiting op to write it again under a new epoch | data.md |
+| `recovery` | The recovery key and its 24 words, RSK and RXK, and the recovery bundle sealed and opened | recovery.md |
+| `label` | Device names and platforms: sealed under the epoch's label key, padded to one size, opened and checked | chain.md, "Labels" |
+| `keys` | Key updates: sealing a new epoch's ARK, and a removal's new AIK, to each device active after the link; opening and checking them; taking a device's secrets up to the chain's epoch and AIK | keys.md |
 | `pairing` | The pairing exchange's values: commitment, digits, pairing key, tags, sealed secrets, its messages, and the chain checks on both sides; `NewDevice` and `ExistingDevice` run the exchange step by step and keep its rules | pairing.md |
 
 Not yet here: the merge types of each collection, and the bindings to Kotlin, Swift and C#.

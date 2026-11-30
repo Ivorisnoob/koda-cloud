@@ -29,6 +29,11 @@ const (
 	maxRegistrationCode = 64
 	chainPageLinks      = 500
 	chainPageBytes      = 1 << 20
+	// Key updates (spec/v1/keys.md): one per active device, of which an
+	// account has at most chain.MaxActiveDevices.
+	maxKeyUpdates  = chain.MaxActiveDevices
+	maxKeyUpdate   = 512
+	keyUpdatesPage = 500
 )
 
 func withSession(ctx context.Context, s auth.Session) context.Context {
@@ -216,7 +221,11 @@ func (a *api) appendChain(r *http.Request, body []byte) (proto.Message, int, err
 	if len(bundle) > maxRecoveryBundle {
 		return nil, 0, apierr.New(apierr.Malformed, "recovery bundle size")
 	}
-	res, err := a.DB.AppendLink(r.Context(), s.AccountID, s.DeviceID, s.TokenHash, a.Now().UnixMilli(), bundle,
+	updates, err := keyUpdates(req.GetKeyUpdates())
+	if err != nil {
+		return nil, 0, err
+	}
+	res, err := a.DB.AppendLink(r.Context(), s.AccountID, s.DeviceID, s.TokenHash, a.Now().UnixMilli(), bundle, updates,
 		func(ctx context.Context, head chain.Head, plan string, led chain.Ledger) (*chain.Result, error) {
 			_, p := a.Plans.For(plan)
 			res, err := chain.VerifyAppend(ctx, head, req.GetLink(), p.Devices, led)
@@ -239,10 +248,64 @@ func (a *api) appendChain(r *http.Request, body []byte) (proto.Message, int, err
 		return nil, 0, apierr.New(apierr.ChainConflict, "race")
 	case errors.Is(err, store.ErrSessionGone):
 		return nil, 0, apierr.New(apierr.SessionExpired, "session ended while queued")
+	case errors.Is(err, store.ErrKeyUpdates):
+		return nil, 0, apierr.New(apierr.Malformed, "key updates")
 	case err != nil:
 		return nil, 0, err
 	}
 	return &cloudv1.AppendChainResponse{HeadSeq: res.Link.Seq, HeadHash: res.Link.Hash[:]}, http.StatusOK, nil
+}
+
+// keyUpdates checks the sizes and count of a request's key updates
+// (spec/v1/keys.md, "Appending"). Which devices they must name is checked
+// under the account's lock, with the link.
+func keyUpdates(in []*cloudv1.KeyUpdate) ([]store.KeyUpdate, error) {
+	if len(in) > maxKeyUpdates {
+		return nil, apierr.New(apierr.Malformed, "key updates count")
+	}
+	out := make([]store.KeyUpdate, 0, len(in))
+	for _, u := range in {
+		id, err := ids.FromBytes(u.GetDeviceId())
+		if err != nil {
+			return nil, apierr.New(apierr.Malformed, "key update device id")
+		}
+		if n := len(u.GetSealed()); n < 1 || n > maxKeyUpdate {
+			return nil, apierr.New(apierr.Malformed, "key update size")
+		}
+		out = append(out, store.KeyUpdate{DeviceID: id, Sealed: u.GetSealed()})
+	}
+	return out, nil
+}
+
+// GET /v1/key-updates?after=<seq>
+func (a *api) getKeyUpdates(r *http.Request, _ []byte) (proto.Message, int, error) {
+	s := sessionOf(r.Context())
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, 0, apierr.New(apierr.Malformed, "query")
+	}
+	if len(q) > 1 || (len(q) == 1 && len(q["after"]) != 1) {
+		return nil, 0, apierr.New(apierr.Malformed, "query")
+	}
+	after := uint64(0)
+	if v, ok := q["after"]; ok {
+		if after, ok = parseSeq(v[0]); !ok {
+			return nil, 0, apierr.New(apierr.Malformed, "after")
+		}
+	}
+	got, err := a.DB.KeyUpdates(r.Context(), s.AccountID, s.DeviceID, after, keyUpdatesPage+1)
+	if err != nil {
+		return nil, 0, err
+	}
+	resp := &cloudv1.GetKeyUpdatesResponse{}
+	for i, u := range got {
+		if i == keyUpdatesPage {
+			resp.HasMore = true
+			break
+		}
+		resp.Updates = append(resp.Updates, &cloudv1.StoredKeyUpdate{Seq: u.Seq, Sealed: u.Sealed})
+	}
+	return resp, http.StatusOK, nil
 }
 
 // POST /v1/auth/challenge

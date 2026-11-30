@@ -651,3 +651,247 @@ fn chain_writing_reproduces_the_vectors() {
     keep(&mut chain, l, 5);
     assert_eq!(chain.head_seq() as usize, valid.len() - 1);
 }
+
+#[test]
+fn key_updates() {
+    use koda_core::keys::{self, Applied};
+    use koda_core::pairing::AccountSecrets;
+    use zeroize::Zeroizing;
+
+    let v = vectors("keys.json");
+    let account_id = a16(&v["account_id"]);
+    let links: Vec<(Vec<u8>, Vec<u8>)> = v["chain"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (hx(&l["signed_payload"]), hx(&l["signature"])))
+        .collect();
+    let chain = Chain::verify(&account_id, links.iter().map(|(p, s)| (&p[..], &s[..]))).unwrap();
+    for (l, want) in chain.links().iter().zip(v["chain"].as_array().unwrap()) {
+        assert_eq!(l.hash.to_vec(), hx(&want["link_hash"]));
+    }
+    let arks: Vec<[u8; 32]> = v["arks"].as_array().unwrap().iter().map(a32).collect();
+    let aiks: Vec<ed25519_dalek::SigningKey> = v["aiks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| sig::signing_key(&a32(&a["seed"])))
+        .collect();
+    let device = |name: &str| {
+        let d = &v["devices"][name];
+        (a16(&d["device_id"]), StaticSecret::from(a32(&d["dxk_private"])))
+    };
+
+    // Every stored update opens for its recipient, holding the epochs
+    // before it, and carries that epoch's ARK and, for the removal, the new
+    // AIK; its signature is the AIK in force after the link's.
+    for u in v["updates"].as_array().unwrap() {
+        let (id, dxk) = device(u["recipient"].as_str().unwrap());
+        let seq = u["seq"].as_u64().unwrap();
+        let epoch = u["epoch"].as_u64().unwrap();
+        let got = keys::open_update(&chain, &id, &dxk, seq, &hx(&u["sealed"]), epoch - 1).unwrap();
+        assert_eq!((got.seq, got.epoch), (seq, epoch));
+        assert_eq!(*got.ark, arks[epoch as usize]);
+        assert_eq!(got.aik_seed.map(|s| *s), (seq == 4).then(|| aiks[1].to_bytes()));
+        let signer = sig::ed25519_public(&chain.aik_after(seq).unwrap()).unwrap();
+        sig::verify(
+            &signer,
+            sig::contexts::KEY_UPDATE,
+            &hx(&u["contents"]),
+            &hx(&u["signature"]),
+        )
+        .unwrap();
+    }
+
+    // Every reject is refused at its step.
+    for r in v["rejects"].as_array().unwrap() {
+        let (id, dxk) = device(r["recipient"].as_str().unwrap());
+        let seq = r["seq"].as_u64().unwrap();
+        let newest = data::ChainView::epoch_at(&chain, seq - 1).unwrap();
+        let step = r["step"].as_u64().unwrap() as u8;
+        match keys::open_update(&chain, &id, &dxk, seq, &hx(&r["sealed"]), newest) {
+            Err(Error::Refused { step: s, .. }) if s == step => {}
+            other => panic!("{}: {other:?}, want step {step}", r["name"]),
+        }
+    }
+
+    // The new device, holding the secrets pairing gave it, takes both of
+    // its updates and ends at the chain's epoch and AIK.
+    let (id, dxk) = device("new");
+    let mut secrets = AccountSecrets {
+        account_id,
+        aik_seed: Zeroizing::new(aiks[0].to_bytes()),
+        axk_private: Zeroizing::new([1; 32]),
+        epochs: vec![Zeroizing::new(arks[0])],
+        rxk_public: x25519_dalek::PublicKey::from(&StaticSecret::from([2; 32])).to_bytes(),
+        rsk_public: aiks[0].verifying_key().to_bytes(),
+    };
+    let mine: Vec<(u64, Vec<u8>)> = v["updates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|u| u["recipient"] == "new")
+        .map(|u| (u["seq"].as_u64().unwrap(), hx(&u["sealed"])))
+        .collect();
+    assert_eq!(
+        keys::apply_updates(&mut secrets, &chain, &id, &dxk, &mine[..1]).unwrap(),
+        Applied::Missing(4)
+    );
+    assert_eq!(
+        keys::apply_updates(&mut secrets, &chain, &id, &dxk, &mine).unwrap(),
+        Applied::Current
+    );
+    assert_eq!(secrets.aik_public(), aiks[1].verifying_key().to_bytes());
+    assert_eq!(secrets.epochs.iter().map(|k| **k).collect::<Vec<_>>(), arks);
+
+    // This crate's own sealing, of the rotation at seq 2, opens for both
+    // devices active after it.
+    let before = Chain::verify(&account_id, links[..2].iter().map(|(p, s)| (&p[..], &s[..]))).unwrap();
+    let sealed = keys::seal_updates(&before, chain.link(2).unwrap(), &arks[1], &aiks[0]).unwrap();
+    assert_eq!(sealed.len(), 2);
+    for s in sealed {
+        let name = if s.device_id == device("existing").0 {
+            "existing"
+        } else {
+            "new"
+        };
+        let (id, dxk) = device(name);
+        let got = keys::open_update(&chain, &id, &dxk, 2, &s.sealed, 0).unwrap();
+        assert_eq!(*got.ark, arks[1]);
+    }
+}
+
+#[test]
+fn device_labels() {
+    use koda_core::label::{self, Label};
+
+    struct One([u8; 16], [u8; 32]);
+    impl Keys for One {
+        fn account_id(&self) -> &[u8; 16] {
+            &self.0
+        }
+        fn ark(&self, epoch: u64) -> Option<&[u8; 32]> {
+            (epoch == 0).then_some(&self.1)
+        }
+    }
+
+    let v = vectors("labels.json");
+    let account_id = a16(&v["account_id"]);
+    let device_id = a16(&v["device_id"]);
+    let ark = a32(&v["ark"]);
+    assert_eq!(label::label_key(&ark, &account_id, 0).to_vec(), hx(&v["label_key"]));
+    let want = Label {
+        name: v["name"].as_str().unwrap().to_owned(),
+        platform: v["platform"].as_str().unwrap().to_owned(),
+    };
+    let sealed = label::seal_with(
+        &ark,
+        &account_id,
+        0,
+        &device_id,
+        &want,
+        &hx(&v["nonce"]).try_into().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sealed, hx(&v["sealed_label"]));
+    let keys = One(account_id, ark);
+    assert_eq!(label::open(&keys, &device_id, &sealed).unwrap(), Some(want.clone()));
+    assert_eq!(label::open(&keys, &device_id, &[]).unwrap(), None);
+    for r in v["rejects"].as_array().unwrap() {
+        assert!(
+            label::open(&keys, &device_id, &hx(&r["sealed_label"])).is_err(),
+            "{}",
+            r["name"]
+        );
+    }
+    // Fresh sealing opens, and is one size whatever the name.
+    let short = label::seal(
+        &ark,
+        &account_id,
+        0,
+        &device_id,
+        &Label {
+            name: "a".into(),
+            platform: String::new(),
+        },
+    )
+    .unwrap();
+    let long = label::seal(
+        &ark,
+        &account_id,
+        0,
+        &device_id,
+        &Label {
+            name: "x".repeat(64),
+            platform: "windows".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!((short.len(), long.len()), (label::SEALED, label::SEALED));
+    assert_eq!(label::open(&keys, &device_id, &long).unwrap().unwrap().name.len(), 64);
+    assert!(
+        label::seal(
+            &ark,
+            &account_id,
+            0,
+            &device_id,
+            &Label {
+                name: "x".repeat(65),
+                platform: String::new()
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn recovery_words_keys_and_bundle() {
+    use koda_core::recovery::{self, RecoveryKey};
+
+    let v = vectors("recovery.json");
+    for w in v["words"].as_array().unwrap() {
+        let rk = RecoveryKey::from_bytes(a32(&w["recovery_key"]));
+        assert_eq!(rk.words().as_str(), w["words"].as_str().unwrap());
+        let back = RecoveryKey::from_words(w["words"].as_str().unwrap()).unwrap();
+        assert_eq!(back.signing_key().to_bytes(), a32(&w["rsk_seed"]));
+        assert_eq!(rk.signing_key().verifying_key().to_bytes(), a32(&w["rsk_public"]));
+        assert_eq!(rk.sealing_key().to_bytes(), a32(&w["rxk_private"]));
+        assert_eq!(recovery::x25519_public(&rk.sealing_key()), a32(&w["rxk_public"]));
+    }
+    for b in v["bad_words"].as_array().unwrap() {
+        assert!(
+            RecoveryKey::from_words(b["words"].as_str().unwrap()).is_err(),
+            "{}",
+            b["name"]
+        );
+    }
+
+    let account_id = a16(&v["account_id"]);
+    let links: Vec<(Vec<u8>, Vec<u8>)> = v["chain"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (hx(&l["signed_payload"]), hx(&l["signature"])))
+        .collect();
+    let chain = Chain::verify(&account_id, links.iter().map(|(p, s)| (&p[..], &s[..]))).unwrap();
+    let rk = RecoveryKey::from_words(v["words"][2]["words"].as_str().unwrap()).unwrap();
+    let opened = recovery::open_bundle(&rk.sealing_key(), &account_id, &hx(&v["wrapped_recovery_bundle"])).unwrap();
+    opened.check(&chain).unwrap();
+    assert_eq!(opened.secrets.encode().as_slice(), hx(&v["account_secrets"]));
+    assert_eq!((opened.head_seq, opened.head_hash), (1, chain.head_hash()));
+
+    // Each reject fails to open, or is refused against the chain.
+    for r in v["rejects"].as_array().unwrap() {
+        let refused = match recovery::open_bundle(&rk.sealing_key(), &account_id, &hx(&r["wrapped_recovery_bundle"])) {
+            Err(_) => true,
+            Ok(b) => b.check(&chain).is_err(),
+        };
+        assert!(refused, "{}", r["name"]);
+    }
+
+    // This crate's own sealing of the same secrets opens the same.
+    let sealed = recovery::seal_bundle(&chain, &opened.secrets).unwrap();
+    let again = recovery::open_bundle(&rk.sealing_key(), &account_id, &sealed).unwrap();
+    again.check(&chain).unwrap();
+    assert_eq!(again.secrets.encode(), opened.secrets.encode());
+}

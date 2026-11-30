@@ -152,7 +152,7 @@ func (d *DB) AppendLinkByGrant(ctx context.Context, accountID ids.ID, tokenHash 
 		if res.Link.Kind != chain.KindAddDevice {
 			return ErrConflict
 		}
-		if err := d.storeLink(ctx, q, accountID, acct, res.Link, nowMs, nil); err != nil {
+		if err := d.storeLink(ctx, q, accountID, acct, res.Link, nowMs, nil, nil); err != nil {
 			return err
 		}
 		_, err = q.deleteRecoveryGrant(ctx, tokenHash)

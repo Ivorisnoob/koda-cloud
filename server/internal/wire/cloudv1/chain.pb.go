@@ -694,8 +694,15 @@ type AppendChainRequest struct {
 	// the server, which replaces the stored bundle in the same transaction
 	// that stores the link.
 	WrappedRecoveryBundle []byte `protobuf:"bytes,2,opt,name=wrapped_recovery_bundle,json=wrappedRecoveryBundle,proto3" json:"wrapped_recovery_bundle,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// The new epoch's ARK, and for a removal the new AIK, sealed to each
+	// device active after the link, the submitter included
+	// (spec/v1/keys.md). Required, one per such device, when the link is a
+	// remove_device or rotate_epoch; must be empty otherwise. At most 1000.
+	// Opaque to the server, which stores them in the same transaction that
+	// stores the link.
+	KeyUpdates    []*KeyUpdate `protobuf:"bytes,3,rep,name=key_updates,json=keyUpdates,proto3" json:"key_updates,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AppendChainRequest) Reset() {
@@ -742,6 +749,388 @@ func (x *AppendChainRequest) GetWrappedRecoveryBundle() []byte {
 	return nil
 }
 
+func (x *AppendChainRequest) GetKeyUpdates() []*KeyUpdate {
+	if x != nil {
+		return x.KeyUpdates
+	}
+	return nil
+}
+
+// One device's key update, as the submitter sends it.
+type KeyUpdate struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 16 bytes: the recipient.
+	DeviceId []byte `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	// enc (32) || HPKE ciphertext of a SignedKeyUpdate, sealed to the
+	// recipient's DXK. 1 to 512 bytes.
+	Sealed        []byte `protobuf:"bytes,2,opt,name=sealed,proto3" json:"sealed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeyUpdate) Reset() {
+	*x = KeyUpdate{}
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeyUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeyUpdate) ProtoMessage() {}
+
+func (x *KeyUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeyUpdate.ProtoReflect.Descriptor instead.
+func (*KeyUpdate) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_chain_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *KeyUpdate) GetDeviceId() []byte {
+	if x != nil {
+		return x.DeviceId
+	}
+	return nil
+}
+
+func (x *KeyUpdate) GetSealed() []byte {
+	if x != nil {
+		return x.Sealed
+	}
+	return nil
+}
+
+// GET /v1/key-updates?after=<seq>
+type GetKeyUpdatesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The session's device's key updates, ascending by seq, after `after`.
+	Updates []*StoredKeyUpdate `protobuf:"bytes,1,rep,name=updates,proto3" json:"updates,omitempty"`
+	// True when more follow; ask again after the last seq returned.
+	HasMore       bool `protobuf:"varint,2,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetKeyUpdatesResponse) Reset() {
+	*x = GetKeyUpdatesResponse{}
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetKeyUpdatesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetKeyUpdatesResponse) ProtoMessage() {}
+
+func (x *GetKeyUpdatesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetKeyUpdatesResponse.ProtoReflect.Descriptor instead.
+func (*GetKeyUpdatesResponse) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_chain_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *GetKeyUpdatesResponse) GetUpdates() []*StoredKeyUpdate {
+	if x != nil {
+		return x.Updates
+	}
+	return nil
+}
+
+func (x *GetKeyUpdatesResponse) GetHasMore() bool {
+	if x != nil {
+		return x.HasMore
+	}
+	return false
+}
+
+type StoredKeyUpdate struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The seq of the remove_device or rotate_epoch link it goes with.
+	Seq uint64 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	// As KeyUpdate.sealed.
+	Sealed        []byte `protobuf:"bytes,2,opt,name=sealed,proto3" json:"sealed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StoredKeyUpdate) Reset() {
+	*x = StoredKeyUpdate{}
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StoredKeyUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StoredKeyUpdate) ProtoMessage() {}
+
+func (x *StoredKeyUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StoredKeyUpdate.ProtoReflect.Descriptor instead.
+func (*StoredKeyUpdate) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_chain_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *StoredKeyUpdate) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *StoredKeyUpdate) GetSealed() []byte {
+	if x != nil {
+		return x.Sealed
+	}
+	return nil
+}
+
+// What a key update holds, once opened by its recipient. The server never
+// sees these. Strictly decoded (spec/v1/encoding.md).
+type KeyUpdateContents struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 16 bytes.
+	AccountId []byte `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	// The link it goes with: its seq and its 32-byte hash.
+	Seq      uint64 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
+	LinkHash []byte `protobuf:"bytes,3,opt,name=link_hash,json=linkHash,proto3" json:"link_hash,omitempty"`
+	// 16 bytes: the recipient.
+	DeviceId []byte `protobuf:"bytes,4,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	// The link's new epoch and its 32-byte ARK.
+	Epoch uint64 `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Ark   []byte `protobuf:"bytes,6,opt,name=ark,proto3" json:"ark,omitempty"`
+	// A removal's new AIK, as its 32-byte Ed25519 seed; empty for a rotation.
+	AikSeed       []byte `protobuf:"bytes,7,opt,name=aik_seed,json=aikSeed,proto3" json:"aik_seed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeyUpdateContents) Reset() {
+	*x = KeyUpdateContents{}
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeyUpdateContents) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeyUpdateContents) ProtoMessage() {}
+
+func (x *KeyUpdateContents) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeyUpdateContents.ProtoReflect.Descriptor instead.
+func (*KeyUpdateContents) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_chain_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *KeyUpdateContents) GetAccountId() []byte {
+	if x != nil {
+		return x.AccountId
+	}
+	return nil
+}
+
+func (x *KeyUpdateContents) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *KeyUpdateContents) GetLinkHash() []byte {
+	if x != nil {
+		return x.LinkHash
+	}
+	return nil
+}
+
+func (x *KeyUpdateContents) GetDeviceId() []byte {
+	if x != nil {
+		return x.DeviceId
+	}
+	return nil
+}
+
+func (x *KeyUpdateContents) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *KeyUpdateContents) GetArk() []byte {
+	if x != nil {
+		return x.Ark
+	}
+	return nil
+}
+
+func (x *KeyUpdateContents) GetAikSeed() []byte {
+	if x != nil {
+		return x.AikSeed
+	}
+	return nil
+}
+
+type SignedKeyUpdate struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A serialized KeyUpdateContents, exact bytes.
+	Contents []byte `protobuf:"bytes,1,opt,name=contents,proto3" json:"contents,omitempty"`
+	// Ed25519 signature by the AIK in force after the link over
+	// "koda-cloud/v1/key-update" || 0x00 || contents. 64 bytes.
+	Signature     []byte `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SignedKeyUpdate) Reset() {
+	*x = SignedKeyUpdate{}
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SignedKeyUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SignedKeyUpdate) ProtoMessage() {}
+
+func (x *SignedKeyUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SignedKeyUpdate.ProtoReflect.Descriptor instead.
+func (*SignedKeyUpdate) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_chain_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *SignedKeyUpdate) GetContents() []byte {
+	if x != nil {
+		return x.Contents
+	}
+	return nil
+}
+
+func (x *SignedKeyUpdate) GetSignature() []byte {
+	if x != nil {
+		return x.Signature
+	}
+	return nil
+}
+
+// A device's name and platform, inside a sealed_label (spec/v1/chain.md,
+// "Labels"). The server never sees these. Strictly decoded.
+type DeviceLabel struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 1 to 64 bytes of UTF-8.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// 0 to 32 bytes: android, ios, macos, windows.
+	Platform      string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeviceLabel) Reset() {
+	*x = DeviceLabel{}
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceLabel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceLabel) ProtoMessage() {}
+
+func (x *DeviceLabel) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceLabel.ProtoReflect.Descriptor instead.
+func (*DeviceLabel) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_chain_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *DeviceLabel) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *DeviceLabel) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
 type AppendChainResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	HeadSeq       uint64                 `protobuf:"varint,1,opt,name=head_seq,json=headSeq,proto3" json:"head_seq,omitempty"`
@@ -752,7 +1141,7 @@ type AppendChainResponse struct {
 
 func (x *AppendChainResponse) Reset() {
 	*x = AppendChainResponse{}
-	mi := &file_koda_cloud_v1_chain_proto_msgTypes[10]
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -764,7 +1153,7 @@ func (x *AppendChainResponse) String() string {
 func (*AppendChainResponse) ProtoMessage() {}
 
 func (x *AppendChainResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koda_cloud_v1_chain_proto_msgTypes[10]
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -777,7 +1166,7 @@ func (x *AppendChainResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendChainResponse.ProtoReflect.Descriptor instead.
 func (*AppendChainResponse) Descriptor() ([]byte, []int) {
-	return file_koda_cloud_v1_chain_proto_rawDescGZIP(), []int{10}
+	return file_koda_cloud_v1_chain_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *AppendChainResponse) GetHeadSeq() uint64 {
@@ -809,7 +1198,7 @@ type GetChainResponse struct {
 
 func (x *GetChainResponse) Reset() {
 	*x = GetChainResponse{}
-	mi := &file_koda_cloud_v1_chain_proto_msgTypes[11]
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -821,7 +1210,7 @@ func (x *GetChainResponse) String() string {
 func (*GetChainResponse) ProtoMessage() {}
 
 func (x *GetChainResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koda_cloud_v1_chain_proto_msgTypes[11]
+	mi := &file_koda_cloud_v1_chain_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -834,7 +1223,7 @@ func (x *GetChainResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetChainResponse.ProtoReflect.Descriptor instead.
 func (*GetChainResponse) Descriptor() ([]byte, []int) {
-	return file_koda_cloud_v1_chain_proto_rawDescGZIP(), []int{11}
+	return file_koda_cloud_v1_chain_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetChainResponse) GetLinks() []*ChainLink {
@@ -910,10 +1299,36 @@ const file_koda_cloud_v1_chain_proto_rawDesc = "" +
 	"dsk_public\x18\x02 \x01(\fR\tdskPublic\x12\x1d\n" +
 	"\n" +
 	"dxk_public\x18\x03 \x01(\fR\tdxkPublic\x12!\n" +
-	"\fsealed_label\x18\x04 \x01(\fR\vsealedLabel\"z\n" +
+	"\fsealed_label\x18\x04 \x01(\fR\vsealedLabel\"\xb5\x01\n" +
 	"\x12AppendChainRequest\x12,\n" +
 	"\x04link\x18\x01 \x01(\v2\x18.koda.cloud.v1.ChainLinkR\x04link\x126\n" +
-	"\x17wrapped_recovery_bundle\x18\x02 \x01(\fR\x15wrappedRecoveryBundle\"M\n" +
+	"\x17wrapped_recovery_bundle\x18\x02 \x01(\fR\x15wrappedRecoveryBundle\x129\n" +
+	"\vkey_updates\x18\x03 \x03(\v2\x18.koda.cloud.v1.KeyUpdateR\n" +
+	"keyUpdates\"@\n" +
+	"\tKeyUpdate\x12\x1b\n" +
+	"\tdevice_id\x18\x01 \x01(\fR\bdeviceId\x12\x16\n" +
+	"\x06sealed\x18\x02 \x01(\fR\x06sealed\"l\n" +
+	"\x15GetKeyUpdatesResponse\x128\n" +
+	"\aupdates\x18\x01 \x03(\v2\x1e.koda.cloud.v1.StoredKeyUpdateR\aupdates\x12\x19\n" +
+	"\bhas_more\x18\x02 \x01(\bR\ahasMore\";\n" +
+	"\x0fStoredKeyUpdate\x12\x10\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x16\n" +
+	"\x06sealed\x18\x02 \x01(\fR\x06sealed\"\xc1\x01\n" +
+	"\x11KeyUpdateContents\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\fR\taccountId\x12\x10\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x1b\n" +
+	"\tlink_hash\x18\x03 \x01(\fR\blinkHash\x12\x1b\n" +
+	"\tdevice_id\x18\x04 \x01(\fR\bdeviceId\x12\x14\n" +
+	"\x05epoch\x18\x05 \x01(\x04R\x05epoch\x12\x10\n" +
+	"\x03ark\x18\x06 \x01(\fR\x03ark\x12\x19\n" +
+	"\baik_seed\x18\a \x01(\fR\aaikSeed\"K\n" +
+	"\x0fSignedKeyUpdate\x12\x1a\n" +
+	"\bcontents\x18\x01 \x01(\fR\bcontents\x12\x1c\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\"=\n" +
+	"\vDeviceLabel\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
+	"\bplatform\x18\x02 \x01(\tR\bplatform\"M\n" +
 	"\x13AppendChainResponse\x12\x19\n" +
 	"\bhead_seq\x18\x01 \x01(\x04R\aheadSeq\x12\x1b\n" +
 	"\thead_hash\x18\x02 \x01(\fR\bheadHash\"x\n" +
@@ -934,36 +1349,44 @@ func file_koda_cloud_v1_chain_proto_rawDescGZIP() []byte {
 	return file_koda_cloud_v1_chain_proto_rawDescData
 }
 
-var file_koda_cloud_v1_chain_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_koda_cloud_v1_chain_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_koda_cloud_v1_chain_proto_goTypes = []any{
-	(*ChainLink)(nil),           // 0: koda.cloud.v1.ChainLink
-	(*ChainLinkPayload)(nil),    // 1: koda.cloud.v1.ChainLinkPayload
-	(*Genesis)(nil),             // 2: koda.cloud.v1.Genesis
-	(*AddDevice)(nil),           // 3: koda.cloud.v1.AddDevice
-	(*RemoveDevice)(nil),        // 4: koda.cloud.v1.RemoveDevice
-	(*RotateEpoch)(nil),         // 5: koda.cloud.v1.RotateEpoch
-	(*RenameDevice)(nil),        // 6: koda.cloud.v1.RenameDevice
-	(*DeviceEntry)(nil),         // 7: koda.cloud.v1.DeviceEntry
-	(*DeviceKeys)(nil),          // 8: koda.cloud.v1.DeviceKeys
-	(*AppendChainRequest)(nil),  // 9: koda.cloud.v1.AppendChainRequest
-	(*AppendChainResponse)(nil), // 10: koda.cloud.v1.AppendChainResponse
-	(*GetChainResponse)(nil),    // 11: koda.cloud.v1.GetChainResponse
+	(*ChainLink)(nil),             // 0: koda.cloud.v1.ChainLink
+	(*ChainLinkPayload)(nil),      // 1: koda.cloud.v1.ChainLinkPayload
+	(*Genesis)(nil),               // 2: koda.cloud.v1.Genesis
+	(*AddDevice)(nil),             // 3: koda.cloud.v1.AddDevice
+	(*RemoveDevice)(nil),          // 4: koda.cloud.v1.RemoveDevice
+	(*RotateEpoch)(nil),           // 5: koda.cloud.v1.RotateEpoch
+	(*RenameDevice)(nil),          // 6: koda.cloud.v1.RenameDevice
+	(*DeviceEntry)(nil),           // 7: koda.cloud.v1.DeviceEntry
+	(*DeviceKeys)(nil),            // 8: koda.cloud.v1.DeviceKeys
+	(*AppendChainRequest)(nil),    // 9: koda.cloud.v1.AppendChainRequest
+	(*KeyUpdate)(nil),             // 10: koda.cloud.v1.KeyUpdate
+	(*GetKeyUpdatesResponse)(nil), // 11: koda.cloud.v1.GetKeyUpdatesResponse
+	(*StoredKeyUpdate)(nil),       // 12: koda.cloud.v1.StoredKeyUpdate
+	(*KeyUpdateContents)(nil),     // 13: koda.cloud.v1.KeyUpdateContents
+	(*SignedKeyUpdate)(nil),       // 14: koda.cloud.v1.SignedKeyUpdate
+	(*DeviceLabel)(nil),           // 15: koda.cloud.v1.DeviceLabel
+	(*AppendChainResponse)(nil),   // 16: koda.cloud.v1.AppendChainResponse
+	(*GetChainResponse)(nil),      // 17: koda.cloud.v1.GetChainResponse
 }
 var file_koda_cloud_v1_chain_proto_depIdxs = []int32{
-	2, // 0: koda.cloud.v1.ChainLinkPayload.genesis:type_name -> koda.cloud.v1.Genesis
-	3, // 1: koda.cloud.v1.ChainLinkPayload.add_device:type_name -> koda.cloud.v1.AddDevice
-	4, // 2: koda.cloud.v1.ChainLinkPayload.remove_device:type_name -> koda.cloud.v1.RemoveDevice
-	5, // 3: koda.cloud.v1.ChainLinkPayload.rotate_epoch:type_name -> koda.cloud.v1.RotateEpoch
-	6, // 4: koda.cloud.v1.ChainLinkPayload.rename_device:type_name -> koda.cloud.v1.RenameDevice
-	7, // 5: koda.cloud.v1.Genesis.device:type_name -> koda.cloud.v1.DeviceEntry
-	7, // 6: koda.cloud.v1.AddDevice.device:type_name -> koda.cloud.v1.DeviceEntry
-	0, // 7: koda.cloud.v1.AppendChainRequest.link:type_name -> koda.cloud.v1.ChainLink
-	0, // 8: koda.cloud.v1.GetChainResponse.links:type_name -> koda.cloud.v1.ChainLink
-	9, // [9:9] is the sub-list for method output_type
-	9, // [9:9] is the sub-list for method input_type
-	9, // [9:9] is the sub-list for extension type_name
-	9, // [9:9] is the sub-list for extension extendee
-	0, // [0:9] is the sub-list for field type_name
+	2,  // 0: koda.cloud.v1.ChainLinkPayload.genesis:type_name -> koda.cloud.v1.Genesis
+	3,  // 1: koda.cloud.v1.ChainLinkPayload.add_device:type_name -> koda.cloud.v1.AddDevice
+	4,  // 2: koda.cloud.v1.ChainLinkPayload.remove_device:type_name -> koda.cloud.v1.RemoveDevice
+	5,  // 3: koda.cloud.v1.ChainLinkPayload.rotate_epoch:type_name -> koda.cloud.v1.RotateEpoch
+	6,  // 4: koda.cloud.v1.ChainLinkPayload.rename_device:type_name -> koda.cloud.v1.RenameDevice
+	7,  // 5: koda.cloud.v1.Genesis.device:type_name -> koda.cloud.v1.DeviceEntry
+	7,  // 6: koda.cloud.v1.AddDevice.device:type_name -> koda.cloud.v1.DeviceEntry
+	0,  // 7: koda.cloud.v1.AppendChainRequest.link:type_name -> koda.cloud.v1.ChainLink
+	10, // 8: koda.cloud.v1.AppendChainRequest.key_updates:type_name -> koda.cloud.v1.KeyUpdate
+	12, // 9: koda.cloud.v1.GetKeyUpdatesResponse.updates:type_name -> koda.cloud.v1.StoredKeyUpdate
+	0,  // 10: koda.cloud.v1.GetChainResponse.links:type_name -> koda.cloud.v1.ChainLink
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_koda_cloud_v1_chain_proto_init() }
@@ -984,7 +1407,7 @@ func file_koda_cloud_v1_chain_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koda_cloud_v1_chain_proto_rawDesc), len(file_koda_cloud_v1_chain_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

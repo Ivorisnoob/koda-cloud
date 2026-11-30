@@ -23,7 +23,26 @@ DeviceKeys       { bytes device_id = 1; bytes dsk_public = 2; bytes dxk_public =
 
 `signed_payload` is a serialized `ChainLinkPayload`, at most 8192 bytes, decoded under the strict rules of [encoding.md](encoding.md). `device_keys` is a serialized `DeviceKeys`, at most 1024 bytes, also strict. Field maxima: ids 16, keys 32, hashes 32, signatures 64, `sealed_label` 512, `Genesis` and `AddDevice` 4096, `DeviceEntry` 2048, `RemoveDevice` 256.
 
-`sealed_label` carries the device's name and platform encrypted by the client under an account key; the server stores it inside the link and never reads it. It may be empty.
+`sealed_label` carries the device's name and platform encrypted by the client under an account key ([Labels](#labels)); the server stores it inside the link and never reads it. It may be empty.
+
+## Labels
+
+A device's name and platform, sealed under a key of the epoch in force when it was written, so every device of the account reads it and the server does not. Notation as data.md.
+
+```
+DeviceLabel  { string name = 1; string platform = 2; }
+LK(e)        = HKDF(ARK_e, ac || u64(e), "koda-cloud/v1/label-key", 32)
+sealed_label = 0x01 || u64(e) || nonce (24) || AEAD(LK(e), nonce, aad, plain)
+aad          = ctx("koda-cloud/v1/device-label") || ac || device_id
+plain        = u8(len(DeviceLabel)) || DeviceLabel || zero bytes, 192 bytes in all
+```
+
+- `name` is what the person calls the device, 1 to 64 bytes of UTF-8; `platform` is the app's own word for where it runs, 0 to 32 bytes (Koda for Android, Koda for iPhone and Mac and Koda for Windows say `android`, `ios`, `macos`, `windows`). Both are shown as text, never interpreted.
+- `e` is the epoch in force when the label was written, in the clear so a reader knows which ARK opens it; `nonce` is 24 fresh random bytes; `device_id` is the device the label names: the one in the same `DeviceKeys`, or a `rename_device`'s.
+- Every sealed label is 1 + 8 + 24 + 192 + 16 = 241 bytes, whatever the name, so the server cannot tell names apart by size.
+- A reader refuses a label that is not 241 bytes, does not start with `0x01`, names an epoch whose ARK it does not hold, does not open, or whose length byte, zero padding or strict decoding of `DeviceLabel` (encoding.md) fails; it then shows the device without a name. A label never makes a link invalid: links are checked without reading them.
+
+A device written into the chain without a label (a new device's entry in pairing, whose label N cannot seal until it has the account secrets) names itself afterwards with a `rename_device`. The first device of an account seals its own label into the genesis entry. A removed device can still read labels written while it held their epoch's ARK; the server never can.
 
 ## Signatures and hash
 
@@ -56,7 +75,7 @@ The key epoch starts at 0.
 11. Unless the body is `remove_device`, `seq` is below 10000 [`limit_reached`, limit `chain_links`]. Removal is always possible, so an account can always take a device away.
 
 ### Bodies
-- **add_device**: the device entry is valid; its `device_id`, `dsk_public` and `dxk_public` have never been used on this server [`chain_conflict`]. The DXK is checked for reuse because the proof of possession covers only the DSK: a removed device must never share an exchange key that new epochs are sealed to; the account has fewer active devices than its plan's device limit [`limit_reached`, limit `devices`].
+- **add_device**: the device entry is valid; its `device_id`, `dsk_public` and `dxk_public` have never been used on this server [`chain_conflict`]. The DXK is checked for reuse because the proof of possession covers only the DSK: a removed device must never share an exchange key that new epochs are sealed to; the account has fewer active devices than its plan's device limit, and fewer than 1000 whatever the plan or a recovery grant says [`limit_reached`, limit `devices`]. The second bound keeps every removal's key updates (keys.md) within one request.
 - **add_device**, further: `dsk_public` is not a key this chain has had as its AIK [`chain_conflict`].
 - **remove_device**:
   - `device_id` is an active device of this account, not the last one [`chain_conflict`].
@@ -82,11 +101,11 @@ The server alone can check that a device id, DSK or DXK is unused across the who
 
 ## Appending
 
-`POST /v1/chain` with `AppendChainRequest{link, wrapped_recovery_bundle}`, authenticated. The server verifies the link inside one transaction that holds the account's lock, so two racing appends for one `seq` cannot both succeed: the second gets `chain_conflict`. That is the server's half of fork rejection; the clients' half is comparing chain heads inside encrypted sync ops (security.md section 4).
+`POST /v1/chain` with `AppendChainRequest{link, wrapped_recovery_bundle, key_updates}`, authenticated. The server verifies the link inside one transaction that holds the account's lock, so two racing appends for one `seq` cannot both succeed: the second gets `chain_conflict`. That is the server's half of fork rejection; the clients' half is comparing chain heads inside encrypted sync ops (security.md section 4).
 
-`wrapped_recovery_bundle` is the account secrets bundle, re-sealed by the submitter (security.md section 10), 1 byte to 64 KB. It is required with a `remove_device` or `rotate_epoch`, which change the secrets it holds, and must be empty with any other link [`malformed`]. The server replaces the stored bundle in the transaction that stores the link, and never reads it.
+`wrapped_recovery_bundle` is the account secrets bundle, re-sealed by the submitter (security.md section 10), 1 byte to 64 KB. `key_updates` are the new epoch's ARK, and for a removal the new AIK, sealed to each device active after the link ([keys.md](keys.md)). Both are required with a `remove_device` or `rotate_epoch`, which change the secrets, and must be empty with any other link [`malformed`]. The server replaces the stored bundle and stores the key updates in the transaction that stores the link, and never reads either.
 
-A link whose `seq` is already stored is a retry. If its signature verifies under the AIK that was in force at that `seq` and its hash equals the stored link's, the server answers success and changes nothing; any bundle sent with it is ignored. Otherwise it is `chain_conflict`.
+A link whose `seq` is already stored is a retry. If its signature verifies under the AIK that was in force at that `seq` and its hash equals the stored link's, the server answers success and changes nothing; any bundle or key updates sent with it are ignored. Otherwise it is `chain_conflict`.
 
 A link that does not verify under the AIK in force is decoded only to find its `seq` for this check, and is `bad_signature` unless it is such a retry. A link signed by a handed-over AIK for a `seq` at which that key was in force, but differing from the stored link, is a fork attempt and gets `chain_conflict`.
 

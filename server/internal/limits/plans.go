@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 
+	"github.com/Ivorisnoob/koda-cloud/server/internal/chain"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1"
 )
 
@@ -32,8 +33,8 @@ const maxLimit = 1 << 30
 
 // Validate checks a plan's values.
 func (p Plan) Validate() error {
-	if p.Devices < 1 {
-		return fmt.Errorf("devices must be at least 1")
+	if p.Devices < 1 || p.Devices > chain.MaxActiveDevices {
+		return fmt.Errorf("devices must be between 1 and %d", chain.MaxActiveDevices)
 	}
 	for name, v := range map[string]int{
 		"devices": p.Devices, "restore_days": p.RestoreDays, "blob_mb": p.BlobMB, "sync_mb": p.SyncMB,

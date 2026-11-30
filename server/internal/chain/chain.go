@@ -39,6 +39,10 @@ const (
 	// length is work for every device; removals stay possible beyond the cap
 	// so an account can always take a device away.
 	MaxLinks = 10000
+	// MaxActiveDevices bounds an account's active devices whatever its plan
+	// or a recovery grant allows, so every removal's key updates, one per
+	// remaining device, fit in one request (spec/v1/keys.md).
+	MaxActiveDevices = 1000
 	// hashContext separates link hashes from every other SHA-256 use.
 	hashContext = "koda-cloud/v1/chain-link-hash"
 )
@@ -411,7 +415,7 @@ func VerifyAppend(ctx context.Context, head Head, l *cloudv1.ChainLink, deviceLi
 		if err != nil {
 			return nil, err
 		}
-		if active >= deviceLimit {
+		if active >= deviceLimit || active >= MaxActiveDevices {
 			return nil, apierr.Limited("devices")
 		}
 		link.Device = dev

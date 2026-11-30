@@ -63,6 +63,7 @@ Account secrets (held by every linked device, never by the server in the clear)
   └─ RXK and RSK public halves                 so any device can re-seal the bundle
         └─ HKDF ─▶ collection key CK(e, collection)   encrypts sync ops and snapshots
         └─ HKDF ─▶ presence key PK(e)                 encrypts presence to your own devices
+        └─ HKDF ─▶ label key LK(e)                    encrypts device names in the chain
 
 Per device (generated on the device, private halves never leave it)
   ├─ Device signing key (DSK)        Ed25519   authenticates to the server, signs every op
@@ -92,7 +93,7 @@ The list of devices on an account is a **signed, append-only chain**, verified b
   - The new AIK reaches only the devices that remain, sealed with HPKE to each one's DXK together with the new epoch's ARK (section 9), and the recovery bundle is re-sealed in the same request (section 10).
   - A device cannot write its own removal (it would learn the new key): another device removes it. A hand-over to a key the account has had before, or to any device's DSK, is refused, since a removed device may hold the old key.
   - The genesis AIK still names the account for friends; they follow it to the current AIK through the hand-over statements (section 7).
-- Device names and platforms ride in the chain encrypted (`sealed_label`); the server stores them without being able to read them.
+- Device names and platforms ride in the chain encrypted (`sealed_label`) under the label key of the epoch they were written in, bound to the account and the device they name and padded to one size, so the server can neither read them, move one to another device, nor tell them apart by length ([spec/v1/chain.md](../spec/v1/chain.md#labels)).
 - **Signed links are decoded strictly**: no unknown or repeated fields, one body, minimal encodings, so the server and every client give one link one meaning ([spec/v1/encoding.md](../spec/v1/encoding.md)).
 - **A device accepts a public key only if it appears in a chain it has verified from genesis**, each link under the AIK in force at that point. The server stores the chain and hands it out; it cannot produce a valid link because it does not hold the AIK. The server also verifies every link before storing it, under the account's lock, so two links can never both take one sequence number on the server ([spec/v1/chain.md](../spec/v1/chain.md)).
 - **Every device shows a notice for every new link it has not seen** ("Koda on a Windows PC was added 2 minutes ago"), and the device list is read from the chain, not from the server's opinion.
@@ -143,7 +144,7 @@ A device periodically writes an encrypted snapshot of a collection, with the fee
 Profile pictures and playlist covers are encrypted with a fresh random key and stored by the SHA-256 of the ciphertext. The key travels only inside the op that references the blob. The server stores opaque bytes of a padded size.
 
 ### What is never encrypted, because the server needs it
-Account id, device ids, device public keys, every AIK public key the account has had, collection name, sequence number, key epoch, ciphertext size bucket, and timestamps of receipt. The server also records when each device last opened a session (for the device list), and holds one secret of its own: the key that MACs authentication challenges, which protects no account data.
+Account id, device ids, device public keys, every AIK public key the account has had, collection name, sequence number, key epoch, ciphertext size bucket, timestamps of receipt, and which devices hold a key update for which link (each is sealed; that one exists is what the server stores it by). The server also records when each device last opened a session (for the device list), and holds one secret of its own: the key that MACs authentication challenges, which protects no account data.
 
 ---
 
@@ -184,8 +185,8 @@ That two accounts are friends; which accounts are in which room and when; the si
 ## 9. Removing a device
 
 1. Another device appends a "remove" link to the chain, signed by the outgoing AIK. A device cannot remove itself. The link names the next key epoch and a freshly generated AIK, with the hand-over signed by both keys (section 4). The removal, the move to the new epoch and the move to the new AIK are one step.
-2. It generates the new ARK for that epoch and seals it, with the new AIK, with HPKE to each remaining device's DXK, then rotates the account's presence and MLS memberships.
-3. In the same request it sends the recovery bundle, re-sealed with the new AIK and ARK (section 10). The server stores the link, puts the new AIK in force, replaces the bundle and revokes the removed device's sessions in one transaction, and refuses the removed device's key from then on.
+2. It generates the new ARK for that epoch and seals it, with the new AIK, with HPKE to each remaining device's DXK, itself included: one **key update** per device, signed by the new AIK so a device accepts it only from a holder of that key, and bound to the link, the epoch and the recipient ([spec/v1/keys.md](../spec/v1/keys.md)). It then rotates the account's presence and MLS memberships.
+3. In the same request it sends the key updates and the recovery bundle, re-sealed with the new AIK and ARK (section 10). The server stores the link, puts the new AIK in force, stores one key update for each device active after the link (it refuses a request that misses one or names another device), replaces the bundle, and revokes the removed device's sessions and deletes its key updates, all in one transaction, and refuses the removed device's key from then on. Each device fetches its own key updates with its session and checks them against its verified chain.
 4. Everything written after the rotation uses the new epoch, and every later link must be signed by the new AIK. Data the removed device already had, it keeps - no system can take back what a device has already read - but it cannot read anything new, and the AIK it holds can no longer add a device or change the chain.
 
 ---

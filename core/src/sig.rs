@@ -34,6 +34,8 @@ pub mod contexts {
     pub const ACCOUNT_DELETE: &str = "koda-cloud/v1/account-delete";
     /// The recovery bundle's contents, by the AIK in force.
     pub const RECOVERY_BUNDLE: &str = "koda-cloud/v1/recovery-bundle";
+    /// A key update's contents, by the AIK in force after its link.
+    pub const KEY_UPDATE: &str = "koda-cloud/v1/key-update";
     /// An op's payload, by the writer's DSK.
     pub const OP: &str = "koda-cloud/v1/op";
     /// A snapshot's payload, by the writer's DSK.

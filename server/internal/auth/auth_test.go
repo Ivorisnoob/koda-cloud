@@ -182,7 +182,7 @@ func TestUnknownAndRemovedDevice(t *testing.T) {
 	}
 	firstHash, _ := ParseBearer("Bearer " + firstTok)
 	now := f.clk.t.UnixMilli()
-	if _, err := f.db.AppendLink(ctx, f.acct.ID, f.first.ID, firstHash, now, nil, func(ctx context.Context, h chain.Head, _ string, led chain.Ledger) (*chain.Result, error) {
+	if _, err := f.db.AppendLink(ctx, f.acct.ID, f.first.ID, firstHash, now, nil, nil, func(ctx context.Context, h chain.Head, _ string, led chain.Ledger) (*chain.Result, error) {
 		return chain.VerifyAppend(ctx, h, add, 10, led)
 	}); err != nil {
 		t.Fatal(err)
@@ -192,7 +192,7 @@ func TestUnknownAndRemovedDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	rm := f.acct.Remove(second)
-	if _, err := f.db.AppendLink(ctx, f.acct.ID, f.first.ID, firstHash, now, chaintest.Bundle(rm), func(ctx context.Context, h chain.Head, _ string, led chain.Ledger) (*chain.Result, error) {
+	if _, err := f.db.AppendLink(ctx, f.acct.ID, f.first.ID, firstHash, now, chaintest.Bundle(rm), []store.KeyUpdate{{DeviceID: f.first.ID, Sealed: []byte("key update")}}, func(ctx context.Context, h chain.Head, _ string, led chain.Ledger) (*chain.Result, error) {
 		return chain.VerifyAppend(ctx, h, rm, 10, led)
 	}); err != nil {
 		t.Fatal(err)

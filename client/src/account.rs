@@ -9,8 +9,10 @@
 use std::collections::BTreeMap;
 
 use ed25519_dalek::SigningKey;
-use koda_core::chain::{Chain, Entry};
+use koda_core::chain::{Chain, Entry, Link};
 use koda_core::data::{self, Delivered, FeedPoint, Feeds, Keys, OpPayload, Received};
+use koda_core::keys::{self, Applied};
+use koda_core::label::{self, Label};
 use koda_core::pairing::AccountSecrets;
 use koda_core::pb::Enc;
 use koda_core::recovery::{self, RecoveryKey};
@@ -28,6 +30,15 @@ const CLOCK_LEEWAY_MS: i64 = 5 * 60 * 1000;
 const PUSH_BYTES: usize = 900 * 1024;
 const PUSH_OPS: usize = 500;
 const ACK_HEADS: usize = 2000;
+/// Key updates fetched and not yet applied are bounded like a page of them
+/// (keys.md, "Fetching"), several pages over.
+const MAX_KEPT_UPDATES: usize = 4 * keys::MAX_UPDATES;
+/// A snapshot is due after this many ops of its collection, or this long
+/// after the first of them (protocol.md section 4).
+const SNAPSHOT_OPS: u64 = 1000;
+const SNAPSHOT_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// Snapshot parts are 1 MiB, the last one less (sync.md, "Snapshots").
+const SNAPSHOT_PART: usize = 1 << 20;
 
 /// The canonical origin of a server URL (auth.md, "Server identity"):
 /// lowercase scheme and host, the port only when it is not the scheme's
@@ -95,6 +106,14 @@ struct Pulled {
     ciphertext: String,
 }
 
+/// A key update fetched and not applied yet (keys.md). Sealed to this
+/// device, so nothing secret.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct KeyUpdateJ {
+    seq: u64,
+    sealed: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct FeedJ {
     device_id: String,
@@ -132,6 +151,16 @@ struct SyncFile {
     clock_count: u32,
     seen_ms: i64,
     cursor: String,
+    key_updates: Vec<KeyUpdateJ>,
+    key_updates_after: u64,
+    since_snapshot: Vec<SinceJ>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SinceJ {
+    collection: String,
+    ops: u64,
+    first_ms: i64,
 }
 
 /// A change another device made, verified and in feed order.
@@ -181,6 +210,60 @@ pub struct Account {
     clock: (i64, u32),
     seen_ms: i64,
     cursor: String,
+    /// Key updates fetched and not applied yet, as `(seq, sealed)`, and the
+    /// seq to fetch after.
+    key_updates: Vec<(u64, Vec<u8>)>,
+    key_updates_after: u64,
+    /// A link this device wrote that changes the secrets, and the secrets it
+    /// moves to, until the server has it (or refuses it).
+    staged: Option<Staged>,
+    /// After `stale_epoch` on a push of several ops, push one at a time to
+    /// find the first that the server did not store (keys.md).
+    probe: bool,
+    last_push: usize,
+    /// Per collection, the ops applied or written since its last snapshot
+    /// and when the first of them was.
+    since_snapshot: BTreeMap<String, (u64, i64)>,
+    /// A snapshot this device wrote, while its parts are uploaded.
+    outgoing: Option<Outgoing>,
+    /// A snapshot being restored, while its parts are downloaded.
+    incoming: Option<Incoming>,
+    /// The secrets with a new recovery key, until the server has it.
+    replacing: Option<AccountSecrets>,
+}
+
+struct Outgoing {
+    collection: String,
+    ciphertext: Vec<u8>,
+}
+
+struct Incoming {
+    device_id: [u8; 16],
+    collection: String,
+    epoch: u64,
+    heads: Vec<([u8; 16], u64)>,
+    size: u64,
+    parts: u32,
+    data: Vec<u8>,
+}
+
+struct Staged {
+    link: Link,
+    /// The secrets a removal or rotation moves to; none for a rename.
+    secrets: Option<AccountSecrets>,
+}
+
+/// Where this device's account secrets stand against its chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyState {
+    /// The secrets are at the chain's epoch and AIK.
+    Current,
+    /// A link moved the epoch or the AIK and its key update has not been
+    /// fetched: fetch the key updates (`GET /v1/key-updates`).
+    Missing,
+    /// No secrets or no chain yet.
+    None,
 }
 
 struct KeyView<'a>(&'a [u8; 16], &'a AccountSecrets);
@@ -239,6 +322,15 @@ impl Account {
             clock: (0, 0),
             seen_ms: 0,
             cursor: String::new(),
+            key_updates: Vec::new(),
+            key_updates_after: 0,
+            staged: None,
+            probe: false,
+            last_push: 0,
+            since_snapshot: BTreeMap::new(),
+            outgoing: None,
+            incoming: None,
+            replacing: None,
         }
     }
 
@@ -246,6 +338,12 @@ impl Account {
     /// AXK, ARK and recovery key, the genesis link, the sealed bundle and
     /// the registration signature for the server at `origin`.
     pub fn create(origin: &str, now_ms: i64) -> Result<Created> {
+        Account::create_named(origin, None, now_ms)
+    }
+
+    /// [`Account::create`], with this device's label sealed into its genesis
+    /// entry (chain.md, "Labels").
+    pub fn create_named(origin: &str, label: Option<&Label>, now_ms: i64) -> Result<Created> {
         let origin = canonical_origin(origin)?;
         let account_id: [u8; 16] = random();
         let device_id: [u8; 16] = random();
@@ -262,13 +360,17 @@ impl Account {
             rxk_public: recovery::x25519_public(&rk.sealing_key()),
             rsk_public,
         };
+        let sealed_label = match label {
+            Some(l) => label::seal(&secrets.epochs[0], &account_id, 0, &device_id, l)?,
+            None => Vec::new(),
+        };
         let entry = Entry::new(
             &account_id,
             aik.verifying_key().as_bytes(),
             &device_id,
             &dsk,
             &recovery::x25519_public(&dxk),
-            b"",
+            &sealed_label,
         )?;
         let g = Chain::write_genesis(&account_id, &aik, &entry, now_ms)?;
         let chain = Chain::genesis(&account_id, &g.payload, &g.signature)?;
@@ -315,6 +417,72 @@ impl Account {
     /// Installs the secrets pairing delivered.
     pub fn install(&mut self, secrets: AccountSecrets) {
         self.secrets = Some(secrets);
+    }
+
+    /// Sets the chain a recovering device verified and was added to.
+    pub(crate) fn set_chain(&mut self, chain: Chain) {
+        self.chain = Some(chain);
+    }
+
+    // --- Replacing the recovery key, and deleting the account (recovery.md)
+
+    /// A new recovery key for the account: its 24 words, to show once, and
+    /// the `ReplaceRecoveryRequest` for `PUT /v1/recovery/bundle`, the bundle
+    /// sealed to the new key and signed by the AIK, naming the key it
+    /// replaces. The new words take effect with
+    /// [`Account::recovery_replaced`], once the server has answered `204`.
+    pub fn replace_recovery_body(&mut self) -> Result<(Zeroizing<String>, Vec<u8>)> {
+        let (chain, secrets) = self.current()?;
+        let rk = RecoveryKey::generate();
+        let mut next = copy_secrets(secrets);
+        next.rxk_public = recovery::x25519_public(&rk.sealing_key());
+        next.rsk_public = rk.signing_key().verifying_key().to_bytes();
+        let bundle = recovery::seal_bundle(chain, &next)?;
+        let aik = sig::signing_key(&secrets.aik_seed);
+        let msg = auth::replace_message(
+            &self.sid,
+            &self.account_id,
+            &secrets.rsk_public,
+            &next.rsk_public,
+            &bundle,
+        );
+        let signature = sig::sign(&aik, sig::contexts::RECOVERY_REPLACE, &msg);
+        let body = Enc::new()
+            .bytes(1, &secrets.rsk_public)
+            .bytes(2, &next.rsk_public)
+            .bytes(3, &bundle)
+            .bytes(4, &signature)
+            .finish();
+        self.replacing = Some(next);
+        Ok((rk.words(), body))
+    }
+
+    /// The server replaced the recovery key: keep the new public halves, so
+    /// later bundles are sealed to it.
+    pub fn recovery_replaced(&mut self) -> Result<()> {
+        let next = self
+            .replacing
+            .take()
+            .ok_or(Error::Malformed("no recovery key is being replaced"))?;
+        if let Some(s) = self.secrets.as_mut() {
+            s.rxk_public = next.rxk_public;
+            s.rsk_public = next.rsk_public;
+        }
+        Ok(())
+    }
+
+    /// The `DeleteAccountRequest` for a `ChallengeResponse` from
+    /// `POST /v1/account/delete-challenge`: the challenge signed with this
+    /// device's DSK, for `DELETE /v1/account`.
+    pub fn delete_body(&self, challenge: &[u8]) -> Result<Vec<u8>> {
+        let r = read(challenge)?;
+        let nonce: [u8; 32] = array(r.bytes(1), "nonce")?;
+        if r.bytes(3) != self.sid {
+            return Err(Error::Conflict("the challenge is for another server"));
+        }
+        let msg = auth::delete_message(&self.sid, &self.account_id, &self.device_id, &nonce);
+        let signature = sig::sign(&self.dsk, sig::contexts::ACCOUNT_DELETE, &msg);
+        Ok(Enc::new().bytes(1, &nonce).bytes(2, &signature).finish())
     }
 
     /// The server's canonical origin.
@@ -411,8 +579,11 @@ impl Account {
         c.devices()
             .iter()
             .map(|d| {
+                let label = self.label_of(&d.sealed_label, &d.device.id);
                 serde_json::json!({
                     "device_id": hex(&d.device.id),
+                    "name": label.as_ref().map(|l| l.name.clone()),
+                    "platform": label.as_ref().map(|l| l.platform.clone()),
                     "added_seq": d.added_seq,
                     "added_ms": c.link(d.added_seq).map_or(0, |l| l.created_ms),
                     "active": d.removed_seq.is_none(),
@@ -420,6 +591,235 @@ impl Account {
                 })
             })
             .collect()
+    }
+
+    // --- Key updates (keys.md)
+
+    /// The `after` of `GET /v1/key-updates`.
+    pub fn key_updates_after(&self) -> u64 {
+        self.key_updates_after
+    }
+
+    /// Takes a page of `GetKeyUpdatesResponse` and keeps its updates for
+    /// [`Account::apply_key_updates`]. Returns whether more pages wait.
+    pub fn take_key_updates_page(&mut self, body: &[u8]) -> Result<bool> {
+        let r = read(body)?;
+        for u in r.all(1) {
+            let u = read(u)?;
+            let (seq, sealed) = (u.u64(1), u.bytes(2));
+            if sealed.is_empty() || sealed.len() > keys::MAX_SEALED {
+                return Err(Error::Malformed("key update size"));
+            }
+            if self.key_updates.iter().any(|(s, _)| *s == seq) {
+                continue;
+            }
+            if self.key_updates.len() >= MAX_KEPT_UPDATES {
+                return Err(Error::LimitReached("key updates waiting"));
+            }
+            self.key_updates.push((seq, sealed.to_vec()));
+            self.key_updates_after = self.key_updates_after.max(seq);
+        }
+        Ok(r.u64(2) != 0)
+    }
+
+    /// Takes the fetched key updates of every link past the secrets this
+    /// device holds, each checked against the verified chain. `Missing`
+    /// means one is not fetched yet; fetch from
+    /// [`Account::key_updates_after`] and apply again.
+    pub fn apply_key_updates(&mut self) -> Result<KeyState> {
+        let (Some(secrets), Some(chain)) = (self.secrets.as_mut(), self.chain.as_ref()) else {
+            return Ok(KeyState::None);
+        };
+        match keys::apply_updates(
+            secrets,
+            chain,
+            &self.device_id,
+            &self.dxk,
+            &self.key_updates,
+        )? {
+            Applied::Current => {
+                self.key_updates.retain(|(s, _)| *s > chain.head_seq());
+                Ok(KeyState::Current)
+            }
+            Applied::Missing(_) => Ok(KeyState::Missing),
+        }
+    }
+
+    /// Where the secrets stand against the chain, without applying anything.
+    pub fn key_state(&self) -> KeyState {
+        match (&self.secrets, &self.chain) {
+            (Some(s), Some(c)) if s.newest_epoch() == c.epoch() && s.aik_public() == c.aik() => {
+                KeyState::Current
+            }
+            (Some(_), Some(_)) => KeyState::Missing,
+            _ => KeyState::None,
+        }
+    }
+
+    /// The key updates fetched, for pairing (a joining device applies them
+    /// to the secrets it was given).
+    pub fn fetched_key_updates(&self) -> &[(u64, Vec<u8>)] {
+        &self.key_updates
+    }
+
+    /// This device's DXK, for pairing.
+    pub fn dxk(&self) -> &StaticSecret {
+        &self.dxk
+    }
+
+    // --- Removing a device and rotating the epoch (security.md section 9)
+
+    fn current(&self) -> Result<(&Chain, &AccountSecrets)> {
+        let chain = self.chain.as_ref().ok_or(Error::Malformed("no chain"))?;
+        let secrets = self
+            .secrets
+            .as_ref()
+            .ok_or(Error::Malformed("no account secrets"))?;
+        if self.key_state() != KeyState::Current {
+            return Err(Error::Conflict("take the key updates first"));
+        }
+        Ok((chain, secrets))
+    }
+
+    /// The `AppendChainRequest` for a link that changes the secrets: the
+    /// link, the bundle re-sealed with the secrets it moves to, and one key
+    /// update per device active after it. Keeps the link and those secrets
+    /// staged until [`Account::chain_written`].
+    fn stage(&mut self, link: Link, signer: &SigningKey, new_aik: bool) -> Result<Vec<u8>> {
+        let (chain, secrets) = self.current()?;
+        let ark: Zeroizing<[u8; 32]> = Zeroizing::new(random());
+        let updates = keys::seal_updates(chain, &link, &ark, signer)?;
+        let mut next = copy_secrets(secrets);
+        next.epochs.push(ark);
+        if new_aik {
+            next.aik_seed = Zeroizing::new(signer.to_bytes());
+        }
+        let mut after = chain.clone();
+        after.append(&link.payload, &link.signature)?;
+        let bundle = recovery::seal_bundle(&after, &next)?;
+        let chain_link = Enc::new()
+            .bytes(1, &link.payload)
+            .bytes(2, &link.signature)
+            .finish();
+        let mut body = Enc::new().bytes(1, &chain_link).bytes(2, &bundle);
+        for u in updates {
+            body = body.bytes(
+                3,
+                &Enc::new()
+                    .bytes(1, &u.device_id)
+                    .bytes(2, &u.sealed)
+                    .finish(),
+            );
+        }
+        self.staged = Some(Staged {
+            link,
+            secrets: Some(next),
+        });
+        Ok(body.finish())
+    }
+
+    /// The `AppendChainRequest` removing another device of the account: a
+    /// fresh AIK, the next epoch's fresh ARK, the bundle and the key updates.
+    /// Send it to `POST /v1/chain`, then call [`Account::chain_written`], or
+    /// on any refusal [`Account::chain_refused`].
+    pub fn remove_device_body(&mut self, device_id: &[u8; 16], now_ms: i64) -> Result<Vec<u8>> {
+        let (chain, secrets) = self.current()?;
+        let aik = sig::signing_key(&secrets.aik_seed);
+        let new_aik = sig::generate_signing_key();
+        let link = chain.write_remove_device(&aik, &self.device_id, device_id, &new_aik, now_ms)?;
+        self.stage(link, &new_aik, true)
+    }
+
+    /// The `AppendChainRequest` moving the account to the next epoch, with a
+    /// fresh ARK, as [`Account::remove_device_body`].
+    pub fn rotate_epoch_body(&mut self, now_ms: i64) -> Result<Vec<u8>> {
+        let (chain, secrets) = self.current()?;
+        let aik = sig::signing_key(&secrets.aik_seed);
+        let link = chain.write_rotate_epoch(&aik, now_ms)?;
+        self.stage(link, &aik, false)
+    }
+
+    /// The server stored the staged link: append it and take the secrets it
+    /// moves to. If the answer was lost, the device finds the link in the
+    /// chain and its own key update on the server instead.
+    pub fn chain_written(&mut self) -> Result<()> {
+        let s = self
+            .staged
+            .take()
+            .ok_or(Error::Malformed("no link is staged"))?;
+        let chain = self.chain.as_mut().ok_or(Error::Malformed("no chain"))?;
+        match chain.link(s.link.seq) {
+            Some(l) if l.hash == s.link.hash => {}
+            Some(_) => return Err(Error::Conflict("another link took the staged one's place")),
+            None => {
+                chain.append(&s.link.payload, &s.link.signature)?;
+            }
+        }
+        let have = self
+            .secrets
+            .as_ref()
+            .map_or(0, AccountSecrets::newest_epoch);
+        if let Some(next) = s.secrets.filter(|n| n.newest_epoch() > have) {
+            self.secrets = Some(next);
+        }
+        Ok(())
+    }
+
+    /// The `AppendChainRequest` giving `device_id`, an active device, the
+    /// label `name` and `platform`, sealed under the current epoch (chain.md,
+    /// "Labels"): this device names itself after it joins, and any device may
+    /// rename another. As [`Account::remove_device_body`], it is staged until
+    /// [`Account::chain_written`].
+    pub fn rename_body(
+        &mut self,
+        device_id: &[u8; 16],
+        name: &str,
+        platform: &str,
+        now_ms: i64,
+    ) -> Result<Vec<u8>> {
+        let (chain, secrets) = self.current()?;
+        let epoch = chain.epoch();
+        let ark = KeyView(&self.account_id, secrets)
+            .ark(epoch)
+            .copied()
+            .ok_or(Error::Malformed("no key for the current epoch"))?;
+        let sealed = label::seal(
+            &ark,
+            &self.account_id,
+            epoch,
+            device_id,
+            &Label {
+                name: name.to_owned(),
+                platform: platform.to_owned(),
+            },
+        )?;
+        let aik = sig::signing_key(&secrets.aik_seed);
+        let link = chain.write_rename_device(&aik, device_id, &sealed, now_ms)?;
+        let chain_link = Enc::new()
+            .bytes(1, &link.payload)
+            .bytes(2, &link.signature)
+            .finish();
+        let body = Enc::new().bytes(1, &chain_link).finish();
+        self.staged = Some(Staged {
+            link,
+            secrets: None,
+        });
+        Ok(body)
+    }
+
+    /// A device's label, opened with the epochs this device holds; none when
+    /// it has none or it cannot be read.
+    fn label_of(&self, sealed: &[u8], device_id: &[u8; 16]) -> Option<Label> {
+        let secrets = self.secrets.as_ref()?;
+        label::open(&KeyView(&self.account_id, secrets), device_id, sealed)
+            .ok()
+            .flatten()
+    }
+
+    /// The server refused the staged link: drop it and the secrets it would
+    /// have moved to.
+    pub fn chain_refused(&mut self) {
+        self.staged = None;
     }
 
     // --- Writing
@@ -491,17 +891,20 @@ impl Account {
             epoch,
             ciphertext: b64(&ct),
         });
+        self.count_op(collection, now_ms);
         Ok((hlc_ms, hlc_count))
     }
 
     /// The next `PushRequest` and how many ops it carries, or none when
-    /// nothing waits.
-    pub fn push_body(&self) -> Result<Option<(Vec<u8>, usize)>> {
+    /// nothing waits. After `stale_epoch` on a push of several ops it
+    /// carries one op at a time (keys.md, "After `stale_epoch`").
+    pub fn push_body(&mut self) -> Result<Option<(Vec<u8>, usize)>> {
+        let limit = if self.probe { 1 } else { PUSH_OPS };
         let mut e = Enc::new();
         let (mut n, mut size) = (0, 0);
         for p in &self.pending {
             let ct = unb64(&p.ciphertext)?;
-            if n == PUSH_OPS || (n > 0 && size + ct.len() > PUSH_BYTES) {
+            if n == limit || (n > 0 && size + ct.len() > PUSH_BYTES) {
                 break;
             }
             size += ct.len() + 32;
@@ -514,7 +917,85 @@ impl Account {
             e = e.bytes(1, &op);
             n += 1;
         }
+        self.last_push = n;
         Ok((n > 0).then(|| (e.finish(), n)))
+    }
+
+    /// The last push was refused with `stale_epoch`: the account moved to a
+    /// new epoch while ops waited. Take the chain and the key updates first.
+    /// If that push carried one op, it and every op after it were never
+    /// stored: they are written again under the current epoch and `true` is
+    /// returned. Otherwise some of the first may be stored under the old
+    /// epoch (a lost answer), so the next pushes carry one op at a time
+    /// until one is refused again.
+    pub fn push_stale(&mut self) -> Result<bool> {
+        if self.probe || self.last_push <= 1 {
+            // The server refused the first waiting op's epoch, so the chain
+            // has moved past it; a chain that has not is behind.
+            let epoch = self.chain.as_ref().map(Chain::epoch);
+            if self.pending.first().map(|p| p.epoch) == epoch {
+                return Err(Error::Conflict("fetch the chain and the key updates first"));
+            }
+            self.reseal()?;
+            self.probe = false;
+            Ok(true)
+        } else {
+            self.probe = true;
+            Ok(false)
+        }
+    }
+
+    /// Writes every waiting op again under the current epoch, from the first
+    /// one of each feed that is not under it: same seq, change, clock and
+    /// `seen`, the current chain head, a fresh nonce, and each `prev_hash`
+    /// the hash of the op before it as written again.
+    fn reseal(&mut self) -> Result<()> {
+        let (chain, secrets) = self.current()?;
+        let epoch = chain.epoch();
+        let (head_seq, head_hash) = (chain.head_seq(), chain.head_hash());
+        let view = KeyView(&self.account_id, secrets);
+        let ark = view
+            .ark(epoch)
+            .ok_or(Error::Malformed("no key for the current epoch"))?;
+        let mut rewritten: BTreeMap<String, [u8; 32]> = BTreeMap::new();
+        let mut out = Vec::with_capacity(self.pending.len());
+        for p in &self.pending {
+            if p.epoch == epoch && !rewritten.contains_key(&p.collection) {
+                out.push(p.clone());
+                continue;
+            }
+            let ct = unb64(&p.ciphertext)?;
+            let d = Delivered {
+                device_id: &self.device_id,
+                collection: &p.collection,
+                seq: p.seq,
+                epoch: p.epoch,
+            };
+            let old = data::open_own_op(&view, &d, &ct)?;
+            let op = OpPayload {
+                epoch,
+                chain_seq: head_seq,
+                chain_hash: head_hash,
+                prev_hash: rewritten.get(&p.collection).copied().or(old.prev_hash),
+                ..old
+            };
+            let ck = data::collection_key(ark, &self.account_id, epoch, &p.collection);
+            let ct = data::write_op(&self.dsk, &ck, &op)?;
+            rewritten.insert(p.collection.clone(), data::op_hash(&op.encode()));
+            out.push(Pending {
+                collection: p.collection.clone(),
+                seq: p.seq,
+                epoch,
+                ciphertext: b64(&ct),
+            });
+        }
+        for (c, h) in rewritten {
+            if let Some(own) = self.own.get_mut(&c) {
+                own.1 = h;
+            }
+        }
+        self.pending = out;
+        Ok(())
     }
 
     /// The server stored the first `count` waiting ops.
@@ -566,6 +1047,7 @@ impl Account {
             return Ok(out);
         };
         let keys = KeyView(&self.account_id, secrets);
+        let mut counted = Vec::new();
         loop {
             let mut progressed = false;
             let mut keep = Vec::new();
@@ -578,6 +1060,16 @@ impl Account {
                     out.refused += 1;
                     continue;
                 };
+                // An op a restored snapshot covers, or one applied before
+                // and delivered again: nothing to do (data.md, "Receiving a
+                // snapshot").
+                if self
+                    .feeds
+                    .last(&device_id, &p.collection)
+                    .is_some_and(|(seq, _)| seq >= p.seq)
+                {
+                    continue;
+                }
                 let d = Delivered {
                     device_id: &device_id,
                     collection: &p.collection,
@@ -587,6 +1079,7 @@ impl Account {
                 match data::receive_op(&keys, chain, &mut self.feeds, &d, &ct) {
                     Ok(Received::Applied { op, .. }) => {
                         progressed = true;
+                        counted.push(op.collection.clone());
                         self.seen_ms = self.seen_ms.max(op.hlc_ms.min(now_ms + CLOCK_LEEWAY_MS));
                         out.changes.push(Change {
                             collection: op.collection.clone(),
@@ -614,6 +1107,9 @@ impl Account {
             if !progressed {
                 break;
             }
+        }
+        for c in counted {
+            self.count_op(&c, now_ms);
         }
         Ok(out)
     }
@@ -650,6 +1146,250 @@ impl Account {
         for (d, c, seq, _) in self.feeds.entries() {
             self.acked.insert((hex(&d), c), seq);
         }
+    }
+
+    // --- Snapshots (sync.md, "Snapshots"; collections.md, "Snapshots")
+
+    fn count_op(&mut self, collection: &str, now_ms: i64) {
+        let e = self
+            .since_snapshot
+            .entry(collection.to_owned())
+            .or_insert((0, now_ms));
+        e.0 = e.0.saturating_add(1);
+    }
+
+    /// The collections due a snapshot: about 1,000 ops applied or written
+    /// since the last one, or a week since the first of them.
+    pub fn snapshot_due(&self, now_ms: i64) -> Vec<String> {
+        self.since_snapshot
+            .iter()
+            .filter(|(_, (n, first))| {
+                *n >= SNAPSHOT_OPS || (*n > 0 && now_ms - first >= SNAPSHOT_AGE_MS)
+            })
+            .map(|(c, _)| c.clone())
+            .collect()
+    }
+
+    /// The `CreateSnapshotRequest` for a snapshot of `collection` whose
+    /// state is `body` (collections.md, "Snapshots"), as the app holds it
+    /// after merging every change this device returned and wrote. Seals it
+    /// under the current epoch, with the heads of every feed of the
+    /// collection this device has applied and its own, and keeps it for
+    /// [`Account::snapshot_part`].
+    pub fn snapshot_body(&mut self, collection: &str, body: &[u8], now_ms: i64) -> Result<Vec<u8>> {
+        if !data::valid_collection(collection) {
+            return Err(Error::Malformed("collection"));
+        }
+        if self.pending.iter().any(|p| p.collection == collection) {
+            return Err(Error::Conflict("push the collection's waiting ops first"));
+        }
+        let mut heads: Vec<FeedPoint> = self
+            .feeds
+            .entries()
+            .into_iter()
+            .filter(|(d, c, _, _)| c == collection && *d != self.device_id)
+            .map(|(device_id, _, seq, op_hash)| FeedPoint {
+                device_id,
+                seq,
+                op_hash,
+            })
+            .collect();
+        if let Some(&(seq, op_hash)) = self.own.get(collection) {
+            heads.push(FeedPoint {
+                device_id: self.device_id,
+                seq,
+                op_hash,
+            });
+        }
+        if heads.is_empty() {
+            return Err(Error::Conflict("nothing to snapshot"));
+        }
+        if heads.len() > data::MAX_POINTS {
+            return Err(Error::LimitReached("snapshot heads"));
+        }
+        let (chain, secrets) = self.current()?;
+        let epoch = chain.epoch();
+        let view = KeyView(&self.account_id, secrets);
+        let ark = view
+            .ark(epoch)
+            .ok_or(Error::Malformed("no key for the current epoch"))?;
+        let ck = data::collection_key(ark, &self.account_id, epoch, collection);
+        let (chain_seq, chain_hash) = (chain.head_seq(), chain.head_hash());
+        let (hlc_ms, hlc_count) = self.tick(now_ms);
+        let snap = data::SnapshotPayload {
+            account_id: self.account_id,
+            device_id: self.device_id,
+            collection: collection.to_owned(),
+            epoch,
+            chain_seq,
+            chain_hash,
+            hlc_ms,
+            hlc_count,
+            heads: heads.clone(),
+            body_size: 0,
+            body_hash: [0; 32],
+        };
+        let ciphertext = data::write_snapshot(&self.dsk, &ck, &snap, body)?;
+        let parts = ciphertext.len().div_ceil(SNAPSHOT_PART);
+        let mut e = Enc::new().bytes(1, collection.as_bytes()).uint(2, epoch);
+        for h in &heads {
+            e = e.bytes(
+                3,
+                &Enc::new()
+                    .bytes(1, &h.device_id)
+                    .bytes(2, collection.as_bytes())
+                    .uint(3, h.seq)
+                    .finish(),
+            );
+        }
+        let req = e
+            .uint(4, ciphertext.len() as u64)
+            .uint(5, parts as u64)
+            .finish();
+        self.outgoing = Some(Outgoing {
+            collection: collection.to_owned(),
+            ciphertext,
+        });
+        Ok(req)
+    }
+
+    /// How many parts the snapshot being uploaded has.
+    pub fn snapshot_parts(&self) -> u32 {
+        self.outgoing
+            .as_ref()
+            .map_or(0, |o| o.ciphertext.len().div_ceil(SNAPSHOT_PART) as u32)
+    }
+
+    /// The `SnapshotPart` body of part `n` (from 1) of the snapshot being
+    /// uploaded, for `PUT /v1/sync/snapshots/{id}/parts/{n}`.
+    pub fn snapshot_part(&self, n: u32) -> Result<Vec<u8>> {
+        let o = self
+            .outgoing
+            .as_ref()
+            .ok_or(Error::Malformed("no snapshot is being uploaded"))?;
+        let part = o
+            .ciphertext
+            .chunks(SNAPSHOT_PART)
+            .nth(
+                (n as usize)
+                    .checked_sub(1)
+                    .ok_or(Error::Malformed("part"))?,
+            )
+            .ok_or(Error::Malformed("part"))?;
+        Ok(Enc::new().bytes(1, part).finish())
+    }
+
+    /// The server completed the snapshot: the count of ops since the last
+    /// one starts again.
+    pub fn snapshot_uploaded(&mut self) {
+        if let Some(o) = self.outgoing.take() {
+            self.since_snapshot.remove(&o.collection);
+        }
+    }
+
+    /// From a `ListSnapshotsResponse`, the current snapshot of `collection`
+    /// to restore, as `(snapshot_id, parts)`: the newest, when this device
+    /// has applied nothing of the collection from any other device. Keeps
+    /// its listing for [`Account::snapshot_take_part`].
+    pub fn snapshot_pick(
+        &mut self,
+        list: &[u8],
+        collection: &str,
+    ) -> Result<Option<([u8; 16], u32)>> {
+        let applied = self
+            .feeds
+            .entries()
+            .iter()
+            .any(|(d, c, _, _)| c == collection && *d != self.device_id);
+        if applied {
+            return Ok(None);
+        }
+        let r = read(list)?;
+        for s in r.all(1) {
+            let s = read(s)?;
+            if s.string(3) != collection {
+                continue;
+            }
+            let id: [u8; 16] = array(s.bytes(1), "snapshot id")?;
+            let mut heads = Vec::new();
+            for h in s.all(5) {
+                let h = read(h)?;
+                heads.push((array::<16>(h.bytes(1), "device id")?, h.u64(3)));
+            }
+            let (size, parts) = (s.u64(6), s.u64(7));
+            if size == 0 || size > data::MAX_SNAPSHOT_CIPHERTEXT as u64 || parts == 0 || parts > 64
+            {
+                return Err(Error::Malformed("snapshot listing"));
+            }
+            self.incoming = Some(Incoming {
+                device_id: array(s.bytes(2), "device id")?,
+                collection: collection.to_owned(),
+                epoch: s.u64(4),
+                heads,
+                size,
+                parts: parts as u32,
+                data: Vec::new(),
+            });
+            return Ok(Some((id, parts as u32)));
+        }
+        Ok(None)
+    }
+
+    /// Takes the `SnapshotPart` of part `n` of the snapshot being restored;
+    /// parts come in order, from 1.
+    pub fn snapshot_take_part(&mut self, n: u32, body: &[u8]) -> Result<()> {
+        let i = self
+            .incoming
+            .as_mut()
+            .ok_or(Error::Malformed("no snapshot is being restored"))?;
+        let done = i.data.len().div_ceil(SNAPSHOT_PART) as u32;
+        if n != done + 1 || n > i.parts {
+            return Err(Error::Malformed("snapshot part out of order"));
+        }
+        let data = read(body)?.bytes(1).to_vec();
+        if data.is_empty()
+            || data.len() > SNAPSHOT_PART
+            || i.data.len() + data.len() > i.size as usize
+        {
+            return Err(Error::Malformed("snapshot part size"));
+        }
+        i.data.extend_from_slice(&data);
+        Ok(())
+    }
+
+    /// Verifies the snapshot whose parts were taken (data.md, "Receiving a
+    /// snapshot") and restores its heads, so ops they cover are skipped.
+    /// Returns its collection and body, for the app to apply as
+    /// collections.md, "Snapshots" says.
+    pub fn snapshot_restore(&mut self) -> Result<(String, Zeroizing<Vec<u8>>)> {
+        let i = self
+            .incoming
+            .take()
+            .ok_or(Error::Malformed("no snapshot is being restored"))?;
+        if i.data.len() as u64 != i.size {
+            return Err(Error::Malformed("snapshot parts missing"));
+        }
+        let (secrets, chain) = (
+            self.secrets
+                .as_ref()
+                .ok_or(Error::Malformed("no account secrets"))?,
+            self.chain.as_ref().ok_or(Error::Malformed("no chain"))?,
+        );
+        let d = Delivered {
+            device_id: &i.device_id,
+            collection: &i.collection,
+            seq: 0,
+            epoch: i.epoch,
+        };
+        let r = data::receive_snapshot(
+            &KeyView(&self.account_id, secrets),
+            chain,
+            &d,
+            &i.heads,
+            &i.data,
+        )?;
+        self.feeds.restore(&i.collection, &r.snapshot.heads);
+        Ok((i.collection, r.body))
     }
 
     // --- Keeping it
@@ -709,6 +1449,24 @@ impl Account {
             clock_count: self.clock.1,
             seen_ms: self.seen_ms,
             cursor: self.cursor.clone(),
+            key_updates: self
+                .key_updates
+                .iter()
+                .map(|(seq, s)| KeyUpdateJ {
+                    seq: *seq,
+                    sealed: b64(s),
+                })
+                .collect(),
+            key_updates_after: self.key_updates_after,
+            since_snapshot: self
+                .since_snapshot
+                .iter()
+                .map(|(c, (n, first))| SinceJ {
+                    collection: c.clone(),
+                    ops: *n,
+                    first_ms: *first,
+                })
+                .collect(),
         };
         (
             serde_json::to_string(&keys).expect("serializable"),
@@ -772,6 +1530,13 @@ impl Account {
         a.clock = (s.clock_ms, s.clock_count);
         a.seen_ms = s.seen_ms;
         a.cursor = s.cursor;
+        for u in s.key_updates.into_iter().take(MAX_KEPT_UPDATES) {
+            a.key_updates.push((u.seq, unb64(&u.sealed)?));
+        }
+        a.key_updates_after = s.key_updates_after;
+        for f in s.since_snapshot {
+            a.since_snapshot.insert(f.collection, (f.ops, f.first_ms));
+        }
         Ok(a)
     }
 
@@ -794,6 +1559,382 @@ pub fn read_session(body: &[u8]) -> Result<(String, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two devices of one account, joined by hand as pairing would.
+    fn two_devices() -> (Account, Account) {
+        let mut a = Account::create("http://localhost:8080", 1_000)
+            .unwrap()
+            .account;
+        let b = join(&mut a);
+        (a, b)
+    }
+
+    /// A new device on `a`'s account, added by `a` and given its secrets.
+    fn join(a: &mut Account) -> Account {
+        let secrets = copy_secrets(a.secrets().unwrap());
+        let aik = sig::signing_key(&secrets.aik_seed);
+        let (b_id, b_dsk, b_dxk) = (
+            random::<16>(),
+            sig::generate_signing_key(),
+            StaticSecret::from(random::<32>()),
+        );
+        let entry = Entry::new(
+            &a.account_id,
+            aik.verifying_key().as_bytes(),
+            &b_id,
+            &b_dsk,
+            &recovery::x25519_public(&b_dxk),
+            b"",
+        )
+        .unwrap();
+        let link = a
+            .chain()
+            .unwrap()
+            .write_add_device(&aik, &entry, 2_000)
+            .unwrap();
+        a.take_link(&link.payload, &link.signature).unwrap();
+        let mut b = Account::joining(a.origin(), a.account_id, b_id, b_dsk, b_dxk);
+        b.install(secrets);
+        b.take_chain_page(&chain_page(a)).unwrap();
+        b
+    }
+
+    fn name_of(a: &Account, id: &[u8; 16]) -> serde_json::Value {
+        a.devices()
+            .into_iter()
+            .find(|d| d["device_id"] == hex(id))
+            .unwrap()["name"]
+            .clone()
+    }
+
+    #[test]
+    fn devices_are_named_in_the_chain() {
+        let phone = Label {
+            name: "Phone".into(),
+            platform: "android".into(),
+        };
+        let mut a = Account::create_named("http://localhost:8080", Some(&phone), 1_000)
+            .unwrap()
+            .account;
+        assert_eq!(name_of(&a, &a.device_id()), "Phone");
+        let mut b = join(&mut a);
+        assert!(
+            name_of(&b, &b.device_id()).is_null(),
+            "a new device joins unnamed"
+        );
+
+        // B names itself after it joins; A reads it from the chain.
+        let body = b
+            .rename_body(&b.device_id(), "Laptop", "windows", 2_000)
+            .unwrap();
+        assert!(
+            read(&body).unwrap().bytes(2).is_empty(),
+            "no bundle with a rename"
+        );
+        b.chain_written().unwrap();
+        assert_eq!(name_of(&b, &b.device_id()), "Laptop");
+        a.take_chain_page(&chain_page(&b)).unwrap();
+        let shown = a.devices();
+        let laptop = shown
+            .iter()
+            .find(|d| d["device_id"] == hex(&b.device_id()))
+            .unwrap();
+        assert_eq!(
+            (laptop["name"].as_str(), laptop["platform"].as_str()),
+            (Some("Laptop"), Some("windows"))
+        );
+
+        // Names written under epoch 0 still read after a rotation.
+        a.rotate_epoch_body(3_000).unwrap();
+        a.chain_written().unwrap();
+        assert_eq!(name_of(&a, &b.device_id()), "Laptop");
+        assert!(
+            a.rename_body(&b.device_id(), "", "", 4_000).is_err(),
+            "a name is not empty"
+        );
+        assert!(
+            a.rename_body(&b.device_id(), &"x".repeat(65), "", 4_000)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_new_device_restores_a_snapshot_and_pulls_what_follows() {
+        let (mut a, mut b) = two_devices();
+        a.write("history", b"one", 2_000).unwrap();
+        a.write("history", b"two", 2_000).unwrap();
+        let (a_ops, _) = a.push_body().unwrap().unwrap();
+        a.pushed(2);
+        b.take_pull(&pull_page(&a, &a_ops), 3_000).unwrap();
+        b.write("history", b"three", 3_000).unwrap();
+        let (b_ops, _) = b.push_body().unwrap().unwrap();
+        b.pushed(1);
+        a.take_pull(&pull_page(&b, &b_ops), 4_000).unwrap();
+        assert_eq!(a.snapshot_due(4_000), Vec::<String>::new());
+        assert_eq!(
+            a.snapshot_due(4_000 + SNAPSHOT_AGE_MS),
+            vec!["history".to_owned()]
+        );
+
+        // A snapshots: its own feed at 2 and B's at 1.
+        let state = br#"{"items":[]}"#;
+        let req = a.snapshot_body("history", state, 5_000).unwrap();
+        let r = read(&req).unwrap();
+        assert_eq!(
+            (r.string(1), r.all(3).len(), a.snapshot_parts()),
+            ("history".to_owned(), 2, 1)
+        );
+        let part = a.snapshot_part(1).unwrap();
+        assert!(a.snapshot_part(2).is_err());
+        a.snapshot_uploaded();
+        assert!(a.snapshot_due(4_000 + SNAPSHOT_AGE_MS).is_empty());
+
+        // The server's listing of it, as GET /v1/sync/snapshots gives it.
+        let id = [0x5a; 16];
+        let mut info = Enc::new()
+            .bytes(1, &id)
+            .bytes(2, &a.device_id)
+            .bytes(3, b"history")
+            .uint(4, 0);
+        for h in r.all(3) {
+            info = info.bytes(5, h);
+        }
+        let info = info.uint(6, r.u64(4)).uint(7, r.u64(5)).finish();
+        let list = Enc::new().bytes(1, &info).finish();
+
+        // C joins, restores, and skips the ops the snapshot covers.
+        let mut c = join(&mut a);
+        assert!(c.snapshot_pick(&list, "likes").unwrap().is_none());
+        assert_eq!(c.snapshot_pick(&list, "history").unwrap(), Some((id, 1)));
+        assert!(c.snapshot_restore().is_err(), "parts first");
+        c.snapshot_pick(&list, "history").unwrap();
+        assert!(c.snapshot_take_part(2, &part).is_err());
+        c.snapshot_take_part(1, &part).unwrap();
+        let (coll, body) = c.snapshot_restore().unwrap();
+        assert_eq!((coll.as_str(), body.as_slice()), ("history", &state[..]));
+        let mut all = pull_page(&a, &a_ops);
+        all.extend(pull_page(&b, &b_ops));
+        let got = c.take_pull(&all, 6_000).unwrap();
+        assert_eq!((got.changes.len(), got.refused), (0, 0));
+        // With history applied, C picks no snapshot of it again.
+        assert!(c.snapshot_pick(&list, "history").unwrap().is_none());
+
+        // What follows the heads applies.
+        b.write("history", b"four", 7_000).unwrap();
+        let (more, _) = b.push_body().unwrap().unwrap();
+        let got = c.take_pull(&pull_page(&b, &more), 7_000).unwrap();
+        assert_eq!((changes(&got), got.refused), (vec![b"four".to_vec()], 0));
+
+        // A snapshot waits for the collection's own ops to be pushed.
+        b.write("history", b"five", 8_000).unwrap();
+        assert!(b.snapshot_body("history", state, 8_000).is_err());
+    }
+
+    /// `GetChainResponse` with every link of `a`'s chain.
+    fn chain_page(a: &Account) -> Vec<u8> {
+        let mut e = Enc::new();
+        for l in a.chain().unwrap().links() {
+            e = e.bytes(
+                1,
+                &Enc::new()
+                    .bytes(1, &l.payload)
+                    .bytes(2, &l.signature)
+                    .finish(),
+            );
+        }
+        e.finish()
+    }
+
+    /// What the server keeps of an `AppendChainRequest`: the key update for
+    /// `device`, as a `GetKeyUpdatesResponse`, and how many updates it had.
+    fn key_page(append: &[u8], device: &[u8; 16]) -> (Vec<u8>, usize) {
+        let r = read(append).unwrap();
+        let seq = read(read(r.bytes(1)).unwrap().bytes(1)).unwrap().u64(3);
+        assert!(!r.bytes(2).is_empty(), "the bundle travels with the link");
+        let updates = r.all(3);
+        let mut e = Enc::new();
+        for u in &updates {
+            let u = read(u).unwrap();
+            if u.bytes(1) == device {
+                e = e.bytes(1, &Enc::new().uint(1, seq).bytes(2, u.bytes(2)).finish());
+            }
+        }
+        (e.finish(), updates.len())
+    }
+
+    /// The `PullResponse` the server gives another device for these ops of
+    /// `writer`.
+    fn pull_page(writer: &Account, push: &[u8]) -> Vec<u8> {
+        let mut e = Enc::new();
+        for o in read(push).unwrap().all(1) {
+            let o = read(o).unwrap();
+            e = e.bytes(
+                1,
+                &Enc::new()
+                    .bytes(1, &writer.device_id)
+                    .bytes(2, o.bytes(1))
+                    .uint(3, o.u64(2))
+                    .uint(4, o.u64(3))
+                    .bytes(5, o.bytes(4))
+                    .finish(),
+            );
+        }
+        e.finish()
+    }
+
+    fn changes(p: &Pulls) -> Vec<Vec<u8>> {
+        p.changes
+            .iter()
+            .map(|c| unb64(&c.change).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn rotations_reach_the_other_device_and_waiting_ops_are_written_again() {
+        let (mut a, mut b) = two_devices();
+        // B has an op waiting under epoch 0 when A rotates.
+        b.write("likes", b"x", 3_000).unwrap();
+        let rotate = a.rotate_epoch_body(3_000).unwrap();
+        let (page, n) = key_page(&rotate, &b.device_id);
+        assert_eq!(n, 2, "one update per device, the writer's own included");
+        assert_eq!(
+            a.key_state(),
+            KeyState::Current,
+            "nothing changes until the server has it"
+        );
+        a.chain_written().unwrap();
+        assert_eq!(
+            (a.chain().unwrap().epoch(), a.key_state()),
+            (1, KeyState::Current)
+        );
+
+        // B pushes, and the server refuses it: the epoch moved. B fetches
+        // the chain, then its key update, then writes the op again.
+        let (_, count) = b.push_body().unwrap().unwrap();
+        assert_eq!(count, 1);
+        assert!(b.push_stale().is_err(), "the keys first");
+        b.take_chain_page(&chain_page(&a)).unwrap();
+        assert_eq!(b.key_state(), KeyState::Missing);
+        assert_eq!(b.apply_key_updates().unwrap(), KeyState::Missing);
+        assert_eq!(b.key_updates_after(), 0);
+        assert!(!b.take_key_updates_page(&page).unwrap());
+        assert_eq!(b.key_updates_after(), 2);
+        assert_eq!(b.apply_key_updates().unwrap(), KeyState::Current);
+        assert!(b.push_stale().unwrap());
+        let (push, _) = b.push_body().unwrap().unwrap();
+        b.pushed(1);
+        let got = a.take_pull(&pull_page(&b, &push), 4_000).unwrap();
+        assert_eq!((changes(&got), got.refused), (vec![b"x".to_vec()], 0));
+
+        // Two more ops; the server stored the first before A rotated again,
+        // and its answer was lost.
+        b.write("likes", b"y", 5_000).unwrap();
+        b.write("likes", b"z", 5_000).unwrap();
+        let (both, count) = b.push_body().unwrap().unwrap();
+        assert_eq!(count, 2);
+        let stored_y = {
+            let o = read(&both).unwrap().all(1)[0].to_vec();
+            Enc::new().bytes(1, &o).finish()
+        };
+        let rotate = a.rotate_epoch_body(6_000).unwrap();
+        a.chain_written().unwrap();
+        // The push of both is refused: stale_epoch. B probes one at a time.
+        assert!(!b.push_stale().unwrap());
+        let (one, count) = b.push_body().unwrap().unwrap();
+        assert_eq!((count, &one), (1, &stored_y), "the first, as it was");
+        b.pushed(1); // a retry of a stored op succeeds
+        let (_, count) = b.push_body().unwrap().unwrap();
+        assert_eq!(count, 1);
+        b.take_chain_page(&chain_page(&a)).unwrap();
+        b.take_key_updates_page(&key_page(&rotate, &b.device_id).0)
+            .unwrap();
+        assert_eq!(b.apply_key_updates().unwrap(), KeyState::Current);
+        assert!(b.push_stale().unwrap(), "z alone is written again");
+        let (z, count) = b.push_body().unwrap().unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(
+            read(read(&z).unwrap().all(1)[0]).unwrap().u64(3),
+            2,
+            "under epoch 2"
+        );
+        b.pushed(1);
+        // A reads y under epoch 1 and z under epoch 2, in feed order.
+        let mut pages = pull_page(&b, &stored_y);
+        pages.extend_from_slice(&pull_page(&b, &z));
+        let got = a.take_pull(&pages, 7_000).unwrap();
+        assert_eq!(
+            (changes(&got), got.refused),
+            (vec![b"y".to_vec(), b"z".to_vec()], 0)
+        );
+
+        // Kept and loaded again, B still has its keys.
+        let (k, s) = b.to_files();
+        let again = Account::from_files(&k, &s).unwrap();
+        assert_eq!(again.key_state(), KeyState::Current);
+    }
+
+    #[test]
+    fn a_removed_device_gets_no_new_keys() {
+        let (mut a, mut b) = two_devices();
+        let old_aik = a.secrets().unwrap().aik_public();
+        assert!(
+            a.remove_device_body(&a.device_id(), 2_000).is_err(),
+            "not itself"
+        );
+        let body = a.remove_device_body(&b.device_id(), 3_000).unwrap();
+        let (none, n) = key_page(&body, &b.device_id);
+        assert_eq!(n, 1, "only the device that remains");
+        a.chain_written().unwrap();
+        let s = a.secrets().unwrap();
+        assert_ne!(s.aik_public(), old_aik);
+        assert_eq!(
+            (s.newest_epoch(), a.chain().unwrap().aik()),
+            (1, s.aik_public())
+        );
+        assert_eq!(
+            a.devices().iter().filter(|d| d["active"] == true).count(),
+            1
+        );
+
+        // B sees its removal and has no update to take.
+        b.take_chain_page(&chain_page(&a)).unwrap();
+        b.take_key_updates_page(&none).unwrap();
+        assert_eq!(b.apply_key_updates().unwrap(), KeyState::Missing);
+        assert!(b.write("likes", b"x", 4_000).is_err());
+    }
+
+    #[test]
+    fn a_writer_that_lost_the_answer_takes_its_own_key_update() {
+        let (mut a, b) = two_devices();
+        let body = a.remove_device_body(&b.device_id(), 3_000).unwrap();
+        let (mine, _) = key_page(&body, &a.device_id);
+        // The server stored it; A stopped before chain_written, and starts
+        // again from its files, with nothing staged.
+        let (k, s) = a.to_files();
+        let mut a = Account::from_files(&k, &s).unwrap();
+        assert!(a.chain_written().is_err());
+        let link = read(read(&body).unwrap().bytes(1)).unwrap();
+        // The server's chain: A's, then the removal (repeated fields of a
+        // message concatenate).
+        let mut page = chain_page(&a);
+        page.extend(
+            Enc::new()
+                .bytes(
+                    1,
+                    &Enc::new()
+                        .bytes(1, link.bytes(1))
+                        .bytes(2, link.bytes(2))
+                        .finish(),
+                )
+                .finish(),
+        );
+        a.take_chain_page(&page).unwrap();
+        assert_eq!(a.key_state(), KeyState::Missing);
+        a.take_key_updates_page(&mine).unwrap();
+        assert_eq!(a.apply_key_updates().unwrap(), KeyState::Current);
+        assert_eq!(a.secrets().unwrap().aik_public(), a.chain().unwrap().aik());
+        a.write("likes", b"after", 4_000).unwrap();
+    }
 
     #[test]
     fn origins_are_canonical() {

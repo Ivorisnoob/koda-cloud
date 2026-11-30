@@ -55,7 +55,8 @@ All endpoints except health, challenge, account creation, recovery and pairing r
 | `POST /v1/account/delete-challenge` | A challenge for deleting the account, for the session's device |
 | `DELETE /v1/account` | Delete everything, now. Requires the session and that challenge signed by the device's DSK. Rules: [spec/v1/recovery.md](../spec/v1/recovery.md). |
 | `GET /v1/chain?after=<seq>` | Device chain links after a sequence number, paged |
-| `POST /v1/chain` | Append a signed link. The server checks the signature against the AIK in force (`bad_signature`), the encoding (`malformed`), the sequence, the previous hash and the link's meaning (`chain_conflict`), and the device limit (`limit_reached`). A removal hands the account over to a new AIK, and a device cannot submit its own removal. A removal or epoch rotation carries the re-sealed recovery bundle in the same request (`malformed` without it, or with one on any other link). An identical retry succeeds without a second effect, even one signed by an AIK since handed over. Rules: [spec/v1/chain.md](../spec/v1/chain.md). |
+| `POST /v1/chain` | Append a signed link. The server checks the signature against the AIK in force (`bad_signature`), the encoding (`malformed`), the sequence, the previous hash and the link's meaning (`chain_conflict`), and the device limit (`limit_reached`). A removal hands the account over to a new AIK, and a device cannot submit its own removal. A removal or epoch rotation carries the re-sealed recovery bundle and a key update for every device active after it in the same request (`malformed` without them, or with them on any other link). An identical retry succeeds without a second effect, even one signed by an AIK since handed over. Rules: [spec/v1/chain.md](../spec/v1/chain.md). |
+| `GET /v1/key-updates?after=<seq>` | The session's device's key updates after a link: each removal's or rotation's new ARK, and a removal's new AIK, sealed to this device ([spec/v1/keys.md](../spec/v1/keys.md)), paged |
 | `GET /v1/devices/{id}/keys` | A device's public keys, as they appear in the chain |
 | `POST /v1/recovery/challenge`, `POST /v1/recovery/bundle` | Fetch the wrapped bundle by signing a challenge with the recovery key; earns a 10-minute recovery grant |
 | `GET /v1/recovery/chain`, `POST /v1/recovery/device` | With the grant: read the chain, and add the recovering device with one `add_device` link, past the device limit |
@@ -221,9 +222,10 @@ Members who may control the room send `room_command` messages; only the controll
 
 | Thing | Limit |
 |---|---|
-| Request body | 1 MB, except blob uploads; smaller per route (authentication 1 KB, pairing open and join 1 KB, chain append 80 KB, account creation 80 KB, pairing message 68 KB) |
+| Request body | 1 MB, except blob uploads; smaller per route (authentication 1 KB, pairing open and join 1 KB, chain append 640 KB, account creation 80 KB, pairing message 68 KB) |
 | Chain link | 8 KB signed payload; 10,000 links per chain, not counting removals |
 | Wrapped recovery bundle | 64 KB |
+| Key updates | 512 bytes each, one per active device; 1000 active devices per account whatever the plan |
 | Ops per push | 500 |
 | Op ciphertext | 64 KB |
 | Blob | Server limit, 5 MB default |

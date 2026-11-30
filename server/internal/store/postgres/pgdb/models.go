@@ -95,6 +95,13 @@ type Invite struct {
 	UsesLeft         int64
 }
 
+type KeyUpdate struct {
+	AccountID []byte
+	Seq       int64
+	DeviceID  []byte
+	Sealed    []byte
+}
+
 type MlsCommit struct {
 	GroupID        []byte
 	Epoch          int64
