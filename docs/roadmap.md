@@ -43,6 +43,8 @@ The next three steps, in order, are below under "Next": key updates (so a device
 
 **Recovery in `client/`** (vectors `recovery.json`: words, RSK, RXK and a bundle, with rejects): `recovery.*` runs words → challenge → bundle → grant → chain → `add_device` with the bundle checked against the chain (its AIK in force, its signature, its head, its epoch) → the account, which signs in and rotates the epoch. `account.replace_recovery` makes new words and re-seals the bundle to them, and `account.delete` signs the deletion challenge. The end-to-end run replaces the words, has the old ones refused, recovers a new device with the new ones, and deletes the account.
 
+**For the apps' screens** (2 December 2026): `recovery.word_list` gives BIP-39's list, so a recovery screen can check and complete each word as it is typed, and `snapshot.created` reads the server's answer to a new snapshot (the id its parts go to), so no app needs protobuf of its own. The end-to-end run uploads its snapshot through it.
+
 **The server as a container** (`server/Dockerfile`, built in CI).
 
 ## Next, in order

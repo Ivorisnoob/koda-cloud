@@ -246,6 +246,7 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
             reg.recoveries.insert(id, r);
             Ok(json!({ "recovery": id }))
         }
+        "recovery.word_list" => Ok(json!({"words": recovery::word_list().collect::<Vec<_>>()})),
         "recovery.challenge" => Ok(json!({"body": b64(&recovering(reg, p)?.challenge_body())})),
         "recovery.bundle" => {
             let body = recovering(reg, p)?.bundle_body(&bytes(p, "challenge")?)?;
@@ -294,6 +295,14 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
             let a = acct(reg, p)?;
             let body = a.snapshot_body(s(p, "collection")?, &bytes(p, "body")?, now)?;
             Ok(json!({"body": b64(&body), "parts": a.snapshot_parts()}))
+        }
+        "snapshot.created" => {
+            // The `CreateSnapshotResponse`: the id the parts go to, in the
+            // URL form, so an app needs no protobuf of its own.
+            let raw = bytes(p, "body")?;
+            let r = read(&raw)?;
+            let id: [u8; 16] = array(r.bytes(1), "snapshot id")?;
+            Ok(json!({"snapshot_id": b32(&id), "expires_ms": r.u64(2) as i64}))
         }
         "account.snapshot_part" => {
             let part = u32::try_from(n(p, "n")?).map_err(|_| Error::Malformed("part"))?;
@@ -630,5 +639,49 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
             Ok(json!({}))
         }
         _ => Err(Error::Malformed("unknown method")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask(method: &str, params: Value) -> Value {
+        let req = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
+        serde_json::from_slice(&call(&req)).unwrap()
+    }
+
+    #[test]
+    fn snapshot_created_reads_the_id_in_url_form() {
+        let id = [7u8; 16];
+        let body = Enc::new().bytes(1, &id).uint(2, 1_764_000_000_000).finish();
+        let r = ask("snapshot.created", json!({"body": b64(&body)}));
+        assert_eq!(r["ok"]["snapshot_id"], b32(&id));
+        assert_eq!(r["ok"]["expires_ms"], 1_764_000_000_000_i64);
+    }
+
+    #[test]
+    fn the_word_list_is_bip39s_and_spells_new_words() {
+        let list = ask("recovery.word_list", json!({}))["ok"]["words"].clone();
+        let list: Vec<&str> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w.as_str().unwrap())
+            .collect();
+        assert_eq!((list.len(), list[0], list[2047]), (2048, "abandon", "zoo"));
+        let created = ask(
+            "account.create",
+            json!({"origin": "http://localhost:8090", "now_ms": 1_000}),
+        );
+        let words = created["ok"]["words"].as_str().unwrap();
+        assert!(words.split(' ').all(|w| list.contains(&w)));
+    }
+
+    #[test]
+    fn snapshot_created_refuses_a_short_id() {
+        let short = Enc::new().bytes(1, &[1, 2, 3]).finish();
+        let r = ask("snapshot.created", json!({"body": b64(&short)}));
+        assert_eq!(r["error"]["kind"], "malformed");
     }
 }
