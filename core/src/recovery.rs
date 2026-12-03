@@ -31,7 +31,9 @@ pub const BUNDLE_INFO: &[u8] = b"koda-cloud/v1/recovery-bundle";
 /// The largest wrapped bundle the server stores (chain.md, "Appending").
 pub const MAX_WRAPPED: usize = 64 * 1024;
 
-fn word_list() -> impl Iterator<Item = &'static str> {
+/// BIP-39's English list, in order: the only words a recovery key is
+/// spelt with, so an app can check and complete each word as it is typed.
+pub fn word_list() -> impl Iterator<Item = &'static str> {
     WORDS.lines()
 }
 

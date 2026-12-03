@@ -43,17 +43,19 @@ The next three steps, in order, are below under "Next": key updates (so a device
 
 **Recovery in `client/`** (vectors `recovery.json`: words, RSK, RXK and a bundle, with rejects): `recovery.*` runs words → challenge → bundle → grant → chain → `add_device` with the bundle checked against the chain (its AIK in force, its signature, its head, its epoch) → the account, which signs in and rotates the epoch. `account.replace_recovery` makes new words and re-seals the bundle to them, and `account.delete` signs the deletion challenge. The end-to-end run replaces the words, has the old ones refused, recovers a new device with the new ones, and deletes the account.
 
+**For the apps' screens** (2 December 2026): `recovery.word_list` gives BIP-39's list, so a recovery screen can check and complete each word as it is typed, and `snapshot.created` reads the server's answer to a new snapshot (the id its parts go to), so no app needs protobuf of its own. The end-to-end run uploads its snapshot through it.
+
 **The server as a container** (`server/Dockerfile`, built in CI).
+
+**In the apps, built but not yet tried against a server** (2 December 2026, pull requests open in each app's repository): Koda for iPhone and Mac has removing and renaming devices, key updates with `stale_epoch` handling, `history` with clears, snapshots, device names, recovery from the words, replacing them and deleting the account. Koda for Android binds the client through JNI and has all of that from the start, alongside `likes` and `playlists` written in the same shapes as Koda for iPhone and Mac, and pairing by typed code (no QR code yet). Both need this change to the client merged first.
 
 ## Next, in order
 
-1. **Removing a device in the apps.** `client/` has it (above); the apps need a Remove button in the device list that calls `account.remove_device`, fetching key updates after every chain fetch, and handling `stale_epoch` with `account.push_stale`.
-2. **History and snapshots in the apps.** Map each app's plays onto `history` (Koda for iPhone and Mac keys its `PlayEvent`s by song and start time, not by `PlayEvent.id`), write snapshots when `account.snapshot_due` says, and restore them on a new device before pulling.
-3. **Device names in the apps.** Pass the device's name and platform to `account.create`, call `account.rename` for itself after pairing installs, offer renaming in the device list, and show `name` there.
-4. **Recovery in the apps.** Screens for typing the 24 words (`recovery.*`), for replacing them (`account.replace_recovery`), and for deleting the account (`account.delete`); after a recovery, ask the person to remove the devices they lost.
-5. **The rest of the collections.** `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `settings`, `profile`, `youtube_accounts`, with the merge types of protocol.md section 4, and `playlists` moved to per-field registers and a Fugue song list. Each needs the owner's decisions where the apps differ.
-6. **The other apps.** Koda for Android (JNI) and Koda for Windows (P/Invoke) bind the same two C functions; their JSON calls are in `client/README.md`.
-7. **A real server.** Hosting is the owner's choice and stays out of these docs. `server/Dockerfile` or the binary behind TLS (server.md, "Running it"); the public URL must never change once devices have signed in.
+1. **Try the apps against a server.** Two devices of each app and one of the other: pair, sync both ways, remove, rename, recover a third with the words, and restore a new device from snapshots.
+2. **QR pairing in Koda for Android**, as Koda for iPhone and Mac scans it.
+3. **The rest of the collections.** `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `settings`, `profile`, `youtube_accounts`, with the merge types of protocol.md section 4, and `playlists` moved to per-field registers and a Fugue song list. Each needs the owner's decisions where the apps differ.
+4. **Koda for Windows.** It binds the same two C functions through P/Invoke; the JSON calls are in `client/README.md`.
+5. **A real server.** Hosting is the owner's choice and stays out of these docs. `server/Dockerfile` or the binary behind TLS (server.md, "Running it"); the public URL must never change once devices have signed in.
 
 ## Picking it up on another machine
 
@@ -73,7 +75,7 @@ The next three steps, in order, are below under "Next": key updates (so a device
 
 Things noticed and not yet fixed, so they are not lost:
 
-- protocol.md's `inbox` collection is not in sync.md's collection list (step 5).
+- protocol.md's `inbox` collection is not in sync.md's collection list (step 3).
 - The client's request bodies and response readers live in `client/`, not `core/`; they move into `core/` if a binding other than the C ABI ever needs them.
 - collections.md's `playlists` is one register per playlist, not protocol.md's per-field registers and Fugue list: concurrent edits of one playlist keep only the later.
 - The client puts every applied feed in each op's `seen`, not only when changed (data.md allows sending them more often than needed).
@@ -82,4 +84,4 @@ Things noticed and not yet fixed, so they are not lost:
 - A removal does not yet rotate presence or MLS memberships (security.md section 9, step 2): neither is built.
 - `client/` holds a snapshot whole in memory while it uploads or restores it, up to 64 MB.
 - Each collection's merge rules exist only in collections.md and in the apps; `core/` has no shared implementation of them yet.
-- Step 5's collections need the owner's decisions: subscriptions and the blocklist exist only in Koda for Android (Koda for iPhone and Mac's "Not interested" is a different thing), which settings sync, what `taste` and `profile` hold, and whether `playlists` moves to per-field registers and a Fugue song list now. `video_progress` and `search_history` have the same shape in both apps.
+- Step 3's collections need the owner's decisions: subscriptions and the blocklist exist only in Koda for Android (Koda for iPhone and Mac's "Not interested" is a different thing), which settings sync, what `taste` and `profile` hold, and whether `playlists` moves to per-field registers and a Fugue song list now. `video_progress` and `search_history` have the same shape in both apps.

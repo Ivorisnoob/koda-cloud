@@ -12,7 +12,7 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
-use koda_client::codec::{self, b64, unb64};
+use koda_client::codec::{b64, unb64};
 use serde_json::{Value, json};
 
 fn call(method: &str, params: Value) -> Value {
@@ -533,7 +533,10 @@ fn main() {
         Some(&a_token),
         &unb64(s["body"].as_str().unwrap()).unwrap(),
     );
-    let id = codec::b32(codec::read(&created).unwrap().bytes(1));
+    let id = call("snapshot.created", json!({"body": b64(&created)}))["snapshot_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     for n in 1..=s["parts"].as_u64().unwrap() {
         let part = call("account.snapshot_part", json!({"account": a, "n": n}));
         http.ok(
