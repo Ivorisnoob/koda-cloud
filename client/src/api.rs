@@ -340,6 +340,29 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
             let (token, expires) = account::read_session(&bytes(p, "body")?)?;
             Ok(json!({"token": token, "expires_ms": expires}))
         }
+        "usage.read" => {
+            let u = account::read_usage(&bytes(p, "body")?)?;
+            let l = &u.limits;
+            Ok(json!({
+                "plan": u.plan,
+                "limits": {
+                    "devices": l.devices,
+                    "restore_days": l.restore_days,
+                    "blob_bytes": l.blob_bytes,
+                    "sync_bytes": l.sync_bytes,
+                    "room_size": l.room_size,
+                    "open_rooms": l.open_rooms,
+                    "server_smart_features": l.server_smart_features,
+                    "upload_alerts_channels": l.upload_alerts_channels,
+                },
+                "usage": {
+                    "devices": u.devices,
+                    "blob_bytes": u.blob_bytes,
+                    "sync_bytes": u.sync_bytes,
+                },
+                "read_only": u.read_only,
+            }))
+        }
         "account.chain_after" => Ok(json!({"after": acct(reg, p)?.chain_after()})),
         "account.chain_page" => {
             let more = acct(reg, p)?.take_chain_page(&bytes(p, "body")?)?;

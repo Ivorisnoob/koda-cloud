@@ -45,6 +45,8 @@ The next step is trying the apps against that server, then the rest of the colle
 
 **For the apps' screens** (2 December 2026): `recovery.word_list` gives BIP-39's list, so a recovery screen can check and complete each word as it is typed, and `snapshot.created` reads the server's answer to a new snapshot (the id its parts go to), so no app needs protobuf of its own. The end-to-end run uploads its snapshot through it.
 
+**The plan for the apps' screens** (4 December 2026): `usage.read` reads the server's answer to `GET /v1/account` (the plan's name, its limits, what the account uses, and whether this device is past the device limit and read-only), so an app shows limits as the server sets them without protobuf of its own or a plan of its own.
+
 **The server as a container** (`server/Dockerfile`, built in CI).
 
 **A public server** (4 December 2026): the container behind a TLS proxy, on PostgreSQL, at an address that will not change. Where it runs is the owner's choice and stays out of these docs. The end-to-end run, through a local relay to https, passes against it.
