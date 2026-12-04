@@ -19,6 +19,7 @@ use x25519_dalek::StaticSecret;
 
 use crate::account::{self, Account, copy_secrets};
 use crate::codec::{array, b32, b64, b64url, hex, read, unb64, unhex};
+use crate::live::{self, Frame};
 use crate::recover::Recovering;
 
 enum Pair {
@@ -638,8 +639,78 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
             reg.pairs.remove(&n(p, "pair")?);
             Ok(json!({}))
         }
+        "live.hello" => Ok(json!({"frame": b64(&live::hello(s(p, "token")?))})),
+        "live.clock" => Ok(json!({"frame": b64(&live::clock(ms(p)?))})),
+        "live.server_now" => Ok(json!({"server_ms": acct(reg, p)?.server_now(ms(p)?)})),
+        "live.send" => {
+            let to = p["to"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .map(|v| array(&unhex(v.as_str().unwrap_or_default())?, "device id"))
+                .collect::<Result<Vec<[u8; 16]>>>()?;
+            if to.len() > live::MAX_RECIPIENTS {
+                return Err(Error::Malformed("more than 64 recipients"));
+            }
+            let body = live::body_from(&p["message"])?;
+            let message = live::body_json(&body);
+            let now = ms(p)?;
+            let ct = acct(reg, p)?.seal_self(body, now)?;
+            Ok(json!({"frame": b64(&live::self_frame(&to, &ct)?), "message": message}))
+        }
+        "live.read" => {
+            let now = ms(p)?;
+            let frame = bytes(p, "frame")?;
+            read_live(acct(reg, p)?, &frame, now)
+        }
         _ => Err(Error::Malformed("unknown method")),
     }
+}
+
+fn ids_json(ids: &[[u8; 16]]) -> Vec<String> {
+    ids.iter().map(|d| hex(d)).collect()
+}
+
+/// Reads one frame from the live connection (client/README.md, "Live").
+fn read_live(a: &mut Account, frame: &[u8], now: i64) -> Result<Value> {
+    Ok(match live::read_frame(frame)? {
+        Frame::Welcome {
+            device_id,
+            server_ms,
+            session_expires_ms,
+            online,
+        } => {
+            a.set_server_offset(server_ms - now);
+            json!({"type": "welcome", "device_id": hex(&device_id), "server_ms": server_ms,
+                   "session_expires_ms": session_expires_ms, "online": ids_json(&online)})
+        }
+        Frame::Peers(online) => json!({"type": "peers", "online": ids_json(&online)}),
+        Frame::Clock { t0, t1, t2 } => {
+            let (offset, rtt) = live::clock_offset(t0, t1, t2, now);
+            a.set_server_offset(offset);
+            json!({"type": "clock", "offset_ms": offset, "rtt_ms": rtt})
+        }
+        Frame::SyncHint => json!({"type": "sync_hint"}),
+        Frame::ChainHint(seq) => {
+            let need = a.chain().is_none_or(|c| seq > c.head_seq());
+            json!({"type": "chain_hint", "seq": seq, "need_chain": need})
+        }
+        Frame::SelfMessage { from, ciphertext } => match a.open_self(&from, &ciphertext, now) {
+            Ok(m) => json!({"type": "self", "from": hex(&from), "sent_ms": m.sent_ms,
+                            "message": live::body_json(&m.body)}),
+            Err(Error::Refused { step, reason }) => json!({"type": "self", "from": hex(&from),
+                "refused": {"step": step, "reason": reason},
+                "need_chain": step == 5 && reason == "chain behind"}),
+            Err(e) => return Err(e),
+        },
+        Frame::Error {
+            code,
+            retry_after_ms,
+        } => json!({"type": "error", "code": code, "retry_after_ms": retry_after_ms}),
+        Frame::Bye(reason) => json!({"type": "bye", "reason": reason}),
+        Frame::Unknown(t) => json!({"type": "unknown", "frame_type": t}),
+    })
 }
 
 #[cfg(test)]

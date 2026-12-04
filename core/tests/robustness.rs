@@ -328,3 +328,85 @@ fn account_secrets_never_panic() {
         let _ = AccountSecrets::decode(&mutate(&mut r, &secrets));
     }
 }
+
+/// A receiver at chain head 1, epoch 0, whose chain has every link but
+/// knows no device, so mutated messages reach every check before the
+/// signature's.
+struct LiveAcct(Acct);
+
+impl Keys for LiveAcct {
+    fn account_id(&self) -> &[u8; 16] {
+        &self.0.id
+    }
+    fn ark(&self, epoch: u64) -> Option<&[u8; 32]> {
+        self.0.ark(epoch)
+    }
+}
+
+impl ChainView for LiveAcct {
+    fn link_hash(&self, seq: u64) -> Option<[u8; 32]> {
+        (seq <= 1).then_some([0u8; 32])
+    }
+    fn active_dsk(&self, _: u64, _: &[u8; 16]) -> Option<ed25519_dalek::VerifyingKey> {
+        None
+    }
+    fn epoch_at(&self, seq: u64) -> Option<u64> {
+        (seq <= 1).then_some(0)
+    }
+}
+
+#[test]
+fn self_messages_never_panic() {
+    use koda_core::live::{self, Receiver, SelfPayload};
+    let v = vectors("live.json");
+    let acct = LiveAcct(Acct {
+        id: hx(&v["account_id"]).try_into().unwrap(),
+        ark: hx(&v["ark"]).try_into().unwrap(),
+    });
+    let pk = live::presence_key(&acct.0.ark, &acct.0.id, 0);
+    let msgs = v["messages"].as_array().unwrap();
+    let me = [9u8; 16];
+    let rcv = Receiver {
+        me: &me,
+        head: 1,
+        last_counter: 0,
+        now_server_ms: msgs[0]["now_ms"].as_i64().unwrap(),
+    };
+    let mut r = Rng(0x6c69_7665);
+    for i in 0..ROUNDS {
+        let m = &msgs[i % msgs.len()];
+        let from: [u8; 16] = hx(&m["from"]).try_into().unwrap();
+        // The payload alone.
+        let _ = SelfPayload::decode(&mutate(&mut r, &hx(&m["payload"])));
+        // Mutated plaintext sealed properly reaches steps 3 to 7.
+        let signed = mutate(&mut r, &hx(&m["signed_self"]));
+        if let Ok(ct) = live::seal_signed_self(&pk, &live::self_aad(&acct.0.id, &from, 0), 0, &signed, &[7u8; 24]) {
+            let _ = live::receive_self(&acct, &acct, &rcv, &from, &ct);
+        }
+        // Mutated ciphertext.
+        let ct = mutate(&mut r, &hx(&m["ciphertext"]));
+        let _ = live::receive_self(&acct, &acct, &rcv, &from, &ct);
+    }
+    for rj in v["rejects"].as_array().unwrap() {
+        let from: [u8; 16] = hx(&rj["from"]).try_into().unwrap();
+        let _ = live::receive_self(&acct, &acct, &rcv, &from, &hx(&rj["ciphertext"]));
+    }
+    // Random bytes of every short length, and plaintexts shorter than the
+    // length prefix.
+    for n in 0..300 {
+        let b: Vec<u8> = (0..n).map(|_| r.next() as u8).collect();
+        let _ = SelfPayload::decode(&b);
+        let _ = live::receive_self(&acct, &acct, &rcv, &[1u8; 16], &b);
+    }
+    for n in 0..5 {
+        let ct = live::seal_signed_self(
+            &pk,
+            &live::self_aad(&acct.0.id, &[1u8; 16], 0),
+            0,
+            &vec![0u8; n],
+            &[7u8; 24],
+        )
+        .unwrap();
+        let _ = live::receive_self(&acct, &acct, &rcv, &[1u8; 16], &ct);
+    }
+}
