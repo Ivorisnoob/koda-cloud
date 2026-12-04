@@ -108,7 +108,15 @@ func NewToken() (string, []byte) {
 // ParseBearer extracts the token hash from an Authorization header value.
 func ParseBearer(header string) ([]byte, bool) {
 	tok, ok := strings.CutPrefix(header, "Bearer ")
-	if !ok || len(tok) != TokenTextSize {
+	if !ok {
+		return nil, false
+	}
+	return ParseToken(tok)
+}
+
+// ParseToken returns the hash of a token as text, as auth.md issues it.
+func ParseToken(tok string) ([]byte, bool) {
+	if len(tok) != TokenTextSize {
 		return nil, false
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(tok)
@@ -245,6 +253,7 @@ type Session struct {
 	TokenHash []byte
 	AccountID ids.ID
 	DeviceID  ids.ID
+	ExpiresMs int64
 }
 
 // Authenticate resolves an Authorization header to a session.
@@ -253,6 +262,20 @@ func (a *Authenticator) Authenticate(ctx context.Context, header string) (Sessio
 	if !ok {
 		return Session{}, apierr.New(apierr.SessionExpired, "no token")
 	}
+	return a.authenticate(ctx, hash)
+}
+
+// AuthenticateToken resolves a token as text, as a live connection's hello
+// carries it, to a session, exactly as Authenticate does a header.
+func (a *Authenticator) AuthenticateToken(ctx context.Context, token string) (Session, error) {
+	hash, ok := ParseToken(token)
+	if !ok {
+		return Session{}, apierr.New(apierr.SessionExpired, "no token")
+	}
+	return a.authenticate(ctx, hash)
+}
+
+func (a *Authenticator) authenticate(ctx context.Context, hash []byte) (Session, error) {
 	s, err := a.db.Session(ctx, hash)
 	if errors.Is(err, store.ErrNotFound) {
 		return Session{}, apierr.New(apierr.SessionExpired, "unknown token")
@@ -271,7 +294,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, header string) (Sessio
 	if s.DeviceRemoved {
 		return Session{}, apierr.New(apierr.DeviceRemoved, "removed")
 	}
-	return Session{TokenHash: hash, AccountID: s.AccountID, DeviceID: s.DeviceID}, nil
+	return Session{TokenHash: hash, AccountID: s.AccountID, DeviceID: s.DeviceID, ExpiresMs: s.ExpiresMs}, nil
 }
 
 // Logout revokes a session.

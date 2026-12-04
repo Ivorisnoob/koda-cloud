@@ -27,6 +27,7 @@ where `context` is an ASCII string from the table. Because every context is foll
 | `koda-cloud/v1/key-update` | the AIK in force after the link | a key update's contents (inside its sealed form; the server never sees it) | [keys.md](keys.md) |
 | `koda-cloud/v1/op` | the writer's DSK | an op's `payload` (inside its ciphertext; the server never sees it) | [data.md](data.md) |
 | `koda-cloud/v1/snapshot` | the writer's DSK | a snapshot's `payload` (inside its ciphertext) | [data.md](data.md) |
+| `koda-cloud/v1/self` | the sender's DSK | a self message's `payload` (inside its ciphertext; the server never sees it) | [live.md](live.md) |
 
 Pairing adds no signature context: the new device's binding is the `device-binding` signature above. Its tags and derivations have contexts of their own, listed in [pairing.md](pairing.md#the-exchange).
 

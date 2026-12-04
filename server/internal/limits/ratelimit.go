@@ -36,6 +36,7 @@ const (
 	IPInviteLookup    = "ip_invite_lookup"
 	IPRequest         = "ip_request"
 	Device            = "device"
+	LiveFrame         = "live_frame"
 	AccountPush       = "account_push"
 	AccountBlobUpload = "account_blob_upload"
 	AccountInvite     = "account_invite"
@@ -70,6 +71,10 @@ var DefaultRules = map[string]Rule{
 	IPRequest: {PerMinute: 1200, Burst: 300},
 	// Every authenticated request of one device: sync, chain, keys.
 	Device: {PerMinute: 600, Burst: 120},
+	// Clock and self frames on one device's live connection. Presence is
+	// every 30 s while playing and on each change; a held seek button or a
+	// volume slider is throttled by the app.
+	LiveFrame: {PerMinute: 120, Burst: 60},
 	// Pushes are batched up to 500 ops; a busy library still pushes rarely.
 	AccountPush: {PerMinute: 120, Burst: 60},
 	// Covers and pictures change rarely.

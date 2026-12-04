@@ -10,6 +10,7 @@ import (
 	"github.com/Ivorisnoob/koda-cloud/server/internal/apierr"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/auth"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/chain"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/ids"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/limits"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1"
@@ -98,6 +99,9 @@ func (a *api) recoveryDevice(r *http.Request, body []byte) (proto.Message, int, 
 	case err != nil:
 		return nil, 0, err
 	}
+	if !res.Duplicate {
+		a.Live.ChainHint(g.AccountID, ids.ID{}, res.Link.Seq)
+	}
 	return &cloudv1.AppendChainResponse{HeadSeq: res.Link.Seq, HeadHash: res.Link.Hash[:]}, http.StatusOK, nil
 }
 
@@ -130,8 +134,10 @@ func (a *api) deleteAccount(r *http.Request, body []byte) (proto.Message, int, e
 	if err := decode(body, &req); err != nil {
 		return nil, 0, err
 	}
-	if err := a.Auth.DeleteAccount(r.Context(), sessionOf(r.Context()), req.GetNonce(), req.GetSignature()); err != nil {
+	s := sessionOf(r.Context())
+	if err := a.Auth.DeleteAccount(r.Context(), s, req.GetNonce(), req.GetSignature()); err != nil {
 		return nil, 0, err
 	}
+	a.Live.AccountDeleted(s.AccountID)
 	return nil, http.StatusNoContent, nil
 }

@@ -27,7 +27,7 @@ server/
   internal/pairing/      pairing mailboxes: codes, participant tokens, waiting reads
   internal/invites/      invites and friendships
   internal/mls/          MLS delivery: key packages, per-group epoch ordering, fan-out, offline queue
-  internal/live/         the WebSocket hub, presence routing, clock sync
+  internal/live/         the live connection's hub: who is online, hints, routing sealed self frames, clock answers
   internal/limits/       plans, quotas and rate limits
   internal/store/        database access (generated with sqlc), migrations
   internal/health/       /ping and /v1/status
@@ -40,7 +40,7 @@ server/
 tools/                   a separate Go module pinning the build tools (sqlc, buf, protoc-gen-go, govulncheck)
 ```
 
-`internal/blobs`, `invites`, `mls` and `live` arrive with their milestones; their tables are already in the first migration. Pairing replaced its placeholder tables in migration 3, snapshots theirs in migration 5.
+`internal/blobs`, `invites` and `mls` arrive with their milestones; their tables are already in the first migration. Pairing replaced its placeholder tables in migration 3, snapshots theirs in migration 5.
 
 **Dependencies, each justified:**
 
@@ -150,11 +150,11 @@ Token buckets, in memory, per key:
 | Key | Applies to |
 |---|---|
 | IP address | Account creation, challenges, pairing (and, tighter, pairing joins), invite lookups, `/v1/status`, and every request carrying a session token, counted before the token is looked up |
-| Device | Every authenticated request, live frames |
+| Device | Every authenticated request and live connection hello (`device`); clock and self frames on the live connection (`live_frame`) |
 | Account | Pushes, blob uploads, invites created |
 | Mailbox | Messages posted to one pairing mailbox |
 
-A limited request gets `429 rate_limited` with `retry_after_ms`. Limits are generous for real use and tight for scripts; the numbers live in code (`internal/limits/ratelimit.go`) with a comment on each, and can be overridden in configuration under `rate_limits`. IPv6 addresses are keyed by their /64. Server-wide buckets also cap login signature checks (`server_auth`) and new pairing mailboxes (`server_pairing_open`), so a flood from many addresses cannot become unbounded work or rows. Each limiter holds a bounded number of keys; when full it drops buckets that have refilled and, if that is not enough, refuses new keys rather than growing.
+A limited request gets `429 rate_limited` with `retry_after_ms`; a limited live frame is dropped and answered with an `error` frame carrying the same. The server holds at most 10,000 live connections; past that an upgrade gets `503 rate_limited`. The hub that tracks them is in one process's memory, so a server runs as one instance (spec/v1/live.md). Limits are generous for real use and tight for scripts; the numbers live in code (`internal/limits/ratelimit.go`) with a comment on each, and can be overridden in configuration under `rate_limits`. IPv6 addresses are keyed by their /64. Server-wide buckets also cap login signature checks (`server_auth`) and new pairing mailboxes (`server_pairing_open`), so a flood from many addresses cannot become unbounded work or rows. Each limiter holds a bounded number of keys; when full it drops buckets that have refilled and, if that is not enough, refuses new keys rather than growing.
 
 ### Abuse
 - Pairing codes (40 bits, 10 minutes) and invite ids are long enough that guessing one is hopeless within their life and the rate limits; joins have their own tighter per-IP limit (`ip_pairing_join`). A code guessed or seen anyway only gives a place in the mailbox: pairing in place of a device still needs the digits the person compares to match (spec/v1/pairing.md).

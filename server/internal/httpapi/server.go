@@ -21,6 +21,7 @@ import (
 	"github.com/Ivorisnoob/koda-cloud/server/internal/auth"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/health"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/limits"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/live"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/pairing"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/syncstore"
@@ -64,7 +65,10 @@ type Deps struct {
 	Maintenance func() bool
 	// Activity, if set, counts the API's requests for the janitor.
 	Activity *Activity
-	Now      func() time.Time
+	// Live, if set, serves GET /v1/live and hears of pushes, chain links,
+	// removals, logouts and deletions.
+	Live *live.Hub
+	Now  func() time.Time
 }
 
 type api struct {
@@ -120,6 +124,8 @@ func New(d Deps) http.Handler {
 	route("POST", "/v1/auth/challenge", a.gate(a.limitIP(limits.IPAuth, a.handle(maxBodyAuth, a.challenge))))
 	route("POST", "/v1/auth/session", a.gate(a.limitIP(limits.IPAuth, a.limitGlobal(limits.ServerAuth, a.handle(maxBodyAuth, a.session)))))
 	route("POST", "/v1/auth/logout", a.gate(a.authed(a.handle(maxBodyAuth, a.logout))))
+
+	route("GET", "/v1/live", a.gate(a.limitIP(limits.IPRequest, http.HandlerFunc(a.live))))
 
 	route("POST", "/v1/sync/push", a.gate(a.authed(a.limitAccount(limits.AccountPush, a.handle(maxBodyDefault, a.pushOps)))))
 	route("GET", "/v1/sync/pull", a.gate(a.authed(a.handle(0, a.pullOps))))

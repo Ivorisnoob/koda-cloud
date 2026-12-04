@@ -253,6 +253,12 @@ func (a *api) appendChain(r *http.Request, body []byte) (proto.Message, int, err
 	case err != nil:
 		return nil, 0, err
 	}
+	if !res.Duplicate {
+		if res.Link.Kind == chain.KindRemoveDevice {
+			a.Live.DeviceRemoved(s.AccountID, res.Link.TargetDevice)
+		}
+		a.Live.ChainHint(s.AccountID, s.DeviceID, res.Link.Seq)
+	}
 	return &cloudv1.AppendChainResponse{HeadSeq: res.Link.Seq, HeadHash: res.Link.Hash[:]}, http.StatusOK, nil
 }
 
@@ -338,8 +344,10 @@ func (a *api) session(r *http.Request, body []byte) (proto.Message, int, error) 
 
 // POST /v1/auth/logout
 func (a *api) logout(r *http.Request, _ []byte) (proto.Message, int, error) {
-	if err := a.Auth.Logout(r.Context(), sessionOf(r.Context())); err != nil {
+	s := sessionOf(r.Context())
+	if err := a.Auth.Logout(r.Context(), s); err != nil {
 		return nil, 0, err
 	}
+	a.Live.LoggedOut(s)
 	return nil, http.StatusNoContent, nil
 }

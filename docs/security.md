@@ -62,7 +62,7 @@ Account secrets (held by every linked device, never by the server in the clear)
   ├─ Account root key (ARK_e)        32 bytes  one per epoch e; rotates when a device is removed
   └─ RXK and RSK public halves                 so any device can re-seal the bundle
         └─ HKDF ─▶ collection key CK(e, collection)   encrypts sync ops and snapshots
-        └─ HKDF ─▶ presence key PK(e)                 encrypts presence to your own devices
+        └─ HKDF ─▶ presence key PK(e)                 encrypts presence, handoff and commands to your own devices
         └─ HKDF ─▶ label key LK(e)                    encrypts device names in the chain
 
 Per device (generated on the device, private halves never leave it)
@@ -157,7 +157,7 @@ Account id, device ids, device public keys, every AIK public key the account has
 - **Safety codes.** Each friendship has a 60-digit code derived from both accounts' genesis AIKs, which never change, shown as a QR to scan in person. A friend whose AIK changes other than by a valid hand-over is flagged until re-verified.
 
 ### Presence
-- Your own devices receive presence encrypted with `PK(e)`.
+- Your own devices receive presence encrypted with `PK(e)`, as do handoff state and remote-control commands: each signed by the sending device's DSK, checked against the verified chain, and bound to its sender and epoch ([spec/v1/live.md](../spec/v1/live.md)). The server routes them by account and device id and learns which devices are connected and when, and the size bucket, time, sender and recipients of each, never what they say or which kind they are. Which devices it reports online is the server's word, used only for display.
 - Friends receive it through an **MLS group per sharer** whose members are the friends that person shares with. Removing a friend from it is an MLS commit, so the removed friend cannot read anything after that point (forward secrecy and post-compromise security come from MLS, not from code of ours).
 - Sharing per friend is a membership choice, enforced by keys, not by a server-side filter.
 
