@@ -34,6 +34,7 @@ pub mod data;
 mod error;
 pub mod keys;
 pub mod label;
+pub mod live;
 pub mod pairing;
 pub mod pb;
 mod primitives;

@@ -140,7 +140,7 @@ Sent on every change of what is playing, play or pause, a seek, or a change of q
 ### Handoff ("Take it here")
 
 1. The target T sends `handoff_request{nonce, source_device_id}` to the source S, with a fresh 16-byte `nonce`.
-2. S answers T with `handoff_state{nonce, target_device_id, ...}`: `queue` (up to 1000 `QueueEntry{occurrence_id, kind, youtube_id, hand_queued}`; a longer queue sends the window around the current entry), `current_occurrence_id`, `current` (the full `item` of the current entry), `position_ms`, `at_server_ms`, `playing`, `rate_permille`, `shuffle`, `unshuffled_order` (the queue's occurrence ids before shuffling, when shuffled), `repeat` (`off`, `all` or `one`) and `radio_seed`.
+2. S answers T with `handoff_state{nonce, target_device_id, ...}`: `queue` (up to 1000 `QueueEntry{occurrence_id, kind, youtube_id, hand_queued}`; a longer queue, or one whose message would not fit 49,152 bytes, sends a smaller window around the current entry), `current_occurrence_id`, `current` (the full `item` of the current entry), `position_ms`, `at_server_ms`, `playing`, `rate_permille`, `shuffle`, `unshuffled_order` (the queue's occurrence ids before shuffling, when shuffled), `repeat` (`off`, `all` or `one`) and `radio_seed`.
 3. T loads it, seeks to `position_ms + (now - at_server_ms)` and starts, then sends `handoff_done{nonce, source_device_id}`.
 4. S pauses on `handoff_done` carrying its own `nonce`, not before, so the music never stops if T fails. Without it in 10 seconds, S keeps playing.
 

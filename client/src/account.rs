@@ -13,6 +13,7 @@ use koda_core::chain::{Chain, Entry, Link};
 use koda_core::data::{self, Delivered, FeedPoint, Feeds, Keys, OpPayload, Received};
 use koda_core::keys::{self, Applied};
 use koda_core::label::{self, Label};
+use koda_core::live;
 use koda_core::pairing::AccountSecrets;
 use koda_core::pb::Enc;
 use koda_core::recovery::{self, RecoveryKey};
@@ -33,6 +34,10 @@ const ACK_HEADS: usize = 2000;
 /// Key updates fetched and not yet applied are bounded like a page of them
 /// (keys.md, "Fetching"), several pages over.
 const MAX_KEPT_UPDATES: usize = 4 * keys::MAX_UPDATES;
+
+/// Senders whose self message counters are kept: an account has at most
+/// 1000 active devices (server.md section 5).
+const MAX_SELF_SEEN: usize = 1000;
 /// A snapshot is due after this many ops of its collection, or this long
 /// after the first of them (protocol.md section 4).
 const SNAPSHOT_OPS: u64 = 1000;
@@ -154,6 +159,15 @@ struct SyncFile {
     key_updates: Vec<KeyUpdateJ>,
     key_updates_after: u64,
     since_snapshot: Vec<SinceJ>,
+    self_counter: u64,
+    self_seen: Vec<SelfSeenJ>,
+}
+
+/// The highest self message counter accepted from one device (live.md).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SelfSeenJ {
+    device_id: String,
+    counter: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -230,6 +244,12 @@ pub struct Account {
     incoming: Option<Incoming>,
     /// The secrets with a new recovery key, until the server has it.
     replacing: Option<AccountSecrets>,
+    /// The last counter this device used for a self message (live.md).
+    self_counter: u64,
+    /// The highest self message counter accepted from each other device.
+    self_seen: BTreeMap<[u8; 16], u64>,
+    /// The server's clock minus this device's, from the live connection.
+    server_offset_ms: i64,
 }
 
 struct Outgoing {
@@ -331,6 +351,9 @@ impl Account {
             outgoing: None,
             incoming: None,
             replacing: None,
+            self_counter: 0,
+            self_seen: BTreeMap::new(),
+            server_offset_ms: 0,
         }
     }
 
@@ -1467,6 +1490,15 @@ impl Account {
                     first_ms: *first,
                 })
                 .collect(),
+            self_counter: self.self_counter,
+            self_seen: self
+                .self_seen
+                .iter()
+                .map(|(d, counter)| SelfSeenJ {
+                    device_id: hex(d),
+                    counter: *counter,
+                })
+                .collect(),
         };
         (
             serde_json::to_string(&keys).expect("serializable"),
@@ -1537,7 +1569,74 @@ impl Account {
         for f in s.since_snapshot {
             a.since_snapshot.insert(f.collection, (f.ops, f.first_ms));
         }
+        a.self_counter = s.self_counter;
+        for f in s.self_seen.into_iter().take(MAX_SELF_SEEN) {
+            a.self_seen
+                .insert(array(&unhex(&f.device_id)?, "device id")?, f.counter);
+        }
         Ok(a)
+    }
+
+    // --- The live connection (live.md)
+
+    /// Takes the server's clock from a welcome or a clock exchange: the
+    /// server's clock minus this device's.
+    pub fn set_server_offset(&mut self, offset_ms: i64) {
+        self.server_offset_ms = offset_ms;
+    }
+
+    /// This device's estimate of the server's clock at `now_ms`.
+    pub fn server_now(&self, now_ms: i64) -> i64 {
+        now_ms.saturating_add(self.server_offset_ms)
+    }
+
+    /// Signs, numbers and seals a self message under the current epoch's
+    /// `PK(e)`. Keep the state file after it: it holds the counter.
+    pub fn seal_self(&mut self, body: live::Body, now_ms: i64) -> Result<Vec<u8>> {
+        let (chain, secrets) = self.current()?;
+        let epoch = chain.epoch();
+        let view = KeyView(&self.account_id, secrets);
+        let ark = view
+            .ark(epoch)
+            .ok_or(Error::Malformed("no key for the epoch"))?;
+        let pk = live::presence_key(ark, &self.account_id, epoch);
+        let counter = live::next_counter(self.self_counter, now_ms);
+        let msg = live::SelfPayload {
+            account_id: self.account_id,
+            device_id: self.device_id,
+            epoch,
+            chain_seq: chain.head_seq(),
+            chain_hash: chain.head_hash(),
+            counter,
+            sent_ms: self.server_now(now_ms).max(0),
+            body,
+        };
+        let ct = live::write_self(&self.dsk, &pk, &msg)?;
+        self.self_counter = counter;
+        Ok(ct)
+    }
+
+    /// Opens a self message from `from` and records its counter. Keep the
+    /// state file before carrying out a command or handoff state, so it
+    /// cannot be carried out twice.
+    pub fn open_self(
+        &mut self,
+        from: &[u8; 16],
+        ct: &[u8],
+        now_ms: i64,
+    ) -> Result<live::SelfPayload> {
+        let (chain, secrets) = self.current()?;
+        let r = live::Receiver {
+            me: &self.device_id,
+            head: chain.head_seq(),
+            last_counter: self.self_seen.get(from).copied().unwrap_or(0),
+            now_server_ms: self.server_now(now_ms),
+        };
+        let msg = live::receive_self(&KeyView(&self.account_id, secrets), chain, &r, from, ct)?;
+        if self.self_seen.len() < MAX_SELF_SEEN || self.self_seen.contains_key(from) {
+            self.self_seen.insert(*from, msg.counter);
+        }
+        Ok(msg)
     }
 
     /// This device's DSK, for pairing.
@@ -2064,5 +2163,68 @@ mod tests {
         let mut a2 = Account::from_files(&k, &s).unwrap();
         a2.write("likes", b"three", 5_000).unwrap();
         assert_eq!(a2.own["likes"].0, 3);
+    }
+
+    #[test]
+    fn self_messages_between_two_devices() {
+        use koda_core::live::{Action, Body, Command, PlayMode, Presence};
+        let (mut a, mut b) = two_devices();
+        let now = 1_764_000_000_000;
+        let presence = Body::Presence(Presence {
+            mode: PlayMode::Idle,
+            item: None,
+            position_ms: 0,
+            at_server_ms: now,
+            playing: false,
+            rate_permille: 1000,
+            queue_length: 0,
+            volume_percent: 40,
+        });
+        let ct = a.seal_self(presence.clone(), now).unwrap();
+        let got = b.open_self(&a.device_id, &ct, now + 300).unwrap();
+        assert_eq!(got.body, presence);
+        // Once seen, the same message is refused, even after a restart.
+        let (k, s) = b.to_files();
+        let mut b2 = Account::from_files(&k, &s).unwrap();
+        assert!(matches!(
+            b2.open_self(&a.device_id, &ct, now + 400),
+            Err(Error::Refused { step: 6, .. })
+        ));
+        // A command for b is carried out; one for a is not b's.
+        let seek = |target: [u8; 16]| {
+            Body::Command(Command {
+                target_device_id: target,
+                action: Action::Seek,
+                position_ms: 1_000,
+                volume_percent: 0,
+                item: None,
+                occurrence_id: None,
+                to_index: 0,
+                play_next: false,
+            })
+        };
+        let ct = a.seal_self(seek(b.device_id), now + 1).unwrap();
+        assert_eq!(
+            b2.open_self(&a.device_id, &ct, now + 500).unwrap().body,
+            seek(b.device_id)
+        );
+        let ct = a.seal_self(seek(a.device_id), now + 2).unwrap();
+        assert!(matches!(
+            b2.open_self(&a.device_id, &ct, now + 600),
+            Err(Error::Refused { step: 7, .. })
+        ));
+        // The sender's counter moves on across a restart too.
+        let before = a.self_counter;
+        let (k, s) = a.to_files();
+        let mut a2 = Account::from_files(&k, &s).unwrap();
+        a2.seal_self(presence.clone(), now).unwrap();
+        assert!(a2.self_counter > before);
+        // The receiver's clock offset: 2 minutes off is outside the window.
+        b2.set_server_offset(120_000);
+        let ct = a2.seal_self(presence, now + 10).unwrap();
+        assert!(matches!(
+            b2.open_self(&a.device_id, &ct, now + 10),
+            Err(Error::Refused { step: 6, .. })
+        ));
     }
 }

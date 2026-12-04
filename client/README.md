@@ -51,4 +51,29 @@ cargo run --example e2e -- http://localhost:8090     # against a local server, e
 
 Pairing outputs are `post` (`seq`, `body`: post it to the mailbox), `digits` (show them), `append` (`body` for `POST /v1/chain`, then `pair.appended`), `fetch_chain` (`account_id`: `pair.account`, sign in, fetch the chain and then the key updates, `pair.chain_fetched`; the key updates let N join an account whose epoch or AIK moved during the pairing), `install` (the joining account now holds the secrets: keep its files, then `pair.installed`) and `done`.
 
+## Live
+
+The live connection (spec/v1/live.md) is a WebSocket to `/v1/live` (`wss://` for an `https` origin) that the app opens and keeps; this crate makes every frame it sends and reads every frame it receives. Frames travel as base64 like every other body, and go on the socket as binary messages.
+
+| Method | Params | Answer |
+|---|---|---|
+| `live.hello` | `token` (a session token) | `frame`: send it first, within 10 seconds of connecting, and again with each new session before `session_expires_ms` |
+| `live.clock` | `now_ms` | `frame`: a clock exchange; the answer's `clock` keeps the account's estimate of the server's clock |
+| `live.server_now` | `account`, `now_ms` | `server_ms`: the server's clock as this device estimates it, for `at_server_ms` |
+| `live.send` | `account`, `message`, `now_ms`, and optionally `to` (device ids, at most 64; none: every other device) | `frame` and `message` as sealed (a handoff request's `nonce` is filled in when left out). Keep the state file after it: it holds the counter |
+| `live.read` | `account`, `frame`, `now_ms` | one of the types below |
+
+`live.read` answers by `type`:
+
+- `welcome`: `device_id`, `server_ms`, `session_expires_ms`, `online` (the account's other connected devices). The clock estimate is taken from it.
+- `peers`: `online`, whenever it changes.
+- `clock`: `offset_ms`, `rtt_ms`.
+- `sync_hint`: another device pushed; pull. `chain_hint`: `seq`, `need_chain` (fetch the chain and then the key updates).
+- `self`: `from`, `sent_ms` and `message`; or `refused` (`step`, `reason`) when the message is not carried out, with `need_chain` when this device's chain is behind the sender's (fetch it, then wait for the next). Keep the state file before carrying out a command or a handoff's state, so a restart cannot carry it out twice.
+- `error`: `code` and `retry_after_ms` (`rate_limited`, `maintenance`); `bye`: `reason` (`superseded`: another connection of this device took over, do not reconnect; `session_expired`: sign in and reconnect; `device_removed`: this device is off the account; `maintenance`: reconnect later). `unknown`: a frame type from a later version, ignored.
+
+A `message` is one of `presence` (`mode` `idle`, `music` or `video`, `item`, `position_ms`, `at_server_ms`, `playing`, `rate_permille`, `queue_length`, `volume_percent`), `handoff_request` (`nonce`, `source_device_id`), `handoff_state` (`nonce`, `target_device_id`, `queue` of `occurrence_id`, `kind`, `youtube_id`, `hand_queued`; `current_occurrence_id`, `current`, `position_ms`, `at_server_ms`, `playing`, `rate_permille`, `shuffle`, `unshuffled_order`, `repeat` `off`, `all` or `one`, `radio_seed`), `handoff_done` (`nonce`, `source_device_id`) and `command` (`target_device_id`, `action` one of `play`, `pause`, `next`, `previous`, `seek`, `set_volume`, `like`, `queue_add`, `queue_move`, `queue_remove`, `play_item`, `open_item`; `position_ms`, `volume_percent`, `item`, `occurrence_id`, `to_index`, `play_next`). An `item` is `kind` (`song` or `video`), `youtube_id`, `title`, `artist`, `artwork_url`, `duration_ms`, or null; ids are hex.
+
+When the connection drops, reconnect with backoff (one second, doubling to a minute, with jitter, reset after a minute connected) and a fresh hello; after `rate_limited` or `maintenance`, wait `retry_after_ms` first.
+
 Collections' `change` bytes, and a snapshot's `body`, are the app's, as spec/v1/collections.md writes them. A new device restores each collection's current snapshot (`GET /v1/sync/snapshots?collection=<c>`, `account.snapshot_pick`) before it pulls.

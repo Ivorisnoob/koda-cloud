@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use koda_core::chain::{Body, Chain};
 use koda_core::data::{self, ChainView, Delivered, Feeds, Keys, OpPayload, Received, SnapshotPayload};
+use koda_core::live::{self, Receiver, SelfPayload};
 use koda_core::pairing::{self, Step};
 use koda_core::{Error, auth, sig};
 use serde_json::Value;
@@ -894,4 +895,82 @@ fn recovery_words_keys_and_bundle() {
     let again = recovery::open_bundle(&rk.sealing_key(), &account_id, &sealed).unwrap();
     again.check(&chain).unwrap();
     assert_eq!(again.secrets.encode(), opened.secrets.encode());
+}
+
+#[test]
+fn live_self_messages() {
+    let (acct, p, _) = account();
+    let v = vectors("live.json");
+    assert_eq!(a16(&v["account_id"]), acct.account_id);
+    let pk = live::presence_key(&acct.ark, &acct.account_id, 0);
+    assert_eq!(pk.to_vec(), hx(&v["presence_key"]));
+    let head = v["head"].as_u64().unwrap();
+    assert_eq!(head, acct.chain.head_seq());
+
+    for c in v["next_counter"]["cases"].as_array().unwrap() {
+        let (last, ms, next) = (c[0].as_u64().unwrap(), c[1].as_i64().unwrap(), c[2].as_u64().unwrap());
+        assert_eq!(live::next_counter(last, ms), next);
+    }
+
+    for m in v["messages"].as_array().unwrap() {
+        let name = m["name"].as_str().unwrap();
+        let from = a16(&m["from"]);
+        let me = a16(&m["me"]);
+        let writer = if m["sender"] == "new" {
+            "new_device"
+        } else {
+            "existing_device"
+        };
+        // Writing: the payload decodes and re-encodes to the same bytes, and
+        // sealing it with the vector's nonce gives the vector's ciphertext.
+        let payload = SelfPayload::decode(&hx(&m["payload"])).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(payload.encode(), hx(&m["payload"]), "{name}");
+        assert_eq!(live::self_aad(&acct.account_id, &from, 0), hx(&m["aad"]), "{name}");
+        let nonce: [u8; 24] = hx(&m["nonce"]).try_into().unwrap();
+        let ct = live::seal_self(&seeds(&p, writer), &pk, &payload, &nonce).unwrap();
+        assert_eq!(ct, hx(&m["ciphertext"]), "{name}");
+        // Receiving.
+        let r = Receiver {
+            me: &me,
+            head,
+            last_counter: 0,
+            now_server_ms: m["now_ms"].as_i64().unwrap(),
+        };
+        let got = live::receive_self(&acct, &acct.chain, &r, &from, &ct).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(got, payload, "{name}");
+        // The same message again, once its counter is stored, is refused.
+        let again = Receiver {
+            last_counter: got.counter,
+            ..r
+        };
+        assert!(
+            matches!(
+                live::receive_self(&acct, &acct.chain, &again, &from, &ct),
+                Err(Error::Refused { step: 6, .. })
+            ),
+            "{name} replayed"
+        );
+    }
+}
+
+#[test]
+fn live_rejects() {
+    let (acct, _, _) = account();
+    let v = vectors("live.json");
+    let head = v["head"].as_u64().unwrap();
+    for rj in v["rejects"].as_array().unwrap() {
+        let name = rj["name"].as_str().unwrap();
+        let me = a16(&rj["me"]);
+        let r = Receiver {
+            me: &me,
+            head,
+            last_counter: rj["last_counter"].as_u64().unwrap(),
+            now_server_ms: rj["now_ms"].as_i64().unwrap(),
+        };
+        let want = rj["step"].as_u64().unwrap() as u8;
+        match live::receive_self(&acct, &acct.chain, &r, &a16(&rj["from"]), &hx(&rj["ciphertext"])) {
+            Err(Error::Refused { step, .. }) if step == want => {}
+            other => panic!("{name}: got {other:?}, want a refusal at step {want}"),
+        }
+    }
 }

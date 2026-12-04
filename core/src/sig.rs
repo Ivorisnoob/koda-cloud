@@ -40,6 +40,8 @@ pub mod contexts {
     pub const OP: &str = "koda-cloud/v1/op";
     /// A snapshot's payload, by the writer's DSK.
     pub const SNAPSHOT: &str = "koda-cloud/v1/snapshot";
+    /// A self message's payload, by the sender's DSK.
+    pub const SELF: &str = "koda-cloud/v1/self";
 }
 
 /// Checks 1 to 3 of signatures.md: canonical, on the curve, not of small

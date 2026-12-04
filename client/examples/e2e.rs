@@ -1,6 +1,8 @@
 //! Drives a running server through the client's JSON calls, exactly as an
 //! app does: device A creates an account and writes, a new device B pairs
-//! with it through a mailbox, and each pulls what the other wrote.
+//! with it through a mailbox, both see each other online and exchange
+//! presence and a command over the live connection, and each pulls what the
+//! other wrote.
 //!
 //! ```sh
 //! cargo run --example e2e -- http://localhost:8090
@@ -11,6 +13,7 @@
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::time::Duration;
 
 use koda_client::codec::{b64, unb64};
 use serde_json::{Value, json};
@@ -87,6 +90,149 @@ impl Http {
         );
         body
     }
+}
+
+/// A minimal WebSocket client (RFC 6455) for the live connection, as the
+/// apps' platform WebSockets are: binary frames, masked, pongs to pings.
+struct Ws {
+    s: TcpStream,
+}
+
+impl Ws {
+    fn connect(host: &str) -> Ws {
+        let mut s = TcpStream::connect(host).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let req = format!(
+            "GET /v1/live HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        s.write_all(req.as_bytes()).unwrap();
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            s.read_exact(&mut b).unwrap();
+            head.push(b[0]);
+        }
+        assert!(
+            head.starts_with(b"HTTP/1.1 101"),
+            "upgrade: {}",
+            String::from_utf8_lossy(&head)
+        );
+        Ws { s }
+    }
+
+    fn write(&mut self, opcode: u8, data: &[u8]) {
+        let mask = [0x5a, 0x17, 0xc3, 0x08];
+        let mut f = vec![0x80 | opcode];
+        match data.len() {
+            n if n < 126 => f.push(0x80 | n as u8),
+            n if n < 65_536 => {
+                f.push(0x80 | 126);
+                f.extend_from_slice(&(n as u16).to_be_bytes());
+            }
+            n => {
+                f.push(0x80 | 127);
+                f.extend_from_slice(&(n as u64).to_be_bytes());
+            }
+        }
+        f.extend_from_slice(&mask);
+        f.extend(data.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+        self.s.write_all(&f).unwrap();
+    }
+
+    fn send(&mut self, frame_b64: &Value) {
+        self.write(0x2, &unb64(frame_b64.as_str().unwrap()).unwrap());
+    }
+
+    /// The next binary message, answering pings on the way.
+    fn recv(&mut self) -> Vec<u8> {
+        loop {
+            let mut h = [0u8; 2];
+            self.s.read_exact(&mut h).unwrap();
+            let mut len = u64::from(h[1] & 0x7f);
+            if len == 126 {
+                let mut b = [0u8; 2];
+                self.s.read_exact(&mut b).unwrap();
+                len = u64::from(u16::from_be_bytes(b));
+            } else if len == 127 {
+                let mut b = [0u8; 8];
+                self.s.read_exact(&mut b).unwrap();
+                len = u64::from_be_bytes(b);
+            }
+            let mut payload = vec![0u8; len as usize];
+            self.s.read_exact(&mut payload).unwrap();
+            match h[0] & 0x0f {
+                0x2 => return payload,
+                0x9 => self.write(0xa, &payload),
+                0x8 => panic!("the server closed the live connection"),
+                _ => {}
+            }
+        }
+    }
+
+    /// Reads the next frame through the client.
+    fn read(&mut self, account: u64) -> Value {
+        let frame = self.recv();
+        call(
+            "live.read",
+            json!({"account": account, "frame": b64(&frame), "now_ms": now()}),
+        )
+    }
+}
+
+/// A and B connect, see each other online, and exchange presence, a
+/// command and a clock exchange (spec/v1/live.md).
+fn live(http: &Http, a: u64, a_token: &str, b: u64, b_token: &str) {
+    let mut wa = Ws::connect(&http.host);
+    wa.send(&call("live.hello", json!({"token": a_token}))["frame"]);
+    let welcome_a = wa.read(a);
+    assert_eq!(welcome_a["type"], "welcome", "{welcome_a}");
+    let a_id = welcome_a["device_id"].clone();
+
+    let mut wb = Ws::connect(&http.host);
+    wb.send(&call("live.hello", json!({"token": b_token}))["frame"]);
+    let welcome_b = wb.read(b);
+    assert_eq!(welcome_b["online"], json!([a_id]), "{welcome_b}");
+    let b_id = welcome_b["device_id"].clone();
+    let peers = wa.read(a);
+    assert_eq!(peers, json!({"type": "peers", "online": [b_id]}));
+
+    // A says what it is playing; B opens it.
+    let presence = json!({"kind": "presence", "mode": "music",
+        "item": {"kind": "song", "youtube_id": "dQw4w9WgXcQ", "title": "A song", "artist": "An artist",
+                 "artwork_url": "", "duration_ms": 213_000},
+        "position_ms": 61_500, "at_server_ms": now(), "playing": true, "rate_permille": 1000,
+        "queue_length": 4, "volume_percent": 70});
+    let sent = call(
+        "live.send",
+        json!({"account": a, "message": presence, "now_ms": now()}),
+    );
+    wa.send(&sent["frame"]);
+    let got = wb.read(b);
+    assert_eq!(got["type"], "self", "{got}");
+    assert_eq!(got["from"], a_id);
+    assert_eq!(got["message"], presence);
+
+    // B tells A to seek; A opens it.
+    let seek = json!({"kind": "command", "target_device_id": a_id, "action": "seek", "position_ms": 90_000,
+        "volume_percent": 0, "item": null, "occurrence_id": null, "to_index": 0, "play_next": false});
+    let sent = call(
+        "live.send",
+        json!({"account": b, "to": [a_id], "message": seek, "now_ms": now()}),
+    );
+    wb.send(&sent["frame"]);
+    let got = wa.read(a);
+    assert_eq!(got["message"], seek, "{got}");
+
+    // The clock exchange.
+    wa.send(&call("live.clock", json!({"now_ms": now()}))["frame"]);
+    let clock = wa.read(a);
+    assert_eq!(clock["type"], "clock", "{clock}");
+    assert!(clock["rtt_ms"].as_i64().unwrap() >= 0);
+
+    // B leaves; A hears it.
+    wb.write(0x8, &[0x03, 0xe8]);
+    drop(wb);
+    assert_eq!(wa.read(a), json!({"type": "peers", "online": []}));
 }
 
 fn sign_in(http: &Http, account: u64) -> String {
@@ -434,6 +580,12 @@ fn main() {
     println!("A created the account and pushed 2 likes");
 
     let (b, b_token) = pair_device(&http, &origin, a, &a_token, "B");
+
+    // Both online at once: presence and a command between them.
+    fetch_chain(&http, a, &a_token);
+    fetch_chain(&http, b, &b_token);
+    live(&http, a, &a_token, b, &b_token);
+    println!("A and B saw each other online and exchanged presence and a command");
 
     // B reads A's likes; A reads B's.
     assert_eq!(pull(&http, b, &b_token), vec!["like one", "like two"]);
