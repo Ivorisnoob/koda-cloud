@@ -17,7 +17,7 @@ Breaking one is a bug even when tests pass.
 
 1. **The server never decrypts.** No server package imports an AEAD for data, `core/`, or anything that could. It verifies signatures for authentication only.
 2. **Only an AIK-signed chain link adds a device.** Nothing on the server path may admit a device key that is not in a verified chain.
-3. **No YouTube credentials, anywhere.** `youtube_accounts` has name, channel id, handle, picture URL, brand flag - and decoders reject unknown fields there. Never add a cookie, token or password field to any message.
+3. **No YouTube credentials, anywhere.** Nothing about a person's YouTube accounts is synced; no collection holds them. Never add a cookie, token or password field to any message.
 4. **No media through the server.** Rooms and handoff carry ids and positions, never audio or video.
 5. **Limits live in server configuration.** Apps and `core/` never check a plan; they read what `GET /v1/account` answers. No feature is compiled out by plan.
 6. **Nothing secret in logs.** No bodies, ciphertext, tokens, invite secrets, mailbox codes or IP addresses; account ids only at debug level.

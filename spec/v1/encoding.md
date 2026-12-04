@@ -3,7 +3,7 @@
 ## Messages
 
 - Request and response bodies are Protocol Buffers (`proto/koda/cloud/v1/`), media type `application/x-protobuf`. A request with a non-empty body of another type is `400 malformed`.
-- Unsigned messages are decoded leniently: unknown fields are kept and passed on (protocol.md section 1), except in `youtube_accounts`.
+- Unsigned messages are decoded leniently: unknown fields are kept and passed on (protocol.md section 1).
 - Errors are always JSON, `application/json`, whatever the request's type: see [Errors](#errors).
 
 ## Signed payloads

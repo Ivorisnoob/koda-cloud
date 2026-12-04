@@ -75,7 +75,7 @@ Per blob
 
 - **Where keys are kept.** Account secrets and device private keys are stored in the platform keystore: Android Keystore (wrapping key, hardware-backed where available), the Apple Keychain (`ThisDeviceOnly`, never synced to iCloud), Windows DPAPI under the user's credentials. A backup of the device's files does not contain them.
 - **Account ids** are random 128-bit values, not derived from anything about the person.
-- **Collection keys** are derived per collection (`history`, `likes`, `playlists`, `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `youtube_accounts`, `settings`) so a bug in one collection's handling cannot be used to decrypt another's.
+- **Collection keys** are derived per collection (`history`, `likes`, `playlists`, `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `settings`) so a bug in one collection's handling cannot be used to decrypt another's.
 
 ---
 
@@ -208,7 +208,7 @@ That two accounts are friends; which accounts are in which room and when; the si
 
 ## 11. Data rules
 
-- **YouTube accounts are listed, never logged in.** The `youtube_accounts` collection's schema has name, channel id, handle, picture URL and brand-account flag. There is no field for a cookie, token or password, and the apps' encoders reject unknown fields. Each device signs in to YouTube itself.
+- **YouTube accounts stay on each device.** No collection holds them, not even their names, and no message has a field for a cookie, token or password. Each device signs in to YouTube itself.
 - **Incognito** devices produce no history, search or progress ops and publish no presence.
 - **Deletion is real.** It needs a session and a fresh challenge signed by the device's DSK, so a stolen token alone cannot do it. Deleting an account removes every row and blob for it at once, in one transaction, and backups of the server database age out within the operator's retention window, stated on the server's status page.
 - **Logs** never contain ciphertext, tokens, invite secrets, mailbox codes or request bodies. IP addresses are used in memory for rate limiting and are not written to logs by default.

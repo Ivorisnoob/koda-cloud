@@ -14,7 +14,6 @@ It is end-to-end encrypted. Your devices encrypt everything before it leaves the
 ## What it will do
 
 - **Your library on every device.** History, likes, saved and your own playlists, subscriptions, "Don't recommend", taste setup, video progress and settings, merged rather than overwritten, and working offline.
-- **Your YouTube accounts, listed everywhere.** Each device knows which accounts to offer, with one tap to sign in. Only the names travel - never a cookie or token.
 - **Playing across devices.** See what is playing on each device, move playback to this one at the exact second with the whole queue, and use any device as a remote for another.
 - **Friends and listening together.** Share what you are playing with the friends you choose, and start a room where everyone hears the same song at the same second on their own device.
 - **Restore points**, so a bad import or a deleted playlist can be undone.
