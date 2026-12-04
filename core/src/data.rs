@@ -18,7 +18,7 @@ use crate::sig::{self, contexts};
 use crate::{Error, Result};
 
 /// The collections of sync.md, in its order.
-pub const COLLECTIONS: [&str; 11] = [
+pub const COLLECTIONS: [&str; 10] = [
     "history",
     "likes",
     "playlists",
@@ -28,7 +28,6 @@ pub const COLLECTIONS: [&str; 11] = [
     "video_progress",
     "search_history",
     "profile",
-    "youtube_accounts",
     "settings",
 ];
 

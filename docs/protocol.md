@@ -10,7 +10,7 @@ Cryptographic details - keys, envelopes, pairing, the device chain - are in [sec
 
 - **Transport.** HTTPS for requests, one WebSocket for the live connection. TLS 1.2 minimum, 1.3 preferred; the apps refuse plain HTTP except to `localhost` in debug builds.
 - **Encoding.** Protocol Buffers (`proto/koda/cloud/v1/`), media type `application/x-protobuf`. Anything signed is carried as the exact serialized bytes (`bytes signed_payload` beside `bytes signature`), and receivers verify those bytes before decoding them, so no two implementations ever need to re-encode identically. Signed payloads are decoded strictly: no unknown or repeated fields, at most one `oneof` arm, minimal varints ([spec/v1/encoding.md](../spec/v1/encoding.md)).
-- **Versioning.** The path carries the major version (`/v1/`). A server lists the versions it speaks at `GET /v1/status`. Fields are only ever added; a removed field's number is reserved forever. Unknown fields are kept and passed on by clients, except in `youtube_accounts`, where they are rejected ([security.md, section 11](security.md#11-data-rules)), and in signed payloads, where they are rejected so every verifier gives a link one meaning.
+- **Versioning.** The path carries the major version (`/v1/`). A server lists the versions it speaks at `GET /v1/status`. Fields are only ever added; a removed field's number is reserved forever. Unknown fields are kept and passed on by clients, except in signed payloads, where they are rejected so every verifier gives a link one meaning.
 - **Ids.** Account, device, op, blob, mailbox, invite and room ids are random 128-bit values, encoded as unpadded lowercase base32 in URLs (26 characters, one spelling per id).
 - **Time.** Milliseconds since the Unix epoch, UTC. Ordering between devices never relies on wall clocks alone (section 4).
 - **Errors.** Every error is a status code plus a JSON body `{ "code": "<stable_snake_case>", "retry_after_ms": <optional>, "limit": <optional> }`, whatever the request's encoding. `limit` names the limit for `limit_reached`. Codes are part of the API; messages are not. The apps map codes to their own words. The full table is in [spec/v1/encoding.md](../spec/v1/encoding.md#errors).
@@ -148,7 +148,7 @@ Each collection uses one conflict-free type. Two devices that applied the same s
 |---|---|---|
 | `history` | Grow-only map keyed by play id | A play's `heard_ms` merges as the maximum. Each app's existing play id becomes the op key, so a backup imported on two devices yields one play, not two. Clearing a range is a tombstone op covering a time range. |
 | `likes`, `taste`, `profile`, `settings`, `video_progress` | Last-writer-wins register per key, by HLC | `video_progress` keeps the newer position; finishing a video is a separate flag that wins over any position |
-| `subscriptions`, `blocklist`, `youtube_accounts` | Observed-remove set | Adding after a remove on another device keeps the add |
+| `subscriptions`, `blocklist` | Observed-remove set | Adding after a remove on another device keeps the add |
 | `playlists` | Per playlist: LWW registers for name, cover, description; a sequence CRDT (Fugue) for the song list | Concurrent inserts at one point interleave without duplication; a moved song is one move op, not a delete and insert |
 | `search_history` | Grow-only set with a clear-before tombstone | |
 

@@ -33,7 +33,6 @@ Per profile, both ways, merged rather than overwritten:
 | Video watch progress and history | Latest position wins, per video |
 | Search history | Each search kept once; clearing clears everywhere |
 | Profile name and picture | Last change wins |
-| **The list of YouTube accounts** on the profile | Add and remove per account. Each entry is a name, channel handle, picture and whether it is a brand account - never a cookie. A new device offers "Sign in to these accounts" with one tap each |
 | Shared settings | Last change wins, per setting |
 
 - **Settings sync in two layers.** Things that are about you follow you (lyrics look, player style, crossfade, Last.fm on or off, SponsorBlock categories). Things that are about the device stay with it (cache size, mobile-data quality, downloads folder, display size). Each app marks which is which; the person can move a setting between the two.

@@ -82,4 +82,4 @@ A device writes a snapshot of a collection after about 1,000 ops of it (applied 
 
 ## Not yet
 
-`subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `youtube_accounts`, `settings`.
+`subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `settings`.
