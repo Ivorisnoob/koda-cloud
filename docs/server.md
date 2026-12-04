@@ -64,10 +64,11 @@ Build-time tools are pinned in `tools/go.mod` and run with `go tool`, so they ne
 
 - **SQLite** (WAL mode with `synchronous=FULL`, so a committed revocation survives a power loss; foreign keys on for every connection; every write transaction `BEGIN IMMEDIATE`) for a single server; **PostgreSQL** when `database_url` is set. SQL differs slightly between the two, so each has its own migration directory and query file with the same numbers, tables, columns, constraints and query names, and sqlc generates code for each. The transactional logic is written once over both; a parity test checks the two stay in step, and the store tests run against both (PostgreSQL when `KODA_CLOUD_TEST_DATABASE_URL` is set).
 - **Locking.** Every transaction that changes an account's chain, devices or sessions takes the account's lock first (`SELECT ... FOR UPDATE` on PostgreSQL; the database write lock on SQLite), so appends, removals and logins on one account are serialized.
-- **What is stored:** accounts (id, created, plan, the wrapped recovery bundle and recovery public key), every AIK public key each account has had, the device chain links, device public keys, when each device last opened a session, session token hashes, spent challenge hashes until they expire, one-time registration code hashes, recovery grant hashes for 10 minutes, pairing mailboxes (code and participant token hashes, opaque message bodies, for 10 minutes at most), key updates (sealed to one device each, kept while that device is active), feeds and ops (ciphertext), snapshots (ciphertext), blobs (ciphertext, or a path to it), invites (secret hashes), friendships, MLS key packages, MLS group epochs, commits and queued messages, usage counters, and the server's challenge MAC key.
+- **What is stored:** accounts (id, created, plan, the wrapped recovery bundle and recovery public key), every AIK public key each account has had, the device chain links, device public keys, when each device last opened a session, session token hashes, spent challenge hashes until they expire, one-time registration code hashes, recovery grant hashes (valid for 10 minutes), pairing mailboxes (code and participant token hashes, opaque message bodies; open for 10 minutes at most), key updates (sealed to one device each, kept while that device is active), feeds and ops (ciphertext), snapshots (ciphertext), blobs (ciphertext, or a path to it), invites (secret hashes), friendships, MLS key packages, MLS group epochs, commits and queued messages, usage counters, and the server's challenge MAC key.
 - **What is never stored:** plaintext of anything a device sent, session tokens, invite secrets, registration codes, IP addresses, user agents.
 - Ownership is enforced by the schema: sessions, feeds, snapshots, acknowledgements, key updates and key packages reference `(account_id, device_id)` together, so a row can never pair a device with another account. Removed devices keep their row for the account's lifetime, so a device id or key is never reused.
-- **Compaction** runs with the janitor, every 10 minutes, and for one account after it acknowledges or completes a snapshot: ops covered by the newest snapshot of their collection that every other active device has acknowledged, unfinished snapshots past their hour, restore points past the account's restore days, and, while an account is over its sync storage, its oldest restore points (spec/v1/sync.md). Also expired mailboxes, challenges and invites, and MLS messages older than 30 days.
+- **Compaction** runs with the janitor, and for one account after it acknowledges or completes a snapshot: ops covered by the newest snapshot of their collection that every other active device has acknowledged, unfinished snapshots past their hour, restore points past the account's restore days, and, while an account is over its sync storage, its oldest restore points (spec/v1/sync.md). Also expired sessions, challenges, mailboxes, recovery grants and invites, and MLS messages older than 30 days.
+- **The janitor** runs every `janitor_interval` (10 minutes by default, section 4). It deletes expired rows, then compacts every account for half the interval at most and never more than 5 minutes; an unfinished pass carries on at the next run. It skips its database work when no request (other than `/ping`) has come in since its last successful run, so an idle server does not touch its database at all; rows that expired meanwhile go at the first run after traffic resumes. Nothing relies on the deletion: every read of a session, challenge, mailbox or recovery grant checks its expiry itself, so an expired row is refused whether or not it is still there. Idle rate-limit buckets, held in memory, are dropped every 10 minutes whatever the interval.
 - **Blobs** live in the database by default, or in a directory (`blob_dir`) for larger servers. An S3-compatible store can be added behind the same interface.
 - **Backups** of the database contain only ciphertext and public keys; an operator can back it up like any other database.
 
@@ -97,6 +98,8 @@ metrics:
   token: ""                               # a non-empty listen is refused for now)
 maintenance: false                        # true: the API answers 503 maintenance; /ping and /v1/status still answer
 log_level: info                           # debug | info | warn | error
+janitor_interval: 10m                     # how often expired rows are deleted and the sync log compacted:
+                                          # a Go duration from 1m to 24h (section 3)
 rate_limits:                              # optional overrides of the built-in buckets, by name
   ip_auth: { per_minute: 30, burst: 30 }
 
@@ -123,6 +126,8 @@ plans:
 ```
 
 `sync_mb` is the encrypted library: ops and snapshots, with their restore points. It is small next to media. Every op is padded to at least 256 bytes, so a heavy listener's history grows by about 25 KB a day, and compaction keeps only recent ops; a snapshot holds about 100 bytes per play, so a few MB for a year of heavy listening, and playlists, likes and settings stay under 1 MB. Restore points are the bulk: a copy of each changed snapshot for every week or so kept. The defaults leave years of room for typical use: 50 MB with 7 restore days, 500 MB with 365. Over the limit, new ops wait while compaction drops the oldest restore points first (spec/v1/sync.md).
+
+`janitor_interval` (`KODA_CLOUD_JANITOR_INTERVAL`) is a Go duration from `1m` to `24h`. A database that suspends after some minutes idle is woken by the janitor at most once per interval in which requests came in, and not at all while the server is idle; a longer interval, a few hours, lets it sleep more. The cost is that expired rows and unfinished snapshots stay on disk longer (refused on read either way, and an unfinished snapshot's bytes count against its account until its next acknowledgement or the janitor's run), and restore points past their days go up to one interval later.
 
 ### Running it
 
@@ -171,6 +176,21 @@ A future status page reads `/v1/status` on a schedule and records the history it
 ---
 
 ## 7. Plans and billing
+
+### The operator's console
+
+`koda-cloud admin` is the operator's console: a web page it serves on a loopback address of the operator's own computer (`127.0.0.1:7070` by default), reading and writing the configured database directly. It is never part of the public server, so nothing about it is reachable from the internet, and it works the same whatever runs the server.
+
+```sh
+KODA_CLOUD_DATABASE_URL=postgres://... koda-cloud admin --server https://cloud.example.org
+```
+
+- **What it shows**: accounts by random id, with when each was created, its plan, its active devices and when each was last seen, its sync and file storage against the plan, and its stored changes and snapshots; server-wide counts, activity for the last 30 days, and the database's size (PostgreSQL). With `--server`, the public server's `/v1/status` as the apps see it. Never a ciphertext, a key or a device's name, which are sealed (chain.md, "Labels").
+- **What it changes**: an account's plan (any plan in its configuration, or back to the default), deleting an account (the same cascade as the account's own deletion, confirmed by typing the id's first 6 characters), and registration codes (made with a lifetime of 1 to 365 days and shown once, listed by hash, withdrawn).
+- **Its configuration must match the server's.** It reads plans and the registration mode from its own configuration, like the server; the console says so where it matters.
+- **Access**: it listens only on a loopback IP and refuses other `Host` headers (DNS rebinding). Each start makes a random 256-bit token and prints a link carrying it; opening the link trades it for an `HttpOnly`, `SameSite=Strict` cookie, compared in constant time. Changes also need the console's own `Origin` and a JSON body of at most 4 KB, decoded strictly. Pages carry a CSP of `'self'` only. It logs that a plan changed or an account was deleted, never which.
+
+### Billing
 
 Billing is **not part of the server**. It is a separate service that, when a payment changes, calls the server's admin API to set an account's plan:
 

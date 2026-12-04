@@ -2,11 +2,11 @@
 
 Where the work stands and what comes next, in order. [features.md](features.md) says what each phase does for a person; this file tracks the engineering. It is updated with every step.
 
-## Where it stands (30 November 2026)
+## Where it stands (4 December 2026)
 
-Koda Cloud works end to end for one thing: keeping a profile's likes, saved music and own playlists the same on several devices. Koda for iPhone and Mac links `client/` (iKoda `Koda/Cloud`, `CloudFFI/`, and its `docs/cloud.md` for the app side): you create an account on one device, add another by scanning a QR code and comparing six digits, and the libraries merge and stay merged. CI here runs that whole flow against a real server on every push. Nothing is released; the only server so far was a test one on the owner's Mac behind a temporary tunnel (its address changes on every start, and accounts belong to the address they were made on).
+Koda Cloud works end to end for one thing: keeping a profile's likes, saved music and own playlists the same on several devices. Koda for iPhone and Mac links `client/` (iKoda `Koda/Cloud`, `CloudFFI/`, and its `docs/cloud.md` for the app side): you create an account on one device, add another by scanning a QR code and comparing six digits, and the libraries merge and stay merged. CI here runs that whole flow against a real server on every push. Nothing is released. Since 4 December the owner runs a public server at a permanent https address, on PostgreSQL, and the end-to-end run passes against it; no app has used it yet.
 
-The next three steps, in order, are below under "Next": key updates (so a device can be removed), history sync, then device names and recovery in the apps.
+The next step is trying the apps against that server, then the rest of the collections; see "Next" below.
 
 ## Done
 
@@ -47,15 +47,21 @@ The next three steps, in order, are below under "Next": key updates (so a device
 
 **The server as a container** (`server/Dockerfile`, built in CI).
 
-**In the apps, built but not yet tried against a server** (2 December 2026, pull requests open in each app's repository): Koda for iPhone and Mac has removing and renaming devices, key updates with `stale_epoch` handling, `history` with clears, snapshots, device names, recovery from the words, replacing them and deleting the account. Koda for Android binds the client through JNI and has all of that from the start, alongside `likes` and `playlists` written in the same shapes as Koda for iPhone and Mac, and pairing by typed code (no QR code yet). Both need this change to the client merged first.
+**A public server** (4 December 2026): the container behind a TLS proxy, on PostgreSQL, at an address that will not change. Where it runs is the owner's choice and stays out of these docs. The end-to-end run, through a local relay to https, passes against it.
+
+**A janitor that lets an idle database sleep** (4 December 2026): `janitor_interval` (`KODA_CLOUD_JANITOR_INTERVAL`, 1m to 24h, 10m by default) sets how often expired rows are deleted and the sync log compacted, and the janitor skips that database work when no request has come in since its last run (server.md section 3). Every read already checks expiry, so nothing waited on the deletion. Compaction in one run is capped at 5 minutes; the in-memory rate-limit sweep keeps its 10 minutes.
+
+**The operator's console** (4 December 2026, server.md section 7): `koda-cloud admin` serves a page on a loopback address of the operator's computer against the database: accounts by id with plan, devices and when each was seen, storage against the plan, server-wide counts and 30 days of activity, the public server's status, changing an account's plan, deleting an account, and making, listing and withdrawing registration codes. Nothing new is reachable on the public server.
+
+**In the apps, built but not yet tried against a server** (2 December 2026, pull requests open in each app's repository): Koda for iPhone and Mac has removing and renaming devices, key updates with `stale_epoch` handling, `history` with clears, snapshots, device names, recovery from the words, replacing them and deleting the account. Koda for Android binds the client through JNI and has all of that from the start, alongside `likes` and `playlists` written in the same shapes as Koda for iPhone and Mac, and pairing by typed code, and since 4 December by QR code, shown and scanned (in its open pull request, checked by compiling only). The client change they needed is merged.
 
 ## Next, in order
 
-1. **Try the apps against a server.** Two devices of each app and one of the other: pair, sync both ways, remove, rename, recover a third with the words, and restore a new device from snapshots.
-2. **QR pairing in Koda for Android**, as Koda for iPhone and Mac scans it.
+1. **Try the apps against the public server.** Two devices of each app and one of the other: pair (by code and by QR, Android and iPhone both ways), sync both ways, remove, rename, recover a third with the words, and restore a new device from snapshots.
+2. **Phase 2, playing across devices** (the owner's priority since 4 December): `spec/v1/live.md` for the live connection (hello, routing of `self` frames, `sync_hint` and `chain_hint`, heartbeats, `bye`, limits) and the sealed `self` payloads under `PK(e)` with vectors; the server's `internal/live` hub; `core/` and `client/`; then presence ("playing on your Mac"), "Take it here", remote control and send to device in the apps (protocol.md sections 3 and 5).
 3. **The rest of the collections.** `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `settings`, `profile`, `youtube_accounts`, with the merge types of protocol.md section 4, and `playlists` moved to per-field registers and a Fugue song list. Each needs the owner's decisions where the apps differ.
 4. **Koda for Windows.** It binds the same two C functions through P/Invoke; the JSON calls are in `client/README.md`.
-5. **A real server.** Hosting is the owner's choice and stays out of these docs. `server/Dockerfile` or the binary behind TLS (server.md, "Running it"); the public URL must never change once devices have signed in.
+5. **Billing's admin API** (server.md section 7): setting an account's plan from a billing service, on a separate listen address with a token. Until then the operator sets plans by hand in the console.
 
 ## Picking it up on another machine
 
@@ -66,7 +72,6 @@ The next three steps, in order, are below under "Next": key updates (so a device
 
 ## Later
 
-- **Phase 2, playing across devices:** the live connection, presence, handoff, remote control (protocol.md sections 3 and 5).
 - **Phase 3, friends:** invites, MLS groups, rooms, shared playlists.
 - **Phase 4, extras:** new-upload alerts, the web view, moving servers.
 - **An independent audit** of `core/` and the protocol before the first stable release (security.md section 12).
@@ -75,7 +80,7 @@ The next three steps, in order, are below under "Next": key updates (so a device
 
 Things noticed and not yet fixed, so they are not lost:
 
-- protocol.md's `inbox` collection is not in sync.md's collection list (step 3).
+- protocol.md's `inbox` collection is not in sync.md's collection list (step 2).
 - The client's request bodies and response readers live in `client/`, not `core/`; they move into `core/` if a binding other than the C ABI ever needs them.
 - collections.md's `playlists` is one register per playlist, not protocol.md's per-field registers and Fugue list: concurrent edits of one playlist keep only the later.
 - The client puts every applied feed in each op's `seen`, not only when changed (data.md allows sending them more often than needed).
@@ -83,5 +88,10 @@ Things noticed and not yet fixed, so they are not lost:
 - A device's key updates are kept on the server while it is active, one per removal or rotation since it joined; nothing lets a device say it has taken them, so they are never dropped earlier.
 - A removal does not yet rotate presence or MLS memberships (security.md section 9, step 2): neither is built.
 - `client/` holds a snapshot whole in memory while it uploads or restores it, up to 64 MB.
+- The console reads plans and the registration mode from its own configuration, not the server's; when they differ it shows and sets limits the apps do not see. It does not measure a SQLite database's size, and its activity counts only the ops still stored (compaction removes older ones).
 - Each collection's merge rules exist only in collections.md and in the apps; `core/` has no shared implementation of them yet.
-- Step 3's collections need the owner's decisions: subscriptions and the blocklist exist only in Koda for Android (Koda for iPhone and Mac's "Not interested" is a different thing), which settings sync, what `taste` and `profile` hold, and whether `playlists` moves to per-field registers and a Fugue song list now. `video_progress` and `search_history` have the same shape in both apps.
+- With a long `janitor_interval`, an unfinished snapshot past its hour keeps counting against its account's sync storage until the account next acknowledges or the janitor runs, so a push in that window can be refused `sync_bytes` that a fresh compaction would allow. Pushes do not compact first.
+- Any request but `/ping` counts as traffic for the janitor, `/v1/status` included, so a monitor polling `/v1/status` keeps the janitor running (that endpoint wakes the database itself anyway). Monitors should call `/ping`.
+- `server/Dockerfile` does not stamp the version, so a container's `/v1/status` reports `commit: "unknown"`.
+- `client/examples/e2e.rs` speaks plain HTTP only; against an https server it needs a local relay in front.
+- Step 2's collections need the owner's decisions: subscriptions and the blocklist exist only in Koda for Android (Koda for iPhone and Mac's "Not interested" is a different thing), which settings sync, what `taste` and `profile` hold, and whether `playlists` moves to per-field registers and a Fugue song list now. `video_progress` and `search_history` have the same shape in both apps.

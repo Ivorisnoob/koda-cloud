@@ -16,6 +16,7 @@ metrics:
   token: ""
 maintenance: false
 log_level: info
+janitor_interval: 10m                 # 1m to 24h; longer lets a database that suspends when idle sleep more
 
 plans:
   default: free

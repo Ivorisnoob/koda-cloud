@@ -62,7 +62,9 @@ type Deps struct {
 	HSTS           bool
 	// Maintenance reports whether the API should answer 503 maintenance.
 	Maintenance func() bool
-	Now         func() time.Time
+	// Activity, if set, counts the API's requests for the janitor.
+	Activity *Activity
+	Now      func() time.Time
 }
 
 type api struct {
@@ -147,6 +149,7 @@ func New(d Deps) http.Handler {
 			ping.ServeHTTP(w, r)
 			return
 		}
+		d.Activity.add()
 		apiHandler.ServeHTTP(w, r)
 	})
 }
@@ -246,6 +249,26 @@ func (a *api) handle(maxBody int64, fn handlerFunc) http.Handler {
 		w.WriteHeader(status)
 		w.Write(out)
 	})
+}
+
+// Activity counts the requests the API has taken, every route but /ping,
+// so the janitor can tell whether any came in since its last database run
+// and leave an idle server's database asleep. It keeps nothing about the
+// requests but their number. A nil Activity counts nothing.
+type Activity struct{ n atomic.Uint64 }
+
+func (a *Activity) add() {
+	if a != nil {
+		a.n.Add(1)
+	}
+}
+
+// Count returns the number of requests so far.
+func (a *Activity) Count() uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.n.Load()
 }
 
 // ShuttingDown is a maintenance flag the server sets while draining.

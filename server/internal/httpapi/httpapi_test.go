@@ -510,6 +510,28 @@ func TestHeadersPingStatus(t *testing.T) {
 	}
 }
 
+func TestActivity(t *testing.T) {
+	act := &Activity{}
+	e := newEnv(t, func(d *Deps) { d.Activity = act })
+	e.do("GET", "/ping", nil, nil)
+	e.do("HEAD", "/ping", nil, nil)
+	if n := act.Count(); n != 0 {
+		t.Fatalf("/ping counted: %d", n)
+	}
+	e.do("GET", "/v1/status", nil, nil)
+	e.do("GET", "/v1/nothing", nil, nil)
+	e.do("POST", "/v1/auth/challenge", nil, nil)
+	if n := act.Count(); n != 3 {
+		t.Fatalf("count %d, want 3", n)
+	}
+	// Without one, nothing is counted and nothing breaks.
+	var none *Activity
+	none.add()
+	if none.Count() != 0 || newEnv(t).do("GET", "/v1/status", nil, nil).code != 200 {
+		t.Fatal("nil activity")
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	e := newEnv(t, func(d *Deps) {
 		d.Limits, _ = limits.NewSet(map[string]limits.Rule{limits.IPAuth: {PerMinute: 1, Burst: 2}})

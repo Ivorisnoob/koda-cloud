@@ -519,7 +519,8 @@ func TestDialectParity(t *testing.T) {
 		}
 		var out []string
 		for _, m := range queryName.FindAllStringSubmatch(string(b), -1) {
-			if m[1] != "MigrationLock" { // PostgreSQL only, documented
+			// PostgreSQL only, documented: SQLite needs no lock, and its size is its file's.
+			if m[1] != "MigrationLock" && m[1] != "AdminDatabaseBytes" {
 				out = append(out, m[1])
 			}
 		}
