@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Koda Cloud admin</title>
+<link rel="stylesheet" href="app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect x='1' y='1' width='3' height='3' fill='%232b59ff'/%3E%3Crect x='6' y='1' width='3' height='3' fill='%232b59ff' opacity='.5'/%3E%3Crect x='1' y='6' width='3' height='3' fill='%232b59ff' opacity='.5'/%3E%3Crect x='6' y='6' width='3' height='3' fill='%232b59ff'/%3E%3C/svg%3E">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <span>Koda Cloud</span>
+  </div>
+  <div class="health" id="health" aria-live="polite">
+    <span class="dot" data-state="unknown"></span>
+    <span id="health-text">Checking the server</span>
+  </div>
+</header>
+
+<nav class="tabs" aria-label="Sections">
+  <a href="#overview" data-tab="overview">Overview</a>
+  <a href="#accounts" data-tab="accounts">Accounts</a>
+  <a href="#codes" data-tab="codes">Signup codes</a>
+  <a href="#server" data-tab="server">Server</a>
+</nav>
+
+<main id="main">
+  <section id="tab-overview" class="tab" hidden>
+    <h1 class="sentence" id="sentence">Reading the database</h1>
+    <div class="field" id="field" aria-label="Devices, one square each, brighter when seen more recently"></div>
+    <p class="legend" id="legend" hidden>
+      <span><b class="sq" data-age="day"></b>Seen today</span>
+      <span><b class="sq" data-age="week"></b>This week</span>
+      <span><b class="sq" data-age="month"></b>This month</span>
+      <span><b class="sq" data-age="old"></b>Longer ago</span>
+    </p>
+
+    <div class="split">
+      <div class="block">
+        <h2>Last 30 days</h2>
+        <div class="chart" id="chart" role="img"></div>
+        <p class="chart-key"><span class="k ops"></span>Changes synced <span class="k acc"></span>New accounts</p>
+      </div>
+      <div class="block">
+        <h2>Storage</h2>
+        <div id="storage"></div>
+      </div>
+    </div>
+
+    <dl class="facts" id="facts"></dl>
+  </section>
+
+  <section id="tab-accounts" class="tab" hidden>
+    <div class="head">
+      <h1>Accounts</h1>
+      <p class="sub">Each account is a random id. The server can't see names, music or devices' names, only how much is stored and when devices were last seen.</p>
+    </div>
+    <div class="table-wrap">
+      <table class="accounts">
+        <thead><tr><th scope="col"><span class="vh">Sigil</span></th><th scope="col">Account</th><th scope="col">Plan</th><th scope="col">Devices</th><th scope="col">Sync storage</th><th scope="col">Last seen</th><th scope="col">Created</th></tr></thead>
+        <tbody id="account-rows"></tbody>
+      </table>
+    </div>
+    <p class="empty" id="accounts-empty" hidden>No accounts yet. The first device to sign up creates one.</p>
+    <button class="ghost" id="more-accounts" hidden>Show more accounts</button>
+  </section>
+
+  <section id="tab-codes" class="tab" hidden>
+    <div class="head">
+      <h1>Signup codes</h1>
+      <p class="sub" id="codes-mode"></p>
+    </div>
+    <form class="make-code" id="make-code">
+      <label for="code-days">Valid for</label>
+      <select id="code-days">
+        <option value="1">1 day</option>
+        <option value="7" selected>7 days</option>
+        <option value="30">30 days</option>
+        <option value="365">1 year</option>
+      </select>
+      <button type="submit" class="primary">Create a code</button>
+    </form>
+    <div class="reveal" id="reveal" hidden>
+      <p class="reveal-note">Send this code to the person joining. It's shown only once: the server keeps a hash, not the code.</p>
+      <div class="reveal-row">
+        <code class="code" id="reveal-code"></code>
+        <button class="primary" id="copy-code">Copy</button>
+      </div>
+    </div>
+    <ul class="codes" id="code-list"></ul>
+    <p class="empty" id="codes-empty" hidden>No codes yet.</p>
+  </section>
+
+  <section id="tab-server" class="tab" hidden>
+    <div class="head">
+      <h1>Server</h1>
+      <p class="sub" id="server-sub"></p>
+    </div>
+    <div id="live"></div>
+    <h2>Plans</h2>
+    <p class="sub">Limits come from this computer's configuration. They must match the public server's, or what you set here won't be what the apps see.</p>
+    <div class="table-wrap"><table class="plans" id="plans"></table></div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <button class="close" id="sheet-close" aria-label="Close">
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+  </button>
+  <div id="sheet-body"></div>
+</aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<div class="locked" id="locked" hidden>
+  <div>
+    <h1>This console is locked</h1>
+    <p>Open the link <code>koda-cloud admin</code> printed when it started. Each start makes a new one.</p>
+  </div>
+</div>
+</body>
+</html>

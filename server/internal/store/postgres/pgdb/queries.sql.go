@@ -47,6 +47,393 @@ func (q *Queries) AddSyncBytes(ctx context.Context, arg AddSyncBytesParams) (int
 	return result.RowsAffected(), nil
 }
 
+const adminAccountDevices = `-- name: AdminAccountDevices :many
+SELECT device_id, added_ms, removed_ms, last_seen_ms FROM devices
+WHERE account_id = $1
+ORDER BY added_ms, device_id
+LIMIT $2
+`
+
+type AdminAccountDevicesParams struct {
+	AccountID []byte
+	MaxRows   int32
+}
+
+type AdminAccountDevicesRow struct {
+	DeviceID   []byte
+	AddedMs    int64
+	RemovedMs  pgtype.Int8
+	LastSeenMs pgtype.Int8
+}
+
+func (q *Queries) AdminAccountDevices(ctx context.Context, arg AdminAccountDevicesParams) ([]AdminAccountDevicesRow, error) {
+	rows, err := q.db.Query(ctx, adminAccountDevices, arg.AccountID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminAccountDevicesRow
+	for rows.Next() {
+		var i AdminAccountDevicesRow
+		if err := rows.Scan(
+			&i.DeviceID,
+			&i.AddedMs,
+			&i.RemovedMs,
+			&i.LastSeenMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminAccountUsage = `-- name: AdminAccountUsage :one
+SELECT
+    (SELECT count(*) FROM ops o WHERE o.account_id = $1)::bigint AS ops,
+    (SELECT count(*) FROM snapshots n WHERE n.account_id = $1)::bigint AS snapshots
+`
+
+type AdminAccountUsageRow struct {
+	Ops       int64
+	Snapshots int64
+}
+
+func (q *Queries) AdminAccountUsage(ctx context.Context, accountID []byte) (AdminAccountUsageRow, error) {
+	row := q.db.QueryRow(ctx, adminAccountUsage, accountID)
+	var i AdminAccountUsageRow
+	err := row.Scan(&i.Ops, &i.Snapshots)
+	return i, err
+}
+
+const adminAccountsByDay = `-- name: AdminAccountsByDay :many
+SELECT (created_ms / 86400000)::bigint AS day, count(*)::bigint AS n FROM accounts
+WHERE created_ms > $1
+GROUP BY 1 ORDER BY 1
+`
+
+type AdminAccountsByDayRow struct {
+	Day int64
+	N   int64
+}
+
+func (q *Queries) AdminAccountsByDay(ctx context.Context, sinceMs int64) ([]AdminAccountsByDayRow, error) {
+	rows, err := q.db.Query(ctx, adminAccountsByDay, sinceMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminAccountsByDayRow
+	for rows.Next() {
+		var i AdminAccountsByDayRow
+		if err := rows.Scan(&i.Day, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminCounts = `-- name: AdminCounts :one
+
+SELECT
+    (SELECT count(*) FROM accounts)::bigint AS accounts,
+    (SELECT count(*) FROM devices d4 WHERE d4.removed_seq IS NULL)::bigint AS active_devices,
+    (SELECT count(*) FROM devices d5 WHERE d5.removed_seq IS NOT NULL)::bigint AS removed_devices,
+    (SELECT coalesce(sum(sync_bytes), 0) FROM accounts)::bigint AS sync_bytes,
+    (SELECT coalesce(sum(blob_bytes), 0) FROM accounts)::bigint AS blob_bytes,
+    (SELECT count(*) FROM ops)::bigint AS ops,
+    (SELECT count(*) FROM snapshots)::bigint AS snapshots,
+    (SELECT count(*) FROM sessions s WHERE s.expires_ms > $1)::bigint AS sessions,
+    (SELECT count(*) FROM pairing_mailboxes m WHERE m.expires_ms > $1)::bigint AS mailboxes,
+    (SELECT count(*) FROM registration_codes r WHERE r.used_ms IS NULL AND r.expires_ms > $1)::bigint AS open_codes,
+    (SELECT count(*) FROM devices d1 WHERE d1.removed_seq IS NULL AND d1.last_seen_ms > $2)::bigint AS seen_day,
+    (SELECT count(*) FROM devices d2 WHERE d2.removed_seq IS NULL AND d2.last_seen_ms > $3)::bigint AS seen_week,
+    (SELECT count(*) FROM devices d3 WHERE d3.removed_seq IS NULL AND d3.last_seen_ms > $4)::bigint AS seen_month
+`
+
+type AdminCountsParams struct {
+	NowMs    int64
+	DayAgo   pgtype.Int8
+	WeekAgo  pgtype.Int8
+	MonthAgo pgtype.Int8
+}
+
+type AdminCountsRow struct {
+	Accounts       int64
+	ActiveDevices  int64
+	RemovedDevices int64
+	SyncBytes      int64
+	BlobBytes      int64
+	Ops            int64
+	Snapshots      int64
+	Sessions       int64
+	Mailboxes      int64
+	OpenCodes      int64
+	SeenDay        int64
+	SeenWeek       int64
+	SeenMonth      int64
+}
+
+// The operator's console (`koda-cloud admin`, docs/server.md section 7). Counts, sizes and
+// times only: nothing here reads a ciphertext, a key or a label.
+func (q *Queries) AdminCounts(ctx context.Context, arg AdminCountsParams) (AdminCountsRow, error) {
+	row := q.db.QueryRow(ctx, adminCounts,
+		arg.NowMs,
+		arg.DayAgo,
+		arg.WeekAgo,
+		arg.MonthAgo,
+	)
+	var i AdminCountsRow
+	err := row.Scan(
+		&i.Accounts,
+		&i.ActiveDevices,
+		&i.RemovedDevices,
+		&i.SyncBytes,
+		&i.BlobBytes,
+		&i.Ops,
+		&i.Snapshots,
+		&i.Sessions,
+		&i.Mailboxes,
+		&i.OpenCodes,
+		&i.SeenDay,
+		&i.SeenWeek,
+		&i.SeenMonth,
+	)
+	return i, err
+}
+
+const adminDatabaseBytes = `-- name: AdminDatabaseBytes :one
+SELECT pg_database_size(current_database())::bigint AS bytes
+`
+
+func (q *Queries) AdminDatabaseBytes(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, adminDatabaseBytes)
+	var bytes int64
+	err := row.Scan(&bytes)
+	return bytes, err
+}
+
+const adminDeleteRegistrationCode = `-- name: AdminDeleteRegistrationCode :execrows
+DELETE FROM registration_codes WHERE code_hash = $1
+`
+
+func (q *Queries) AdminDeleteRegistrationCode(ctx context.Context, codeHash []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, adminDeleteRegistrationCode, codeHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const adminDeviceSightings = `-- name: AdminDeviceSightings :many
+SELECT account_id, last_seen_ms FROM devices
+WHERE removed_seq IS NULL
+ORDER BY account_id, added_ms, device_id
+LIMIT $1
+`
+
+type AdminDeviceSightingsRow struct {
+	AccountID  []byte
+	LastSeenMs pgtype.Int8
+}
+
+// Every active device's last sighting, grouped by account, for the overview's field.
+func (q *Queries) AdminDeviceSightings(ctx context.Context, maxRows int32) ([]AdminDeviceSightingsRow, error) {
+	rows, err := q.db.Query(ctx, adminDeviceSightings, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminDeviceSightingsRow
+	for rows.Next() {
+		var i AdminDeviceSightingsRow
+		if err := rows.Scan(&i.AccountID, &i.LastSeenMs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminDevicesByDay = `-- name: AdminDevicesByDay :many
+SELECT (added_ms / 86400000)::bigint AS day, count(*)::bigint AS n FROM devices
+WHERE added_ms > $1
+GROUP BY 1 ORDER BY 1
+`
+
+type AdminDevicesByDayRow struct {
+	Day int64
+	N   int64
+}
+
+func (q *Queries) AdminDevicesByDay(ctx context.Context, sinceMs int64) ([]AdminDevicesByDayRow, error) {
+	rows, err := q.db.Query(ctx, adminDevicesByDay, sinceMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminDevicesByDayRow
+	for rows.Next() {
+		var i AdminDevicesByDayRow
+		if err := rows.Scan(&i.Day, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminListAccounts = `-- name: AdminListAccounts :many
+SELECT a.id, a.created_ms, a.plan, a.sync_bytes, a.blob_bytes, a.epoch, a.chain_seq,
+    (SELECT count(*) FROM devices d WHERE d.account_id = a.id AND d.removed_seq IS NULL)::bigint AS active_devices,
+    (SELECT count(*) FROM devices d WHERE d.account_id = a.id)::bigint AS all_devices,
+    (SELECT coalesce(max(d.last_seen_ms), 0) FROM devices d WHERE d.account_id = a.id)::bigint AS last_seen_ms
+FROM accounts a
+ORDER BY a.created_ms DESC, a.id DESC
+LIMIT $2 OFFSET $1
+`
+
+type AdminListAccountsParams struct {
+	Skip    int32
+	MaxRows int32
+}
+
+type AdminListAccountsRow struct {
+	ID            []byte
+	CreatedMs     int64
+	Plan          pgtype.Text
+	SyncBytes     int64
+	BlobBytes     int64
+	Epoch         int64
+	ChainSeq      int64
+	ActiveDevices int64
+	AllDevices    int64
+	LastSeenMs    int64
+}
+
+func (q *Queries) AdminListAccounts(ctx context.Context, arg AdminListAccountsParams) ([]AdminListAccountsRow, error) {
+	rows, err := q.db.Query(ctx, adminListAccounts, arg.Skip, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminListAccountsRow
+	for rows.Next() {
+		var i AdminListAccountsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedMs,
+			&i.Plan,
+			&i.SyncBytes,
+			&i.BlobBytes,
+			&i.Epoch,
+			&i.ChainSeq,
+			&i.ActiveDevices,
+			&i.AllDevices,
+			&i.LastSeenMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminListRegistrationCodes = `-- name: AdminListRegistrationCodes :many
+SELECT code_hash, created_ms, expires_ms, used_ms FROM registration_codes
+ORDER BY created_ms DESC, code_hash
+LIMIT $1
+`
+
+func (q *Queries) AdminListRegistrationCodes(ctx context.Context, maxRows int32) ([]RegistrationCode, error) {
+	rows, err := q.db.Query(ctx, adminListRegistrationCodes, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RegistrationCode
+	for rows.Next() {
+		var i RegistrationCode
+		if err := rows.Scan(
+			&i.CodeHash,
+			&i.CreatedMs,
+			&i.ExpiresMs,
+			&i.UsedMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminOpsByDay = `-- name: AdminOpsByDay :many
+SELECT (received_ms / 86400000)::bigint AS day, count(*)::bigint AS n FROM ops
+WHERE received_ms > $1
+GROUP BY 1 ORDER BY 1
+`
+
+type AdminOpsByDayRow struct {
+	Day int64
+	N   int64
+}
+
+func (q *Queries) AdminOpsByDay(ctx context.Context, sinceMs int64) ([]AdminOpsByDayRow, error) {
+	rows, err := q.db.Query(ctx, adminOpsByDay, sinceMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminOpsByDayRow
+	for rows.Next() {
+		var i AdminOpsByDayRow
+		if err := rows.Scan(&i.Day, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminSetPlan = `-- name: AdminSetPlan :execrows
+UPDATE accounts SET plan = $1 WHERE id = $2
+`
+
+type AdminSetPlanParams struct {
+	Plan pgtype.Text
+	ID   []byte
+}
+
+func (q *Queries) AdminSetPlan(ctx context.Context, arg AdminSetPlanParams) (int64, error) {
+	result, err := q.db.Exec(ctx, adminSetPlan, arg.Plan, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const advanceSnapshot = `-- name: AdvanceSnapshot :execrows
 UPDATE snapshots SET parts_done = parts_done + 1, bytes_done = bytes_done + $1, completed_ms = $2
 WHERE id = $3 AND parts_done = $4 AND completed_ms IS NULL

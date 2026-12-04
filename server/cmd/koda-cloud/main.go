@@ -2,6 +2,7 @@
 //
 //	koda-cloud [--config file] [serve]
 //	koda-cloud [--config file] registration-code [--valid 168h]
+//	koda-cloud [--config file] admin [--listen 127.0.0.1:7070] [--server https://...] [--no-open]
 //	koda-cloud version
 //
 // Configuration comes from the YAML file and KODA_CLOUD_* environment
@@ -10,10 +11,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
-	"encoding/base32"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Ivorisnoob/koda-cloud/server/internal/admin"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/auth"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/config"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/health"
@@ -51,7 +50,20 @@ const (
 	idleTimeout       = 120 * time.Second
 	maxHeaderBytes    = 16 << 10
 	shutdownGrace     = 20 * time.Second
-	janitorInterval   = 10 * time.Minute
+)
+
+// Janitor timing (docs/server.md section 3). Its database interval is
+// janitor_interval in the configuration.
+const (
+	// sweepInterval is how often idle rate-limit buckets are dropped. They
+	// are in memory, so this keeps its own schedule whatever the database
+	// interval is.
+	sweepInterval = 10 * time.Minute
+	// cleanupTimeout bounds deleting expired rows in one run.
+	cleanupTimeout = time.Minute
+	// maxCompaction caps one run's compaction, which otherwise gets half the
+	// interval; an unfinished run carries on at the next.
+	maxCompaction = 5 * time.Minute
 )
 
 func main() {
@@ -110,6 +122,8 @@ func run(args, environ []string, stdout, stderr io.Writer) int {
 		return 0
 	case "registration-code":
 		return registrationCode(cfg, rest, stdout, stderr)
+	case "admin":
+		return adminCommand(cfg, rest, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", cmd)
 		return 2
@@ -158,6 +172,7 @@ func serve(cfg *config.Config) error {
 	}
 
 	var shutting httpapi.ShuttingDown
+	var activity httpapi.Activity
 	maintenance := func() bool { return cfg.Maintenance || shutting.Get() }
 	_, defaultPlan := cfg.Plans.For("")
 	status := health.NewStatus(health.Info{
@@ -169,7 +184,7 @@ func serve(cfg *config.Config) error {
 	handler := httpapi.New(httpapi.Deps{
 		DB: db, Auth: authn, Limits: lim, Plans: cfg.Plans.Plans, Status: status, Sync: syncLog,
 		TrustedProxies: cfg.Proxies, Registration: cfg.Registration, HSTS: cfg.BehindTLS(),
-		Maintenance: maintenance,
+		Maintenance: maintenance, Activity: &activity,
 	})
 
 	srv := &http.Server{
@@ -185,7 +200,7 @@ func serve(cfg *config.Config) error {
 		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
 	}
 
-	go janitor(ctx, db, lim, syncLog)
+	go janitor(ctx, time.Duration(cfg.JanitorInterval), &activity, db, lim, syncLog)
 
 	errc := make(chan error, 1)
 	go func() {
@@ -225,44 +240,93 @@ func serve(cfg *config.Config) error {
 	return nil
 }
 
-// janitor deletes expired sessions, used challenges and pairing mailboxes,
-// compacts the sync log, and drops idle
-// rate-limit buckets.
-func janitor(ctx context.Context, db *store.DB, lim *limits.Set, syncLog *syncstore.Service) {
-	t := time.NewTicker(janitorInterval)
+// janitor drops idle rate-limit buckets every sweepInterval, and every
+// interval deletes expired sessions, spent challenges, pairing mailboxes
+// and recovery grants and compacts the sync log.
+//
+// The database work is skipped while no request has come in since it last
+// succeeded, so an idle server leaves its database asleep. That is safe
+// because nothing relies on the deletion: every read of those rows checks
+// their expiry itself, and compaction also runs for an account when it
+// acknowledges or completes a snapshot. Rows that expired while the server
+// was idle go at the first run after traffic resumes.
+func janitor(ctx context.Context, interval time.Duration, activity *httpapi.Activity, db *store.DB, lim *limits.Set, syncLog *syncstore.Service) {
+	sweep := time.NewTicker(sweepInterval)
+	defer sweep.Stop()
+	t := time.NewTicker(interval)
 	defer t.Stop()
+	gate := idleGate{activity: activity}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-t.C:
+		case now := <-sweep.C:
 			lim.Sweep(now)
-			cctx, cancel := context.WithTimeout(ctx, time.Minute)
-			s, c, err := db.DeleteExpired(cctx, now.UnixMilli())
-			var m, g int64
-			if err == nil {
-				m, err = db.DeleteExpiredMailboxes(cctx, now.UnixMilli())
-			}
-			if err == nil {
-				g, err = db.DeleteExpiredRecoveryGrants(cctx, now.UnixMilli())
-			}
-			cancel()
-			if err != nil {
-				slog.Warn("janitor", "error", err.Error())
+		case now := <-t.C:
+			n, due := gate.due()
+			if !due {
+				slog.Debug("janitor", "skipped", "idle")
 				continue
 			}
-			slog.Debug("janitor", "sessions", s, "challenges", c, "mailboxes", m, "recovery_grants", g)
-			// Compaction takes as long as it takes, under its own deadline.
-			cctx, cancel = context.WithTimeout(ctx, janitorInterval/2)
-			comp, err := syncLog.CompactAll(cctx, now)
-			cancel()
-			if err != nil {
-				slog.Warn("compaction", "error", err.Error())
-				continue
+			if cleanDatabase(ctx, db, syncLog, now, compactionDeadline(interval)) {
+				gate.ran(n)
 			}
-			slog.Debug("compaction", "ops", comp.Ops, "snapshots", comp.Snapshots, "bytes", comp.Bytes)
 		}
 	}
+}
+
+// idleGate tells the janitor whether the API has taken a request since its
+// database work last succeeded. Before the first request nothing is due:
+// starting the server already woke the database.
+type idleGate struct {
+	activity *httpapi.Activity
+	seen     uint64
+}
+
+// due returns the current request count and whether it moved since the
+// last run. The count goes to ran once the run succeeds, so requests that
+// arrive during a run make the next one due as well.
+func (g *idleGate) due() (uint64, bool) {
+	n := g.activity.Count()
+	return n, n != g.seen
+}
+
+func (g *idleGate) ran(n uint64) { g.seen = n }
+
+// compactionDeadline is half the interval, at most maxCompaction.
+func compactionDeadline(interval time.Duration) time.Duration {
+	return min(interval/2, maxCompaction)
+}
+
+// cleanDatabase deletes expired rows and compacts every account. It
+// reports whether all of it succeeded; a failure is retried at the next
+// tick whether or not requests came in meanwhile.
+func cleanDatabase(ctx context.Context, db *store.DB, syncLog *syncstore.Service, now time.Time, compaction time.Duration) bool {
+	cctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
+	s, c, err := db.DeleteExpired(cctx, now.UnixMilli())
+	var m, g int64
+	if err == nil {
+		m, err = db.DeleteExpiredMailboxes(cctx, now.UnixMilli())
+	}
+	if err == nil {
+		g, err = db.DeleteExpiredRecoveryGrants(cctx, now.UnixMilli())
+	}
+	cancel()
+	if err != nil {
+		slog.Warn("janitor", "error", err.Error())
+		return false
+	}
+	slog.Debug("janitor", "sessions", s, "challenges", c, "mailboxes", m, "recovery_grants", g)
+	// Compaction takes as long as it takes, under its own deadline.
+	cctx, cancel = context.WithTimeout(ctx, compaction)
+	comp, err := syncLog.CompactAll(cctx, now)
+	cancel()
+	if err != nil {
+		slog.Warn("compaction", "error", err.Error())
+		return false
+	}
+	slog.Debug("compaction", "ops", comp.Ops, "snapshots", comp.Snapshots, "bytes", comp.Bytes)
+	return true
 }
 
 // registrationCode creates a one-time code for registration: invite mode
@@ -286,12 +350,9 @@ func registrationCode(cfg *config.Config, args []string, stdout, stderr io.Write
 		return 1
 	}
 	defer db.Close()
-	raw := make([]byte, 15)
-	rand.Read(raw)
-	code := base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding).EncodeToString(raw)
-	h := sha256.Sum256([]byte(code))
+	code, hash := admin.NewRegistrationCode()
 	now := time.Now()
-	if err := db.CreateRegistrationCode(ctx, h[:], now.UnixMilli(), now.Add(*valid).UnixMilli()); err != nil {
+	if err := db.CreateRegistrationCode(ctx, hash, now.UnixMilli(), now.Add(*valid).UnixMilli()); err != nil {
 		fmt.Fprintln(stderr, "database:", err)
 		return 1
 	}

@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -38,21 +39,64 @@ const (
 	RegistrationClosed = "closed"
 )
 
+// Janitor intervals (docs/server.md section 3). Below the minimum the
+// janitor's database work and compaction of every account would run almost
+// back to back; above the maximum, expired rows, unfinished snapshots and
+// restore points past their days would stay more than a day after
+// traffic.
+const (
+	DefaultJanitorInterval = 10 * time.Minute
+	MinJanitorInterval     = time.Minute
+	MaxJanitorInterval     = 24 * time.Hour
+)
+
+// Duration is a time.Duration written as a Go duration string ("10m",
+// "6h"). A bare number is refused: it has no unit.
+type Duration time.Duration
+
+// UnmarshalYAML decodes a duration string.
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.ScalarNode {
+		return fmt.Errorf("line %d: must be a duration such as 10m or 6h", n.Line)
+	}
+	v, err := parseDuration(n.Value)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", n.Line, err)
+	}
+	*d = v
+	return nil
+}
+
+// MarshalJSON logs the duration as a string.
+func (d Duration) MarshalJSON() ([]byte, error) {
+	return json.Marshal(time.Duration(d).String())
+}
+
+func parseDuration(s string) (Duration, error) {
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		// time's errors quote the input; say what is wanted instead.
+		return 0, fmt.Errorf("must be a duration such as 10m or 6h")
+	}
+	return Duration(v), nil
+}
+
 // Config is the whole configuration.
 type Config struct {
-	Listen         string                 `yaml:"listen" json:"listen"`
-	PublicURL      string                 `yaml:"public_url" json:"public_url"`
-	DatabaseURL    string                 `yaml:"database_url" json:"database_url"`
-	DataDir        string                 `yaml:"data_dir" json:"data_dir"`
-	BlobDir        string                 `yaml:"blob_dir" json:"blob_dir"`
-	TrustedProxies []string               `yaml:"trusted_proxies" json:"trusted_proxies"`
-	TLS            TLS                    `yaml:"tls" json:"tls"`
-	Registration   string                 `yaml:"registration" json:"registration"`
-	Metrics        Metrics                `yaml:"metrics" json:"metrics"`
-	Maintenance    bool                   `yaml:"maintenance" json:"maintenance"`
-	LogLevel       string                 `yaml:"log_level" json:"log_level"`
-	RateLimits     map[string]limits.Rule `yaml:"rate_limits" json:"rate_limits"`
-	Plans          Plans                  `yaml:"plans" json:"plans"`
+	Listen          string                 `yaml:"listen" json:"listen"`
+	PublicURL       string                 `yaml:"public_url" json:"public_url"`
+	DatabaseURL     string                 `yaml:"database_url" json:"database_url"`
+	DataDir         string                 `yaml:"data_dir" json:"data_dir"`
+	BlobDir         string                 `yaml:"blob_dir" json:"blob_dir"`
+	TrustedProxies  []string               `yaml:"trusted_proxies" json:"trusted_proxies"`
+	TLS             TLS                    `yaml:"tls" json:"tls"`
+	Registration    string                 `yaml:"registration" json:"registration"`
+	Metrics         Metrics                `yaml:"metrics" json:"metrics"`
+	Maintenance     bool                   `yaml:"maintenance" json:"maintenance"`
+	LogLevel        string                 `yaml:"log_level" json:"log_level"`
+	JanitorInterval Duration               `yaml:"janitor_interval" json:"janitor_interval"`
+	RateLimits      map[string]limits.Rule `yaml:"rate_limits" json:"rate_limits"`
+	Plans           Plans                  `yaml:"plans" json:"plans"`
 
 	// Derived by Validate.
 	Proxies []netip.Prefix `yaml:"-" json:"-"`
@@ -141,12 +185,13 @@ func decodeStrict[T any](n *yaml.Node, known []string) (T, error) {
 // Default returns the configuration used when nothing is set.
 func Default() *Config {
 	return &Config{
-		Listen:       "127.0.0.1:8080",
-		PublicURL:    "http://localhost:8080",
-		DataDir:      "./data",
-		Registration: RegistrationOpen,
-		LogLevel:     "info",
-		Plans:        Plans{Plans: limits.DefaultPlans()},
+		Listen:          "127.0.0.1:8080",
+		PublicURL:       "http://localhost:8080",
+		DataDir:         "./data",
+		Registration:    RegistrationOpen,
+		LogLevel:        "info",
+		JanitorInterval: Duration(DefaultJanitorInterval),
+		Plans:           Plans{Plans: limits.DefaultPlans()},
 	}
 }
 
@@ -234,7 +279,15 @@ func (c *Config) envSetters() map[string]func(string) error {
 			c.Maintenance = b
 			return nil
 		},
-		"LOG_LEVEL":     str(&c.LogLevel),
+		"LOG_LEVEL": str(&c.LogLevel),
+		"JANITOR_INTERVAL": func(v string) error {
+			d, err := parseDuration(v)
+			if err != nil {
+				return err
+			}
+			c.JanitorInterval = d
+			return nil
+		},
 		"PLANS_DEFAULT": str(&c.Plans.Default),
 	}
 }
@@ -420,6 +473,9 @@ func (c *Config) Validate() error {
 	case "debug", "info", "warn", "error":
 	default:
 		return fmt.Errorf("log_level: must be debug, info, warn or error")
+	}
+	if d := time.Duration(c.JanitorInterval); d < MinJanitorInterval || d > MaxJanitorInterval {
+		return fmt.Errorf("janitor_interval: must be between 1m and 24h")
 	}
 	for name, r := range c.RateLimits {
 		if _, ok := limits.DefaultRules[name]; !ok {

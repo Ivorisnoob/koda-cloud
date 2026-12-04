@@ -331,3 +331,78 @@ LIMIT sqlc.arg(max_rows);
 
 -- name: DeleteDeviceKeyUpdates :exec
 DELETE FROM key_updates WHERE account_id = sqlc.arg(account_id) AND device_id = sqlc.arg(device_id);
+
+-- The operator's console (`koda-cloud admin`, docs/server.md section 7). Counts, sizes and
+-- times only: nothing here reads a ciphertext, a key or a label.
+
+-- name: AdminCounts :one
+SELECT
+    (SELECT count(*) FROM accounts)::bigint AS accounts,
+    (SELECT count(*) FROM devices d4 WHERE d4.removed_seq IS NULL)::bigint AS active_devices,
+    (SELECT count(*) FROM devices d5 WHERE d5.removed_seq IS NOT NULL)::bigint AS removed_devices,
+    (SELECT coalesce(sum(sync_bytes), 0) FROM accounts)::bigint AS sync_bytes,
+    (SELECT coalesce(sum(blob_bytes), 0) FROM accounts)::bigint AS blob_bytes,
+    (SELECT count(*) FROM ops)::bigint AS ops,
+    (SELECT count(*) FROM snapshots)::bigint AS snapshots,
+    (SELECT count(*) FROM sessions s WHERE s.expires_ms > sqlc.arg(now_ms))::bigint AS sessions,
+    (SELECT count(*) FROM pairing_mailboxes m WHERE m.expires_ms > sqlc.arg(now_ms))::bigint AS mailboxes,
+    (SELECT count(*) FROM registration_codes r WHERE r.used_ms IS NULL AND r.expires_ms > sqlc.arg(now_ms))::bigint AS open_codes,
+    (SELECT count(*) FROM devices d1 WHERE d1.removed_seq IS NULL AND d1.last_seen_ms > sqlc.arg(day_ago))::bigint AS seen_day,
+    (SELECT count(*) FROM devices d2 WHERE d2.removed_seq IS NULL AND d2.last_seen_ms > sqlc.arg(week_ago))::bigint AS seen_week,
+    (SELECT count(*) FROM devices d3 WHERE d3.removed_seq IS NULL AND d3.last_seen_ms > sqlc.arg(month_ago))::bigint AS seen_month;
+
+-- name: AdminDatabaseBytes :one
+SELECT pg_database_size(current_database())::bigint AS bytes;
+
+-- name: AdminListAccounts :many
+SELECT a.id, a.created_ms, a.plan, a.sync_bytes, a.blob_bytes, a.epoch, a.chain_seq,
+    (SELECT count(*) FROM devices d WHERE d.account_id = a.id AND d.removed_seq IS NULL)::bigint AS active_devices,
+    (SELECT count(*) FROM devices d WHERE d.account_id = a.id)::bigint AS all_devices,
+    (SELECT coalesce(max(d.last_seen_ms), 0) FROM devices d WHERE d.account_id = a.id)::bigint AS last_seen_ms
+FROM accounts a
+ORDER BY a.created_ms DESC, a.id DESC
+LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip);
+
+-- name: AdminAccountDevices :many
+SELECT device_id, added_ms, removed_ms, last_seen_ms FROM devices
+WHERE account_id = sqlc.arg(account_id)
+ORDER BY added_ms, device_id
+LIMIT sqlc.arg(max_rows);
+
+-- name: AdminAccountUsage :one
+SELECT
+    (SELECT count(*) FROM ops o WHERE o.account_id = sqlc.arg(account_id))::bigint AS ops,
+    (SELECT count(*) FROM snapshots n WHERE n.account_id = sqlc.arg(account_id))::bigint AS snapshots;
+
+-- name: AdminSetPlan :execrows
+UPDATE accounts SET plan = sqlc.narg(plan) WHERE id = sqlc.arg(id);
+
+-- name: AdminListRegistrationCodes :many
+SELECT code_hash, created_ms, expires_ms, used_ms FROM registration_codes
+ORDER BY created_ms DESC, code_hash
+LIMIT sqlc.arg(max_rows);
+
+-- name: AdminDeleteRegistrationCode :execrows
+DELETE FROM registration_codes WHERE code_hash = sqlc.arg(code_hash);
+
+-- name: AdminOpsByDay :many
+SELECT (received_ms / 86400000)::bigint AS day, count(*)::bigint AS n FROM ops
+WHERE received_ms > sqlc.arg(since_ms)
+GROUP BY 1 ORDER BY 1;
+
+-- name: AdminAccountsByDay :many
+SELECT (created_ms / 86400000)::bigint AS day, count(*)::bigint AS n FROM accounts
+WHERE created_ms > sqlc.arg(since_ms)
+GROUP BY 1 ORDER BY 1;
+
+-- name: AdminDevicesByDay :many
+SELECT (added_ms / 86400000)::bigint AS day, count(*)::bigint AS n FROM devices
+WHERE added_ms > sqlc.arg(since_ms)
+GROUP BY 1 ORDER BY 1;
+
+-- Every active device's last sighting, grouped by account, for the overview's field.
+-- name: AdminDeviceSightings :many
+SELECT account_id, last_seen_ms FROM devices
+WHERE removed_seq IS NULL
+ORDER BY account_id, added_ms, device_id
+LIMIT sqlc.arg(max_rows);

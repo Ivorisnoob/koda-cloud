@@ -239,6 +239,8 @@ type queries interface {
 	insertKeyUpdate(ctx context.Context, accountID []byte, seq int64, deviceID, sealed []byte) error
 	listKeyUpdates(ctx context.Context, accountID, deviceID []byte, afterSeq int64, maxRows int32) ([]keyUpdateRow, error)
 	deleteDeviceKeyUpdates(ctx context.Context, accountID, deviceID []byte) error
+
+	adminQueries
 }
 
 // rollbackTimeout bounds the rollback of a failed or panicking transaction,

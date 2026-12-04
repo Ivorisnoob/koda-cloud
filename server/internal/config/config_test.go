@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, body string) string {
@@ -48,6 +49,7 @@ registration: invite
 metrics:
   listen: ""
   token: ""
+janitor_interval: 2h
 rate_limits:
   ip_auth: { per_minute: 10, burst: 5 }
 plans:
@@ -79,6 +81,9 @@ plans:
 	}
 	if !c.BehindTLS() {
 		t.Fatal("https origin should mean HSTS")
+	}
+	if time.Duration(c.JanitorInterval) != 2*time.Hour {
+		t.Fatalf("janitor_interval %s", time.Duration(c.JanitorInterval))
 	}
 }
 
@@ -161,6 +166,51 @@ func TestEnv(t *testing.T) {
 	}
 }
 
+func TestJanitorInterval(t *testing.T) {
+	c, err := Load("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Duration(c.JanitorInterval) != 10*time.Minute {
+		t.Fatalf("default %s", time.Duration(c.JanitorInterval))
+	}
+	// From the file, and the environment over the file.
+	p := write(t, "janitor_interval: 6h\n")
+	if c, err = Load(p, nil); err != nil || time.Duration(c.JanitorInterval) != 6*time.Hour {
+		t.Fatalf("file: %v %v", c, err)
+	}
+	if c, err = Load(p, []string{"KODA_CLOUD_JANITOR_INTERVAL=1h30m"}); err != nil || time.Duration(c.JanitorInterval) != 90*time.Minute {
+		t.Fatalf("env: %v %v", c, err)
+	}
+	// The bounds are inclusive.
+	for _, v := range []string{"1m", "24h", "60s", "1440m"} {
+		if _, err := Load(write(t, "janitor_interval: "+v+"\n"), nil); err != nil {
+			t.Errorf("file %s: %v", v, err)
+		}
+		if _, err := Load("", []string{"KODA_CLOUD_JANITOR_INTERVAL=" + v}); err != nil {
+			t.Errorf("env %s: %v", v, err)
+		}
+	}
+	for _, v := range []string{"59s", "24h0m1s", "0", "-10m", "10", "ten minutes", ""} {
+		if _, err := Load(write(t, "janitor_interval: \""+v+"\"\n"), nil); err == nil {
+			t.Errorf("file %q accepted", v)
+		}
+		if _, err := Load("", []string{"KODA_CLOUD_JANITOR_INTERVAL=" + v}); err == nil {
+			t.Errorf("env %q accepted", v)
+		}
+	}
+	for _, body := range []string{"janitor_interval: 600\n", "janitor_interval: [10m]\n", "janitor_interval: { m: 10 }\n"} {
+		if _, err := Load(write(t, body), nil); err == nil {
+			t.Errorf("%q accepted", body)
+		}
+	}
+	// The effective configuration logs it as a duration string.
+	b, _ := json.Marshal(c.Redacted())
+	if !strings.Contains(string(b), `"janitor_interval":"1h30m0s"`) {
+		t.Fatalf("logged config %s", b)
+	}
+}
+
 func TestOrigin(t *testing.T) {
 	good := map[string]string{
 		"https://example.org":            "https://example.org",
@@ -204,6 +254,7 @@ func TestRedacted(t *testing.T) {
 func FuzzLoadYAML(f *testing.F) {
 	f.Add("listen: \":1\"\nplans:\n  default: a\n  a:\n    devices: 1\n")
 	f.Add("plans: [1, 2]\n")
+	f.Add("janitor_interval: 6h\n")
 	f.Fuzz(func(t *testing.T, body string) {
 		c := Default()
 		if err := c.decodeYAML([]byte(body)); err != nil {
@@ -216,6 +267,7 @@ func FuzzLoadYAML(f *testing.F) {
 func FuzzEnv(f *testing.F) {
 	f.Add("KODA_CLOUD_PLANS_FREE_DEVICES=5")
 	f.Add("KODA_CLOUD_RATE_LIMITS_IP_AUTH_PER_MINUTE=1.5")
+	f.Add("KODA_CLOUD_JANITOR_INTERVAL=6h")
 	f.Fuzz(func(t *testing.T, kv string) {
 		c := Default()
 		if err := c.applyEnv([]string{kv}); err != nil {
