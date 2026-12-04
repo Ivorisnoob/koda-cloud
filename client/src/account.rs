@@ -1655,6 +1655,71 @@ pub fn read_session(body: &[u8]) -> Result<(String, i64)> {
     Ok((token, r.u64(2) as i64))
 }
 
+/// What `GET /v1/account` says about the account's plan: its name, its
+/// limits, what is used, and whether this device is past the device limit.
+/// The apps show it as the server says it; nothing here checks a plan.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// The plan's name in the server's configuration, such as `free`.
+    pub plan: String,
+    /// What the plan allows.
+    pub limits: Limits,
+    /// Active devices in the chain.
+    pub devices: u64,
+    /// Blob ciphertext held.
+    pub blob_bytes: u64,
+    /// Op and snapshot ciphertext held.
+    pub sync_bytes: u64,
+    /// This device is past the device limit and may only pull.
+    pub read_only: bool,
+}
+
+/// `Limits` as the server sends it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// Active devices.
+    pub devices: u64,
+    /// Days of restore points kept.
+    pub restore_days: u64,
+    /// Blob storage, in bytes.
+    pub blob_bytes: u64,
+    /// Sync storage (ops and snapshots), in bytes.
+    pub sync_bytes: u64,
+    /// People in one room.
+    pub room_size: u64,
+    /// Rooms open at once.
+    pub open_rooms: u64,
+    /// Whether the server's smart features are on.
+    pub server_smart_features: bool,
+    /// Channels watched for upload alerts.
+    pub upload_alerts_channels: u64,
+}
+
+/// `AccountInfo` as a `Usage`. Unsigned, so read leniently: a newer
+/// server's extra fields are skipped.
+pub fn read_usage(body: &[u8]) -> Result<Usage> {
+    let r = read(body)?;
+    let limits = read(r.bytes(3))?;
+    let usage = read(r.bytes(4))?;
+    Ok(Usage {
+        plan: r.string(2),
+        limits: Limits {
+            devices: limits.u64(1),
+            restore_days: limits.u64(2),
+            blob_bytes: limits.u64(3),
+            sync_bytes: limits.u64(8),
+            room_size: limits.u64(4),
+            open_rooms: limits.u64(5),
+            server_smart_features: limits.u64(6) != 0,
+            upload_alerts_channels: limits.u64(7),
+        },
+        devices: usage.u64(1),
+        blob_bytes: usage.u64(2),
+        sync_bytes: usage.u64(3),
+        read_only: r.u64(7) != 0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1704,6 +1769,39 @@ mod tests {
             .find(|d| d["device_id"] == hex(id))
             .unwrap()["name"]
             .clone()
+    }
+
+    #[test]
+    fn usage_reads_the_account_info() {
+        let limits = Enc::new()
+            .uint(1, 3)
+            .uint(2, 7)
+            .uint(3, 50 << 20)
+            .uint(4, 2)
+            .uint(5, 1)
+            .uint(8, 50 << 20)
+            .finish();
+        let usage = Enc::new().uint(1, 2).uint(3, 123_456).finish();
+        let body = Enc::new()
+            .bytes(1, &[9; 16])
+            .bytes(2, b"free")
+            .bytes(3, &limits)
+            .bytes(4, &usage)
+            .uint(5, 4)
+            .uint(6, 1)
+            .uint(7, 1)
+            .uint(99, 5)
+            .finish();
+        let u = read_usage(&body).unwrap();
+        assert_eq!(u.plan, "free");
+        assert_eq!(u.limits.devices, 3);
+        assert_eq!(u.limits.restore_days, 7);
+        assert_eq!(u.limits.sync_bytes, 50 << 20);
+        assert!(!u.limits.server_smart_features);
+        assert_eq!((u.devices, u.blob_bytes, u.sync_bytes), (2, 0, 123_456));
+        assert!(u.read_only);
+        assert_eq!(read_usage(&[]).unwrap(), Usage::default());
+        assert!(read_usage(&[0x0a, 0x05]).is_err());
     }
 
     #[test]

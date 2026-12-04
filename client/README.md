@@ -24,6 +24,7 @@ cargo run --example e2e -- http://localhost:8090     # against a local server, e
 | `account.create` | `origin`, `now_ms`, and optionally `name`, `platform` (this device's label, sealed into its genesis entry) | `account`, `words` (24, show once), `body` for `POST /v1/accounts` |
 | `account.open` / `.close` / `.files` / `.info` | `keys`, `state` / `account` | handle / - / `keys`, `state` / origin, ids, head, epoch, `pending`, `devices`, `keys` (as `account.apply_key_updates` says) |
 | `account.challenge`, `account.session`, `session.read` | `account` / `account`, `challenge` (the `ChallengeResponse`) / `body` | bodies for `POST /v1/auth/challenge` and `/session`; `token`, `expires_ms` |
+| `usage.read` | `body` (the `AccountInfo` from `GET /v1/account`) | `plan`, `limits` (`devices`, `restore_days`, `blob_bytes`, `sync_bytes`, `room_size`, `open_rooms`, `server_smart_features`, `upload_alerts_channels`), `usage` (`devices`, `blob_bytes`, `sync_bytes`), `read_only` |
 | `account.chain_after`, `account.chain_page` | `account` / `account`, `body` | `after` for `GET /v1/chain` (null: from genesis) / `has_more`; every link verified |
 | `account.write` | `account`, `collection`, `change`, `now_ms` | the op's clock: `hlc_ms`, `hlc_count`, `device_id` |
 | `account.push`, `account.pushed` | `account` / `account`, `count` | `body` for `POST /v1/sync/push` and its `count`, or null / - |
