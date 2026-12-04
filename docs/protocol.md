@@ -112,24 +112,27 @@ No session, by design, because the new device has no account yet; each participa
 
 ## 3. Live connection
 
-`GET /v1/live` upgrades to a WebSocket after authentication (the session token is sent in the first frame, never in the URL). One connection per device; the server keeps none of its contents after delivery, except MLS messages queued for offline members.
+`GET /v1/live` upgrades to a WebSocket; the session token is sent in the first frame, never in the URL. One connection per device; the server keeps none of its contents after delivery, except MLS messages queued for offline members. The exact rules are [spec/v1/live.md](../spec/v1/live.md).
 
 ### Frames
 Every frame is a protobuf `LiveFrame` with a type and a body. Bodies the server routes are ciphertext.
 
 | Type | Direction | Body |
 |---|---|---|
-| `hello` | device to server | Session token, protocol version, sync cursor |
+| `hello` | device to server | Session token and protocol version; sent again with each new session to keep the connection |
+| `welcome` | server to device | Accepted: the device id, the server's clock, when the session ends, and the account's other connected devices |
+| `peers` | server to device | The account's other connected devices changed: the full list. "Online" in the apps comes from this |
 | `clock` | both | NTP-style exchange (section 6) |
 | `sync_hint` | server to device | "New ops are waiting"; the device then pulls over HTTP |
-| `self` | device to devices | Encrypted with `PK(e)`, to the account's other online devices: presence, commands, handoff |
-| `mls` | both | MLS messages for friend presence and rooms |
+| `self` | device to devices | Sealed with `PK(e)`, to the account's other online devices: presence, commands, handoff |
+| `mls` | both | MLS messages for friend presence and rooms (the MLS milestone; refused until then) |
 | `chain_hint` | server to device | "The device chain changed"; the device fetches and verifies it |
-| `bye` | server to device | Why the connection is closing (`device_removed`, `maintenance`, `superseded`) |
+| `error` | server to device | A frame was refused, with an error code as in section 1 |
+| `bye` | server to device | Why the connection is closing (`superseded`, `session_expired`, `device_removed`, `maintenance`) |
 
-- **Heartbeat** every 25 s each way; three missed heartbeats close the connection.
-- **Reconnect** with jittered exponential backoff from 1 s to 60 s, resetting after a minute connected.
-- **Size**: 64 KB per frame, rate limited per device.
+- **Heartbeat**: WebSocket pings every 25 s; three unanswered pings close the connection.
+- **Reconnect** with jittered exponential backoff from 1 s to 60 s, resetting after a minute connected; not on its own after `superseded`.
+- **Size**: 64 KB per frame, 48 KB per sealed self message; clock and self frames rate limited per device (`live_frame`).
 
 ---
 

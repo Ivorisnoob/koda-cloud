@@ -32,6 +32,7 @@ import (
 	"github.com/Ivorisnoob/koda-cloud/server/internal/health"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/httpapi"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/limits"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/live"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/syncstore"
 )
@@ -181,10 +182,11 @@ func serve(cfg *config.Config) error {
 	}, db, maintenance)
 
 	syncLog := syncstore.New(db, cfg.Plans.Plans)
+	hub := live.New(authn, lim, time.Now)
 	handler := httpapi.New(httpapi.Deps{
 		DB: db, Auth: authn, Limits: lim, Plans: cfg.Plans.Plans, Status: status, Sync: syncLog,
 		TrustedProxies: cfg.Proxies, Registration: cfg.Registration, HSTS: cfg.BehindTLS(),
-		Maintenance: maintenance, Activity: &activity,
+		Maintenance: maintenance, Activity: &activity, Live: hub,
 	})
 
 	srv := &http.Server{
@@ -226,16 +228,18 @@ func serve(cfg *config.Config) error {
 	case <-ctx.Done():
 	}
 
-	// Stop accepting, report maintenance to anything still asking, and
-	// give in-flight requests the grace period. Live connections (a later
-	// milestone) get bye{maintenance} here.
+	// Stop accepting, report maintenance to anything still asking, end
+	// live connections with bye{maintenance}, and give in-flight requests
+	// the grace period.
 	slog.Info("shutting down")
 	shutting.Set()
+	hub.Shutdown()
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
 	if err := srv.Shutdown(sctx); err != nil {
 		slog.Warn("shutdown incomplete", "error", err.Error())
 	}
+	hub.Wait(sctx)
 	slog.Info("stopped")
 	return nil
 }

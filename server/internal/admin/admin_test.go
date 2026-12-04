@@ -29,7 +29,9 @@ func newFake() *fakeStore {
 func (f *fakeStore) AdminCounts(context.Context, int64) (store.AdminCounts, error) {
 	return store.AdminCounts{Accounts: int64(len(f.accounts))}, nil
 }
-func (f *fakeStore) AdminDatabaseBytes(context.Context) (int64, error) { return 0, store.ErrNoDatabaseSize }
+func (f *fakeStore) AdminDatabaseBytes(context.Context) (int64, error) {
+	return 0, store.ErrNoDatabaseSize
+}
 func (f *fakeStore) AdminAccounts(_ context.Context, limit, skip int) ([]store.AdminAccount, error) {
 	var out []store.AdminAccount
 	for _, a := range f.accounts {

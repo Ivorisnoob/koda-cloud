@@ -1,0 +1,138 @@
+// What is inside a self frame's ciphertext (spec/v1/live.md, "Self frames").
+// Only devices read these; the server never sees them.
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+message SignedSelf {
+  // A serialized SelfPayload, verified as received.
+  bytes payload = 1;
+  // The sender's DSK, context koda-cloud/v1/self.
+  bytes signature = 2;
+}
+
+message SelfPayload {
+  bytes account_id = 1;
+  bytes device_id = 2;
+  uint64 epoch = 3;
+  uint64 chain_seq = 4;
+  bytes chain_hash = 5;
+  uint64 counter = 6;
+  int64 sent_ms = 7;
+  oneof body {
+    Presence presence = 10;
+    HandoffRequest handoff_request = 11;
+    HandoffState handoff_state = 12;
+    HandoffDone handoff_done = 13;
+    Command command = 14;
+  }
+}
+
+enum ItemKind {
+  ITEM_KIND_UNSPECIFIED = 0;
+  ITEM_KIND_SONG = 1;
+  ITEM_KIND_VIDEO = 2;
+}
+
+message Item {
+  ItemKind kind = 1;
+  string youtube_id = 2;
+  string title = 3;
+  // The artist, or a video's channel.
+  string artist = 4;
+  string artwork_url = 5;
+  int64 duration_ms = 6;
+}
+
+enum PlayMode {
+  PLAY_MODE_UNSPECIFIED = 0;
+  PLAY_MODE_IDLE = 1;
+  PLAY_MODE_MUSIC = 2;
+  PLAY_MODE_VIDEO = 3;
+}
+
+message Presence {
+  PlayMode mode = 1;
+  Item item = 2;
+  int64 position_ms = 3;
+  int64 at_server_ms = 4;
+  bool playing = 5;
+  // 1000 is normal speed.
+  uint32 rate_permille = 6;
+  uint32 queue_length = 7;
+  uint32 volume_percent = 8;
+}
+
+message HandoffRequest {
+  // 16 random bytes, echoed by the state and the done.
+  bytes nonce = 1;
+  bytes source_device_id = 2;
+}
+
+message QueueEntry {
+  // 16 random bytes, so the same song twice stays two entries.
+  bytes occurrence_id = 1;
+  ItemKind kind = 2;
+  string youtube_id = 3;
+  bool hand_queued = 4;
+}
+
+enum RepeatMode {
+  REPEAT_MODE_UNSPECIFIED = 0;
+  REPEAT_MODE_OFF = 1;
+  REPEAT_MODE_ALL = 2;
+  REPEAT_MODE_ONE = 3;
+}
+
+message HandoffState {
+  bytes nonce = 1;
+  bytes target_device_id = 2;
+  // At most 1000 entries: a longer queue sends the window around the
+  // current entry.
+  repeated QueueEntry queue = 3;
+  bytes current_occurrence_id = 4;
+  Item current = 5;
+  int64 position_ms = 6;
+  int64 at_server_ms = 7;
+  bool playing = 8;
+  uint32 rate_permille = 9;
+  bool shuffle = 10;
+  // The queue's occurrence ids before shuffling, when shuffled.
+  repeated bytes unshuffled_order = 11;
+  RepeatMode repeat = 12;
+  string radio_seed = 13;
+}
+
+message HandoffDone {
+  bytes nonce = 1;
+  bytes source_device_id = 2;
+}
+
+enum Action {
+  ACTION_UNSPECIFIED = 0;
+  ACTION_PLAY = 1;
+  ACTION_PAUSE = 2;
+  ACTION_NEXT = 3;
+  ACTION_PREVIOUS = 4;
+  ACTION_SEEK = 5;
+  ACTION_SET_VOLUME = 6;
+  ACTION_LIKE = 7;
+  ACTION_QUEUE_ADD = 8;
+  ACTION_QUEUE_MOVE = 9;
+  ACTION_QUEUE_REMOVE = 10;
+  ACTION_PLAY_ITEM = 11;
+  ACTION_OPEN_ITEM = 12;
+}
+
+message Command {
+  bytes target_device_id = 1;
+  Action action = 2;
+  int64 position_ms = 3;
+  uint32 volume_percent = 4;
+  Item item = 5;
+  bytes occurrence_id = 6;
+  uint32 to_index = 7;
+  bool play_next = 8;
+}

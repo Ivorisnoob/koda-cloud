@@ -1,4 +1,4 @@
-// The live connection's frame envelope. The hub arrives in a later milestone.
+// The live connection's frames (spec/v1/live.md).
 syntax = "proto3";
 
 package koda.cloud.v1;
@@ -13,10 +13,13 @@ enum FrameType {
   FRAME_TYPE_CLOCK = 2;
   FRAME_TYPE_SYNC_HINT = 3;
   FRAME_TYPE_SELF = 4;
+  // Reserved for the MLS milestone; refused until then.
   FRAME_TYPE_MLS = 5;
   FRAME_TYPE_CHAIN_HINT = 6;
   FRAME_TYPE_BYE = 7;
   FRAME_TYPE_ERROR = 8;
+  FRAME_TYPE_WELCOME = 9;
+  FRAME_TYPE_PEERS = 10;
 }
 
 // Every WebSocket message is one LiveFrame, at most 64 KB.
@@ -27,30 +30,61 @@ message LiveFrame {
   bytes body = 2;
 }
 
-// The first frame from a device. The token never goes in the URL.
+// The first frame from a device, and again with each new session. The token
+// never goes in the URL.
 message Hello {
+  // As auth.md issues it: 43 characters of base64url, no "Bearer".
   string session_token = 1;
+  // 1 in v1.
   uint32 protocol_version = 2;
+  // Not used in v1: devices leave it empty and the server ignores it.
   string sync_cursor = 3;
 }
 
-// NTP-style exchange (protocol.md section 6).
+// The server's answer to a hello it accepted.
+message Welcome {
+  bytes device_id = 1;
+  int64 server_ms = 2;
+  int64 session_expires_ms = 3;
+  // The account's other connected devices, in byte order.
+  repeated bytes online_device_ids = 4;
+}
+
+// The account's other connected devices changed: the full list, in byte order.
+message Peers {
+  repeated bytes online_device_ids = 1;
+}
+
+// NTP-style exchange (protocol.md section 6). The device sends t0; the server
+// answers with t0 unchanged and t1, t2 in server ms.
 message Clock {
   int64 t0 = 1;
   int64 t1 = 2;
   int64 t2 = 3;
 }
 
+// Another device of the account stored new ops; pull.
+message SyncHint {}
+
+// A link was stored in the account's chain; fetch and verify it.
+message ChainHint {
+  uint64 seq = 1;
+}
+
 message Bye {
-  // device_removed, maintenance or superseded.
+  // superseded, session_expired, device_removed or maintenance.
   string reason = 1;
 }
 
 message SelfFrame {
-  // Recipient devices of this account; empty means all other online devices.
+  // From a device: recipient devices of its account, at most 64; empty
+  // means every other connected device. Empty on delivery.
   repeated bytes to_device_ids = 1;
-  // Encrypted with PK(e); opaque to the server.
+  // Sealed with PK(e) (spec/v1/live.md); opaque to the server.
   bytes ciphertext = 2;
+  // Set by the server on delivery to the sender's device id; a device
+  // leaves it empty.
+  bytes from_device_id = 3;
 }
 
 message ErrorFrame {

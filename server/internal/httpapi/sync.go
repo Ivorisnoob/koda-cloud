@@ -51,6 +51,7 @@ func (a *api) pushOps(r *http.Request, body []byte) (proto.Message, int, error) 
 	if err != nil {
 		return nil, 0, err
 	}
+	a.Live.SyncHint(s.AccountID, s.DeviceID)
 	return &cloudv1.PushResponse{Heads: wireHeads(heads)}, http.StatusOK, nil
 }
 
