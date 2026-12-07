@@ -75,7 +75,7 @@ Per blob
 
 - **Where keys are kept.** Account secrets and device private keys are stored in the platform keystore: Android Keystore (wrapping key, hardware-backed where available), the Apple Keychain (`ThisDeviceOnly`, never synced to iCloud), Windows DPAPI under the user's credentials. A backup of the device's files does not contain them.
 - **Account ids** are random 128-bit values, not derived from anything about the person.
-- **Collection keys** are derived per collection (`history`, `likes`, `playlists`, `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `settings`, `inbox`, `own_playlists`) so a bug in one collection's handling cannot be used to decrypt another's.
+- **Collection keys** are derived per collection (`history`, `likes`, `playlists`, `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `settings`, `inbox`, `own_playlists`, `keep_offline`) so a bug in one collection's handling cannot be used to decrypt another's.
 
 ---
 

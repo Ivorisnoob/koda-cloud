@@ -152,6 +152,7 @@ Each collection uses one conflict-free type. Two devices that applied the same s
 | `own_playlists`, replacing `playlists` | Per playlist: LWW registers for name, description, offline and whether it exists (a cover later, with blobs); a sequence CRDT (Fugue) for the song list, each song a register naming its place | Songs added at one point on two devices stay together and are never doubled; a moved song is one change, not a delete and insert; a playlist from `playlists` is converted once, with ids derived from it so two devices converting it write the same songs. `playlists` stays a whole-playlist register for builds from before it ([spec/v1/collections.md](../spec/v1/collections.md)) |
 | `search_history` | Grow-only set with a clear-before tombstone | |
 | `inbox` | Last-writer-wins register per key | Send to device for a device that is not connected: written once, removed by the target as it carries it out |
+| `keep_offline` | Last-writer-wins register per saved album or playlist | Keep offline everywhere for saved albums and saved YouTube playlists; each device downloads them for itself, songs added later included. Own playlists carry the flag in `own_playlists` |
 
 ### Flow
 1. A change becomes an op, written to the device's local log first.

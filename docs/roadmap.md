@@ -6,7 +6,7 @@ Where the work stands and what comes next, in order. [features.md](features.md) 
 
 Koda Cloud is in use. Koda for iPhone and Mac and Koda for Android link `client/` (iKoda `Koda/Cloud`, `CloudFFI/`, and its `docs/cloud.md` for the app side; Koda through JNI): you create an account on one device, add another by scanning a QR code and comparing six digits, the libraries merge and stay merged, and each device shows what the others are playing, controls them and can take playback over. The owner runs a public server at a permanent https address, on PostgreSQL, and both apps fill it in as their server, still editable. As of 5 December the owner and three beta testers use it through the apps, and it works. CI runs the whole flow against a real server on every push. Nothing is released.
 
-The next step is the 7 December batch: send to device, playlists that merge, restore to an earlier day and the rest; see "Next" below. Friends come after it.
+The next step is the 7 December batch: send to device, playlists that merge, keep offline everywhere and the rest; see "Next" below. Friends come after it.
 
 ## Done
 
@@ -61,6 +61,8 @@ The next step is the 7 December batch: send to device, playlists that merge, res
 
 **Playlists that merge, the protocol half** (7 December 2026, collections.md "`own_playlists`", `core::playlists`, the client's `playlists.*`): a new collection in which a playlist's name, description, offline flag and existence are registers of their own and its songs sit at places in a Fugue tree. A rename and a reorder made at once both stay, songs added at one point on two devices stay together, and a song moved on two devices is there once. Merged once in `core/` for every app, behind the client. Devices convert `playlists` with ids derived from each playlist and song, so two that convert one write the same items, and a converted item loses to every edit, so a late conversion never undoes one. A new collection rather than new keys in `playlists`, because builds from before it leave keys they cannot apply out of the snapshots they write; apps use it only with a server that lists it.
 
+**Keep offline everywhere, the protocol half** (7 December 2026, collections.md "`keep_offline`"): a new collection holding, per saved album and saved YouTube playlist, whether every device keeps it to play offline, a last-writer-wins register keyed as in `likes`. It counts only while the album or playlist is saved, so an unsave on one device and a mark on another end unmarked. Each device downloads for itself, reads a playlist's songs again at start and daily so songs added later come too, and keeps a song another reason holds when a mark is removed. Own playlists carry the flag in `own_playlists`. A new collection rather than a field in `likes` for the same reason as `own_playlists`; apps use it only with a server that lists it.
+
 **The profile's name** (7 December 2026, collections.md "`profile`"): one register, `name`, written by the device that creates the account and taken, not overwritten, by a device that joins. No picture: it needs blobs, and the owner left it for later.
 
 **Play Here keeps the play, the protocol half** (7 December 2026, live.md "Handoff", vector `handoff_play` in `live.json`): the source sends `handoff_play` (the play's start time, heard time and whether it was scrobbled) just before `handoff_state`, so the target records the same history key and Last.fm counts the play once. A message of its own, so a build from before it drops only that message and still takes the handoff.
@@ -78,10 +80,9 @@ The next step is the 7 December batch: send to device, playlists that merge, res
    - **Send to device.** `play_item` and `open_item` for songs, albums, playlists and artists, from each app's share and item menus; the `inbox` collection for a device that is not connected, carried out when it next syncs (protocol.md section 5).
    - **Commands while the connection is down.** Kept for up to 10 seconds and sent once it is back; otherwise the controls go back and say the device could not be reached. Never shown as done before the other device says so (Known gaps).
    - **Play Here keeps the play.** The handoff carries the current play's start and heard time, so history keeps one play and Last.fm (a Koda Pro feature) scrobbles it once.
-   - **Keep offline everywhere.** Own playlists, saved albums and saved playlists, marked once and downloaded by every device, songs added later included.
+   - **Keep offline everywhere.** Own playlists, saved albums and saved playlists, marked once and downloaded by every device, songs added later included. The protocol half is done (above): the `offline` register in `own_playlists`, and `keep_offline` for saved albums and playlists. Left: each app's "Keep offline everywhere" switch and the downloads behind it.
    - **The profile's name** in the `profile` collection. No picture and no blob storage yet (the owner's decision).
    - **Playlists that merge.** The protocol half is done (below): `own_playlists`, merged in `core/`. Left: each app moves its playlists onto the client's `playlists.*`, converts once and writes only the new form; the owner and the beta testers update both apps together.
-   - **Restore to an earlier day** from restore points, the library (likes and playlists) and history as separate choices. Restoring history removes the plays added since; plays cleared since stay cleared.
    Video stays out (the owner's decision, 7 December 2026): no video in presence and no `video_progress` until it is picked up again.
 2. **Phase 3, friends** (next after the batch, the owner's choice): invites, MLS groups, rooms, shared playlists.
 3. **The rest of the first test pass on the public server.** The beta covers pairing, sync and playing across devices. Not yet reported tried on it: recovering a device with the words, restoring a new device from snapshots, removing a device, and pairing Android and iPhone in both directions.
@@ -107,7 +108,6 @@ Things noticed and not yet fixed, so they are not lost:
 
 - The client's request bodies and response readers live in `client/`, not `core/`; they move into `core/` if a binding other than the C ABI ever needs them.
 - A playlist changed in `playlists` by a build from before `own_playlists`, after an updated device converted it, is not converted again: updated devices do not see that change.
-- `own_playlists` has no vectors in `spec/vectors/`: only `core/` implements it, and its tests check convergence in any order and the conversion's ids against the spec's formula.
 - The client puts every applied feed in each op's `seen`, not only when changed (data.md allows sending them more often than needed).
 - `pairing.json` starts its pairing at genesis; a vector for a pairing right after an AIK hand-over (the review's point on `A`) is not written yet.
 - A device's key updates are kept on the server while it is active, one per removal or rotation since it joined; nothing lets a device say it has taken them, so they are never dropped earlier.
