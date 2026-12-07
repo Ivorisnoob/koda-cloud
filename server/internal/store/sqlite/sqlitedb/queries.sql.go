@@ -1543,6 +1543,41 @@ func (q *Queries) ListAcks(ctx context.Context, arg ListAcksParams) ([]ListAcksR
 	return items, nil
 }
 
+const listActiveDeviceSightings = `-- name: ListActiveDeviceSightings :many
+SELECT device_id, last_seen_ms FROM devices
+WHERE account_id = ?1 AND removed_seq IS NULL
+ORDER BY added_seq
+`
+
+type ListActiveDeviceSightingsRow struct {
+	DeviceID   []byte
+	LastSeenMs sql.NullInt64
+}
+
+// When each active device last opened a session, for GET /v1/account.
+func (q *Queries) ListActiveDeviceSightings(ctx context.Context, accountID []byte) ([]ListActiveDeviceSightingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveDeviceSightings, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveDeviceSightingsRow
+	for rows.Next() {
+		var i ListActiveDeviceSightingsRow
+		if err := rows.Scan(&i.DeviceID, &i.LastSeenMs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveDevices = `-- name: ListActiveDevices :many
 SELECT device_id FROM devices
 WHERE account_id = ?1 AND removed_seq IS NULL

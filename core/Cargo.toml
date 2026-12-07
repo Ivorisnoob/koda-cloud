@@ -17,7 +17,7 @@ hkdf = "0.13.0"
 hmac = "0.13.0"
 # HPKE (RFC 9180) for pairing and key sealing; only the v1 suite is built.
 hpke = { version = "0.15.2", default-features = false, features = ["alloc", "chacha", "x25519", "getrandom"] }
-sha2 = "0.11.2"
+sha2 = "0.11.3"
 subtle = "2.6.1"
 x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 zeroize = "1.9.2"
@@ -25,7 +25,7 @@ zeroize = "1.9.2"
 [dev-dependencies]
 hex = "0.4.3"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -51,7 +51,7 @@ All endpoints except health, challenge, account creation, recovery and pairing r
 | Method and path | Purpose |
 |---|---|
 | `POST /v1/accounts` | Create: account id, chain genesis link, wrapped recovery bundle, recovery public key, an AIK signature binding those and this server's identity, and a registration code when the server's registration is `invite`. Rate limited per IP. |
-| `GET /v1/account` | The account's limits and current usage |
+| `GET /v1/account` | The account's limits and current usage, and when each active device last signed in (for the device list, and to offer removing a device not seen for a long time) |
 | `POST /v1/account/delete-challenge` | A challenge for deleting the account, for the session's device |
 | `DELETE /v1/account` | Delete everything, now. Requires the session and that challenge signed by the device's DSK. Rules: [spec/v1/recovery.md](../spec/v1/recovery.md). |
 | `GET /v1/chain?after=<seq>` | Device chain links after a sequence number, paged |
@@ -151,6 +151,7 @@ Each collection uses one conflict-free type. Two devices that applied the same s
 | `subscriptions`, `blocklist` | Observed-remove set | Adding after a remove on another device keeps the add |
 | `playlists` | Per playlist: LWW registers for name, cover, description; a sequence CRDT (Fugue) for the song list | Concurrent inserts at one point interleave without duplication; a moved song is one move op, not a delete and insert |
 | `search_history` | Grow-only set with a clear-before tombstone | |
+| `inbox` | Last-writer-wins register per key | Send to device for a device that is not connected: written once, removed by the target as it carries it out |
 
 ### Flow
 1. A change becomes an op, written to the device's local log first.
@@ -182,7 +183,7 @@ Presence is not stored. A device that goes quiet for 90 s is shown as idle.
 
 ### Handoff ("Take it here")
 1. Target T sends `handoff_request{nonce}` to source S.
-2. S replies `handoff_state`: the queue (item ids and the queue occurrence ids, so the same song twice stays two entries), current occurrence, position, shuffle order and the pre-shuffle order, the hand-queued items, repeat mode, the radio seed, `at_server_ms`.
+2. S replies `handoff_play` (the current play's start time, heard time and whether it was scrobbled, so history keeps one play and Last.fm counts it once) and then `handoff_state`: the queue (item ids and the queue occurrence ids, so the same song twice stays two entries), current occurrence, position, shuffle order and the pre-shuffle order, the hand-queued items, repeat mode, the radio seed, `at_server_ms`.
 3. T loads it, seeks to `position + (now_server - at_server_ms)`, starts, and sends `handoff_done`.
 4. S pauses on `handoff_done`, not before, so music never stops if T fails. If T has not confirmed in 10 s, S keeps playing.
 
@@ -190,7 +191,7 @@ Presence is not stored. A device that goes quiet for 90 s is shown as idle.
 `command{target_device, action, args, counter, sent_server_ms, signature}` with actions `play`, `pause`, `next`, `previous`, `seek`, `set_volume`, `like`, `queue_add`, `queue_move`, `queue_remove`, `play_item`, `open_item`. The target rejects anything not signed by a current device of its account, older than 60 s, or not above the last counter from that sender.
 
 ### Send to device
-A `command` with `open_item` or `play_item`. If the target is offline, the sender keeps it as a sync op in a small `inbox` collection, delivered when the target next syncs and removed once opened.
+A `command` with `open_item` or `play_item`, for a song, video, album, playlist or artist. If the target is not connected, the sender writes it to the small `inbox` collection instead, carried out when the target next syncs and removed then; a `play_item` taken more than 10 minutes after it was sent opens instead of playing ([spec/v1/collections.md](../spec/v1/collections.md)).
 
 ---
 

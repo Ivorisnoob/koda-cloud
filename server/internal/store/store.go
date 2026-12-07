@@ -143,6 +143,13 @@ type linkRow struct {
 	Signature []byte
 }
 
+// sightingRow is an active device and when it last opened a session (0:
+// never).
+type sightingRow struct {
+	DeviceID   []byte
+	LastSeenMs int64
+}
+
 // queries is every query, in dialect-neutral types. A missing row is
 // reported as ErrNotFound.
 type queries interface {
@@ -173,6 +180,7 @@ type queries interface {
 	countDevicesWithDSK(ctx context.Context, dsk []byte) (int64, error)
 	countDevicesWithDXK(ctx context.Context, dxk []byte) (int64, error)
 	listActiveDevices(ctx context.Context, accountID []byte) ([][]byte, error)
+	listActiveDeviceSightings(ctx context.Context, accountID []byte) ([]sightingRow, error)
 	markDeviceRemoved(ctx context.Context, deviceID, accountID []byte, removedSeq, removedMs int64) (int64, error)
 	touchDevice(ctx context.Context, deviceID []byte, ms int64) error
 
@@ -412,6 +420,30 @@ func (d *DB) ActiveDevices(ctx context.Context, accountID ids.ID) ([]ids.ID, err
 			return nil, err
 		}
 		out = append(out, id)
+	}
+	return out, nil
+}
+
+// Sighting is an active device and when it last opened a session.
+type Sighting struct {
+	ID         ids.ID
+	LastSeenMs int64 // 0 when never
+}
+
+// DeviceSightings lists an account's active devices in the order they were
+// added, as ActiveDevices does, with when each last opened a session.
+func (d *DB) DeviceSightings(ctx context.Context, accountID ids.ID) ([]Sighting, error) {
+	rows, err := d.b.q().listActiveDeviceSightings(ctx, accountID[:])
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Sighting, 0, len(rows))
+	for _, r := range rows {
+		id, err := ids.FromBytes(r.DeviceID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Sighting{ID: id, LastSeenMs: r.LastSeenMs})
 	}
 	return out, nil
 }

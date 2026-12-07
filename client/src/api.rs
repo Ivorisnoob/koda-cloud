@@ -361,6 +361,10 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
                     "sync_bytes": u.sync_bytes,
                 },
                 "read_only": u.read_only,
+                "devices_seen": u.seen.iter().map(|s| json!({
+                    "device_id": hex(&s.device_id),
+                    "last_seen_ms": s.last_seen_ms,
+                })).collect::<Vec<_>>(),
             }))
         }
         "account.chain_after" => Ok(json!({"after": acct(reg, p)?.chain_after()})),

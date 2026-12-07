@@ -56,7 +56,10 @@ type Info struct {
 	StartedAt    time.Time
 	Registration string
 	DefaultPlan  limits.Plan
-	BlobDir      string
+	// Collections are the sync collections the server accepts, so an app
+	// writes a newer one only to a server that takes it.
+	Collections []string
+	BlobDir     string
 }
 
 // Check is one check's result.
@@ -83,14 +86,15 @@ type Features struct {
 
 // Report is the /v1/status body.
 type Report struct {
-	Status    string           `json:"status"`
-	Version   string           `json:"version"`
-	Commit    string           `json:"commit"`
-	Protocols []string         `json:"protocols"`
-	StartedAt int64            `json:"started_at"`
-	Limits    Limits           `json:"limits"`
-	Features  Features         `json:"features"`
-	Checks    map[string]Check `json:"checks"`
+	Status      string           `json:"status"`
+	Version     string           `json:"version"`
+	Commit      string           `json:"commit"`
+	Protocols   []string         `json:"protocols"`
+	Collections []string         `json:"collections"`
+	StartedAt   int64            `json:"started_at"`
+	Limits      Limits           `json:"limits"`
+	Features    Features         `json:"features"`
+	Checks      map[string]Check `json:"checks"`
 }
 
 // Protocols are the protocol versions this server speaks.
@@ -149,11 +153,12 @@ func (s *Status) Report(ctx context.Context) Report {
 	}
 	p := s.info.DefaultPlan
 	return Report{
-		Status:    status,
-		Version:   s.info.Version,
-		Commit:    s.info.Commit,
-		Protocols: Protocols,
-		StartedAt: s.info.StartedAt.UnixMilli(),
+		Status:      status,
+		Version:     s.info.Version,
+		Commit:      s.info.Commit,
+		Protocols:   Protocols,
+		Collections: s.info.Collections,
+		StartedAt:   s.info.StartedAt.UnixMilli(),
 		Limits: Limits{
 			Devices: p.Devices, RestoreDays: p.RestoreDays, BlobBytes: int64(p.BlobMB) * 1024 * 1024, SyncBytes: p.SyncBytes(),
 			RoomSize: p.RoomSize, OpenRooms: p.OpenRooms, ServerSmartFeatures: p.ServerSmartFeatures,

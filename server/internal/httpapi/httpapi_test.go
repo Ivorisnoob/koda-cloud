@@ -224,6 +224,9 @@ func TestFullFlow(t *testing.T) {
 	if info.Plan != "free" || info.Limits.GetDevices() != 3 || info.Usage.GetDevices() != 1 || info.ReadOnly {
 		t.Fatalf("%v", &info)
 	}
+	if len(info.Devices) != 1 || !bytes.Equal(info.Devices[0].DeviceId, first.ID.Bytes()) || info.Devices[0].LastSeenMs <= 0 {
+		t.Fatalf("devices %v", info.Devices)
+	}
 
 	second := chaintest.NewDevice("flow/second")
 	var ap cloudv1.AppendChainResponse
@@ -234,6 +237,12 @@ func TestFullFlow(t *testing.T) {
 
 	tok2, r := e.login(acct, second)
 	want(t, r, 200, "")
+
+	want(t, e.call("GET", "/v1/account", tok2, nil, &info), 200, "")
+	if len(info.Devices) != 2 || !bytes.Equal(info.Devices[0].DeviceId, first.ID.Bytes()) ||
+		!bytes.Equal(info.Devices[1].DeviceId, second.ID.Bytes()) || info.Devices[1].LastSeenMs <= 0 {
+		t.Fatalf("devices %v", info.Devices)
+	}
 
 	var ch cloudv1.GetChainResponse
 	want(t, e.call("GET", "/v1/chain", tok2, nil, &ch), 200, "")

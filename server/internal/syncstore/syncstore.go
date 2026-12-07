@@ -25,7 +25,7 @@ import (
 // per device.
 var Collections = []string{
 	"history", "likes", "playlists", "subscriptions", "blocklist", "taste",
-	"video_progress", "search_history", "profile", "settings",
+	"video_progress", "search_history", "profile", "settings", "inbox",
 }
 
 var collectionSet = func() map[string]bool {

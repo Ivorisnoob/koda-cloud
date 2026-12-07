@@ -131,7 +131,7 @@ Sent on every change of what is playing, play or pause, a seek, or a change of q
 | Field | Meaning |
 |---|---|
 | `mode` | `idle`, `music` or `video` |
-| `item` | What is playing: `kind` (`song` or `video`), `youtube_id`, `title`, `artist` (artist or channel), `artwork_url`, `duration_ms` |
+| `item` | What is playing: `kind` (`song` or `video`), `youtube_id`, `title`, `artist` (artist or channel), `artwork_url`, `duration_ms`; [Items](#commands) says more |
 | `position_ms`, `at_server_ms` | The position at that server time; a receiver shows `position_ms + (now - at_server_ms) × rate` while `playing` |
 | `playing`, `rate_permille` | Whether it is playing, and the rate (1000 is normal speed) |
 | `queue_length` | Entries left in the queue |
@@ -140,11 +140,13 @@ Sent on every change of what is playing, play or pause, a seek, or a change of q
 ### Handoff ("Take it here")
 
 1. The target T sends `handoff_request{nonce, source_device_id}` to the source S, with a fresh 16-byte `nonce`.
-2. S answers T with `handoff_state{nonce, target_device_id, ...}`: `queue` (up to 1000 `QueueEntry{occurrence_id, kind, youtube_id, hand_queued}`; a longer queue, or one whose message would not fit 49,152 bytes, sends a smaller window around the current entry), `current_occurrence_id`, `current` (the full `item` of the current entry), `position_ms`, `at_server_ms`, `playing`, `rate_permille`, `shuffle`, `unshuffled_order` (the queue's occurrence ids before shuffling, when shuffled), `repeat` (`off`, `all` or `one`) and `radio_seed`.
+2. S answers T with `handoff_play` (below) and then `handoff_state{nonce, target_device_id, ...}`: `queue` (up to 1000 `QueueEntry{occurrence_id, kind, youtube_id, hand_queued}`; a longer queue, or one whose message would not fit 49,152 bytes, sends a smaller window around the current entry), `current_occurrence_id`, `current` (the full `item` of the current entry), `position_ms`, `at_server_ms`, `playing`, `rate_permille`, `shuffle`, `unshuffled_order` (the queue's occurrence ids before shuffling, when shuffled), `repeat` (`off`, `all` or `one`) and `radio_seed`.
 3. T loads it, seeks to `position_ms + (now - at_server_ms)` and starts, then sends `handoff_done{nonce, source_device_id}`.
 4. S pauses on `handoff_done` carrying its own `nonce`, not before, so the music never stops if T fails. Without it in 10 seconds, S keeps playing.
 
 `occurrence_id` is 16 random bytes a device gives each queue entry, so the same song twice stays two entries.
+
+**The play carries on.** `handoff_play{nonce, target_device_id, started_ms, heard_ms, scrobbled}` names the play S hands over: `started_ms`, when it started (the time in its `history` key, collections.md), `heard_ms`, how long it has been heard so far, and `scrobbled`, whether S has scrobbled it. T keeps it for the `nonce` it asked with and records the play it starts under that key, counting heard time on from `heard_ms`, so history keeps one play. T scrobbles it only if `scrobbled` is false, once its heard time in all reaches the scrobbling threshold, with `started_ms` as its time. From sending `handoff_play`, S adds no heard time to that play and does not scrobble it, unless `handoff_done` does not come and it keeps playing. It is a message of its own, sent before the state, so a target from before it refuses only it (step 3) and still takes the handoff.
 
 ### Commands
 
@@ -161,7 +163,9 @@ Sent on every change of what is playing, play or pause, a seek, or a change of q
 | `queue_remove` | `occurrence_id` |
 | `play_item`, `open_item` | `item`: play it now, or open its page without playing |
 
-**Send to device.** `play_item` and `open_item` reach only a connected device. For an offline one, the sender writes the command to the `inbox` collection instead (collections.md, when it lands), and the target carries it out when it next syncs.
+**Items.** An `item`'s `kind` is `song`, `video`, `album` (its `youtube_id` the album's browse id), `playlist` (the playlist's id, without `VL`) or `artist` (the artist's channel id). Albums, playlists and artists travel only in `play_item` and `open_item`: a presence, a handoff's `current` or queue entry, or a `like` or `queue_add` naming one is refused at step 3, as is a kind v1 does not list.
+
+**Send to device.** `play_item` and `open_item` reach only a connected device. For one that is not connected, the sender writes the command to the `inbox` collection instead (collections.md, "`inbox`"), and the target carries it out when it next syncs.
 
 ## What the server learns
 

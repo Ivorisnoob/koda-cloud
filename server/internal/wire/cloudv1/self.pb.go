@@ -30,6 +30,13 @@ const (
 	ItemKind_ITEM_KIND_UNSPECIFIED ItemKind = 0
 	ItemKind_ITEM_KIND_SONG        ItemKind = 1
 	ItemKind_ITEM_KIND_VIDEO       ItemKind = 2
+	// The next three travel only in play_item and open_item (send to device).
+	// An album, by its browse id.
+	ItemKind_ITEM_KIND_ALBUM ItemKind = 3
+	// A playlist, by its id without "VL".
+	ItemKind_ITEM_KIND_PLAYLIST ItemKind = 4
+	// An artist, by its channel id.
+	ItemKind_ITEM_KIND_ARTIST ItemKind = 5
 )
 
 // Enum value maps for ItemKind.
@@ -38,11 +45,17 @@ var (
 		0: "ITEM_KIND_UNSPECIFIED",
 		1: "ITEM_KIND_SONG",
 		2: "ITEM_KIND_VIDEO",
+		3: "ITEM_KIND_ALBUM",
+		4: "ITEM_KIND_PLAYLIST",
+		5: "ITEM_KIND_ARTIST",
 	}
 	ItemKind_value = map[string]int32{
 		"ITEM_KIND_UNSPECIFIED": 0,
 		"ITEM_KIND_SONG":        1,
 		"ITEM_KIND_VIDEO":       2,
+		"ITEM_KIND_ALBUM":       3,
+		"ITEM_KIND_PLAYLIST":    4,
+		"ITEM_KIND_ARTIST":      5,
 	}
 )
 
@@ -326,6 +339,7 @@ type SelfPayload struct {
 	//	*SelfPayload_HandoffState
 	//	*SelfPayload_HandoffDone
 	//	*SelfPayload_Command
+	//	*SelfPayload_HandoffPlay
 	Body          isSelfPayload_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -462,6 +476,15 @@ func (x *SelfPayload) GetCommand() *Command {
 	return nil
 }
 
+func (x *SelfPayload) GetHandoffPlay() *HandoffPlay {
+	if x != nil {
+		if x, ok := x.Body.(*SelfPayload_HandoffPlay); ok {
+			return x.HandoffPlay
+		}
+	}
+	return nil
+}
+
 type isSelfPayload_Body interface {
 	isSelfPayload_Body()
 }
@@ -486,6 +509,10 @@ type SelfPayload_Command struct {
 	Command *Command `protobuf:"bytes,14,opt,name=command,proto3,oneof"`
 }
 
+type SelfPayload_HandoffPlay struct {
+	HandoffPlay *HandoffPlay `protobuf:"bytes,15,opt,name=handoff_play,json=handoffPlay,proto3,oneof"`
+}
+
 func (*SelfPayload_Presence) isSelfPayload_Body() {}
 
 func (*SelfPayload_HandoffRequest) isSelfPayload_Body() {}
@@ -495,6 +522,8 @@ func (*SelfPayload_HandoffState) isSelfPayload_Body() {}
 func (*SelfPayload_HandoffDone) isSelfPayload_Body() {}
 
 func (*SelfPayload_Command) isSelfPayload_Body() {}
+
+func (*SelfPayload_HandoffPlay) isSelfPayload_Body() {}
 
 type Item struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
@@ -947,6 +976,90 @@ func (x *HandoffState) GetRadioSeed() string {
 	return ""
 }
 
+// The play a handoff carries on (live.md, "Handoff"): sent by the source to
+// the target just before its handoff_state, as a message of its own, so a
+// target that does not know it still takes the handoff.
+type HandoffPlay struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The request's nonce.
+	Nonce          []byte `protobuf:"bytes,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	TargetDeviceId []byte `protobuf:"bytes,2,opt,name=target_device_id,json=targetDeviceId,proto3" json:"target_device_id,omitempty"`
+	// When the current play started, milliseconds since the Unix epoch: the
+	// time in its history key (spec/v1/collections.md).
+	StartedMs int64 `protobuf:"varint,3,opt,name=started_ms,json=startedMs,proto3" json:"started_ms,omitempty"`
+	// How long the play has been heard so far.
+	HeardMs int64 `protobuf:"varint,4,opt,name=heard_ms,json=heardMs,proto3" json:"heard_ms,omitempty"`
+	// Whether the source has scrobbled it already.
+	Scrobbled     bool `protobuf:"varint,5,opt,name=scrobbled,proto3" json:"scrobbled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HandoffPlay) Reset() {
+	*x = HandoffPlay{}
+	mi := &file_koda_cloud_v1_self_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HandoffPlay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HandoffPlay) ProtoMessage() {}
+
+func (x *HandoffPlay) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_self_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HandoffPlay.ProtoReflect.Descriptor instead.
+func (*HandoffPlay) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_self_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *HandoffPlay) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *HandoffPlay) GetTargetDeviceId() []byte {
+	if x != nil {
+		return x.TargetDeviceId
+	}
+	return nil
+}
+
+func (x *HandoffPlay) GetStartedMs() int64 {
+	if x != nil {
+		return x.StartedMs
+	}
+	return 0
+}
+
+func (x *HandoffPlay) GetHeardMs() int64 {
+	if x != nil {
+		return x.HeardMs
+	}
+	return 0
+}
+
+func (x *HandoffPlay) GetScrobbled() bool {
+	if x != nil {
+		return x.Scrobbled
+	}
+	return false
+}
+
 type HandoffDone struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Nonce          []byte                 `protobuf:"bytes,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
@@ -957,7 +1070,7 @@ type HandoffDone struct {
 
 func (x *HandoffDone) Reset() {
 	*x = HandoffDone{}
-	mi := &file_koda_cloud_v1_self_proto_msgTypes[7]
+	mi := &file_koda_cloud_v1_self_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -969,7 +1082,7 @@ func (x *HandoffDone) String() string {
 func (*HandoffDone) ProtoMessage() {}
 
 func (x *HandoffDone) ProtoReflect() protoreflect.Message {
-	mi := &file_koda_cloud_v1_self_proto_msgTypes[7]
+	mi := &file_koda_cloud_v1_self_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -982,7 +1095,7 @@ func (x *HandoffDone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandoffDone.ProtoReflect.Descriptor instead.
 func (*HandoffDone) Descriptor() ([]byte, []int) {
-	return file_koda_cloud_v1_self_proto_rawDescGZIP(), []int{7}
+	return file_koda_cloud_v1_self_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *HandoffDone) GetNonce() []byte {
@@ -1015,7 +1128,7 @@ type Command struct {
 
 func (x *Command) Reset() {
 	*x = Command{}
-	mi := &file_koda_cloud_v1_self_proto_msgTypes[8]
+	mi := &file_koda_cloud_v1_self_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1027,7 +1140,7 @@ func (x *Command) String() string {
 func (*Command) ProtoMessage() {}
 
 func (x *Command) ProtoReflect() protoreflect.Message {
-	mi := &file_koda_cloud_v1_self_proto_msgTypes[8]
+	mi := &file_koda_cloud_v1_self_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1040,7 +1153,7 @@ func (x *Command) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Command.ProtoReflect.Descriptor instead.
 func (*Command) Descriptor() ([]byte, []int) {
-	return file_koda_cloud_v1_self_proto_rawDescGZIP(), []int{8}
+	return file_koda_cloud_v1_self_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Command) GetTargetDeviceId() []byte {
@@ -1107,7 +1220,7 @@ const file_koda_cloud_v1_self_proto_rawDesc = "" +
 	"\n" +
 	"SignedSelf\x12\x18\n" +
 	"\apayload\x18\x01 \x01(\fR\apayload\x12\x1c\n" +
-	"\tsignature\x18\x02 \x01(\fR\tsignature\"\x90\x04\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\"\xd1\x04\n" +
 	"\vSelfPayload\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\fR\taccountId\x12\x1b\n" +
@@ -1123,7 +1236,8 @@ const file_koda_cloud_v1_self_proto_rawDesc = "" +
 	"\x0fhandoff_request\x18\v \x01(\v2\x1d.koda.cloud.v1.HandoffRequestH\x00R\x0ehandoffRequest\x12B\n" +
 	"\rhandoff_state\x18\f \x01(\v2\x1b.koda.cloud.v1.HandoffStateH\x00R\fhandoffState\x12?\n" +
 	"\fhandoff_done\x18\r \x01(\v2\x1a.koda.cloud.v1.HandoffDoneH\x00R\vhandoffDone\x122\n" +
-	"\acommand\x18\x0e \x01(\v2\x16.koda.cloud.v1.CommandH\x00R\acommandB\x06\n" +
+	"\acommand\x18\x0e \x01(\v2\x16.koda.cloud.v1.CommandH\x00R\acommand\x12?\n" +
+	"\fhandoff_play\x18\x0f \x01(\v2\x1a.koda.cloud.v1.HandoffPlayH\x00R\vhandoffPlayB\x06\n" +
 	"\x04body\"\xc2\x01\n" +
 	"\x04Item\x12+\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x17.koda.cloud.v1.ItemKindR\x04kind\x12\x1d\n" +
@@ -1174,7 +1288,14 @@ const file_koda_cloud_v1_self_proto_rawDesc = "" +
 	"\x10unshuffled_order\x18\v \x03(\fR\x0funshuffledOrder\x121\n" +
 	"\x06repeat\x18\f \x01(\x0e2\x19.koda.cloud.v1.RepeatModeR\x06repeat\x12\x1d\n" +
 	"\n" +
-	"radio_seed\x18\r \x01(\tR\tradioSeed\"M\n" +
+	"radio_seed\x18\r \x01(\tR\tradioSeed\"\xa5\x01\n" +
+	"\vHandoffPlay\x12\x14\n" +
+	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x12(\n" +
+	"\x10target_device_id\x18\x02 \x01(\fR\x0etargetDeviceId\x12\x1d\n" +
+	"\n" +
+	"started_ms\x18\x03 \x01(\x03R\tstartedMs\x12\x19\n" +
+	"\bheard_ms\x18\x04 \x01(\x03R\aheardMs\x12\x1c\n" +
+	"\tscrobbled\x18\x05 \x01(\bR\tscrobbled\"M\n" +
 	"\vHandoffDone\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x12(\n" +
 	"\x10source_device_id\x18\x02 \x01(\fR\x0esourceDeviceId\"\xb0\x02\n" +
@@ -1187,11 +1308,14 @@ const file_koda_cloud_v1_self_proto_rawDesc = "" +
 	"\x04item\x18\x05 \x01(\v2\x13.koda.cloud.v1.ItemR\x04item\x12#\n" +
 	"\roccurrence_id\x18\x06 \x01(\fR\foccurrenceId\x12\x19\n" +
 	"\bto_index\x18\a \x01(\rR\atoIndex\x12\x1b\n" +
-	"\tplay_next\x18\b \x01(\bR\bplayNext*N\n" +
+	"\tplay_next\x18\b \x01(\bR\bplayNext*\x91\x01\n" +
 	"\bItemKind\x12\x19\n" +
 	"\x15ITEM_KIND_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eITEM_KIND_SONG\x10\x01\x12\x13\n" +
-	"\x0fITEM_KIND_VIDEO\x10\x02*c\n" +
+	"\x0fITEM_KIND_VIDEO\x10\x02\x12\x13\n" +
+	"\x0fITEM_KIND_ALBUM\x10\x03\x12\x16\n" +
+	"\x12ITEM_KIND_PLAYLIST\x10\x04\x12\x14\n" +
+	"\x10ITEM_KIND_ARTIST\x10\x05*c\n" +
 	"\bPlayMode\x12\x19\n" +
 	"\x15PLAY_MODE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePLAY_MODE_IDLE\x10\x01\x12\x13\n" +
@@ -1232,7 +1356,7 @@ func file_koda_cloud_v1_self_proto_rawDescGZIP() []byte {
 }
 
 var file_koda_cloud_v1_self_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_koda_cloud_v1_self_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_koda_cloud_v1_self_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_koda_cloud_v1_self_proto_goTypes = []any{
 	(ItemKind)(0),          // 0: koda.cloud.v1.ItemKind
 	(PlayMode)(0),          // 1: koda.cloud.v1.PlayMode
@@ -1245,29 +1369,31 @@ var file_koda_cloud_v1_self_proto_goTypes = []any{
 	(*HandoffRequest)(nil), // 8: koda.cloud.v1.HandoffRequest
 	(*QueueEntry)(nil),     // 9: koda.cloud.v1.QueueEntry
 	(*HandoffState)(nil),   // 10: koda.cloud.v1.HandoffState
-	(*HandoffDone)(nil),    // 11: koda.cloud.v1.HandoffDone
-	(*Command)(nil),        // 12: koda.cloud.v1.Command
+	(*HandoffPlay)(nil),    // 11: koda.cloud.v1.HandoffPlay
+	(*HandoffDone)(nil),    // 12: koda.cloud.v1.HandoffDone
+	(*Command)(nil),        // 13: koda.cloud.v1.Command
 }
 var file_koda_cloud_v1_self_proto_depIdxs = []int32{
 	7,  // 0: koda.cloud.v1.SelfPayload.presence:type_name -> koda.cloud.v1.Presence
 	8,  // 1: koda.cloud.v1.SelfPayload.handoff_request:type_name -> koda.cloud.v1.HandoffRequest
 	10, // 2: koda.cloud.v1.SelfPayload.handoff_state:type_name -> koda.cloud.v1.HandoffState
-	11, // 3: koda.cloud.v1.SelfPayload.handoff_done:type_name -> koda.cloud.v1.HandoffDone
-	12, // 4: koda.cloud.v1.SelfPayload.command:type_name -> koda.cloud.v1.Command
-	0,  // 5: koda.cloud.v1.Item.kind:type_name -> koda.cloud.v1.ItemKind
-	1,  // 6: koda.cloud.v1.Presence.mode:type_name -> koda.cloud.v1.PlayMode
-	6,  // 7: koda.cloud.v1.Presence.item:type_name -> koda.cloud.v1.Item
-	0,  // 8: koda.cloud.v1.QueueEntry.kind:type_name -> koda.cloud.v1.ItemKind
-	9,  // 9: koda.cloud.v1.HandoffState.queue:type_name -> koda.cloud.v1.QueueEntry
-	6,  // 10: koda.cloud.v1.HandoffState.current:type_name -> koda.cloud.v1.Item
-	2,  // 11: koda.cloud.v1.HandoffState.repeat:type_name -> koda.cloud.v1.RepeatMode
-	3,  // 12: koda.cloud.v1.Command.action:type_name -> koda.cloud.v1.Action
-	6,  // 13: koda.cloud.v1.Command.item:type_name -> koda.cloud.v1.Item
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	12, // 3: koda.cloud.v1.SelfPayload.handoff_done:type_name -> koda.cloud.v1.HandoffDone
+	13, // 4: koda.cloud.v1.SelfPayload.command:type_name -> koda.cloud.v1.Command
+	11, // 5: koda.cloud.v1.SelfPayload.handoff_play:type_name -> koda.cloud.v1.HandoffPlay
+	0,  // 6: koda.cloud.v1.Item.kind:type_name -> koda.cloud.v1.ItemKind
+	1,  // 7: koda.cloud.v1.Presence.mode:type_name -> koda.cloud.v1.PlayMode
+	6,  // 8: koda.cloud.v1.Presence.item:type_name -> koda.cloud.v1.Item
+	0,  // 9: koda.cloud.v1.QueueEntry.kind:type_name -> koda.cloud.v1.ItemKind
+	9,  // 10: koda.cloud.v1.HandoffState.queue:type_name -> koda.cloud.v1.QueueEntry
+	6,  // 11: koda.cloud.v1.HandoffState.current:type_name -> koda.cloud.v1.Item
+	2,  // 12: koda.cloud.v1.HandoffState.repeat:type_name -> koda.cloud.v1.RepeatMode
+	3,  // 13: koda.cloud.v1.Command.action:type_name -> koda.cloud.v1.Action
+	6,  // 14: koda.cloud.v1.Command.item:type_name -> koda.cloud.v1.Item
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_koda_cloud_v1_self_proto_init() }
@@ -1281,6 +1407,7 @@ func file_koda_cloud_v1_self_proto_init() {
 		(*SelfPayload_HandoffState)(nil),
 		(*SelfPayload_HandoffDone)(nil),
 		(*SelfPayload_Command)(nil),
+		(*SelfPayload_HandoffPlay)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1288,7 +1415,7 @@ func file_koda_cloud_v1_self_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koda_cloud_v1_self_proto_rawDesc), len(file_koda_cloud_v1_self_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   9,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

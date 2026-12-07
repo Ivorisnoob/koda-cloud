@@ -27,6 +27,7 @@ message SelfPayload {
     HandoffState handoff_state = 12;
     HandoffDone handoff_done = 13;
     Command command = 14;
+    HandoffPlay handoff_play = 15;
   }
 }
 
@@ -34,6 +35,13 @@ enum ItemKind {
   ITEM_KIND_UNSPECIFIED = 0;
   ITEM_KIND_SONG = 1;
   ITEM_KIND_VIDEO = 2;
+  // The next three travel only in play_item and open_item (send to device).
+  // An album, by its browse id.
+  ITEM_KIND_ALBUM = 3;
+  // A playlist, by its id without "VL".
+  ITEM_KIND_PLAYLIST = 4;
+  // An artist, by its channel id.
+  ITEM_KIND_ARTIST = 5;
 }
 
 message Item {
@@ -103,6 +111,22 @@ message HandoffState {
   repeated bytes unshuffled_order = 11;
   RepeatMode repeat = 12;
   string radio_seed = 13;
+}
+
+// The play a handoff carries on (live.md, "Handoff"): sent by the source to
+// the target just before its handoff_state, as a message of its own, so a
+// target that does not know it still takes the handoff.
+message HandoffPlay {
+  // The request's nonce.
+  bytes nonce = 1;
+  bytes target_device_id = 2;
+  // When the current play started, milliseconds since the Unix epoch: the
+  // time in its history key (spec/v1/collections.md).
+  int64 started_ms = 3;
+  // How long the play has been heard so far.
+  int64 heard_ms = 4;
+  // Whether the source has scrobbled it already.
+  bool scrobbled = 5;
 }
 
 message HandoffDone {

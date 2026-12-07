@@ -225,6 +225,18 @@ func (p pgQueries) listActiveDevices(ctx context.Context, accountID []byte) ([][
 	return p.q.ListActiveDevices(ctx, accountID)
 }
 
+func (p pgQueries) listActiveDeviceSightings(ctx context.Context, accountID []byte) ([]sightingRow, error) {
+	rows, err := p.q.ListActiveDeviceSightings(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]sightingRow, len(rows))
+	for i, r := range rows {
+		out[i] = sightingRow{r.DeviceID, r.LastSeenMs.Int64}
+	}
+	return out, nil
+}
+
 func (p pgQueries) markDeviceRemoved(ctx context.Context, deviceID, accountID []byte, removedSeq, removedMs int64) (int64, error) {
 	return p.q.MarkDeviceRemoved(ctx, pgdb.MarkDeviceRemovedParams{
 		RemovedSeq: pgInt8(removedSeq), RemovedMs: pgInt8(removedMs), DeviceID: deviceID, AccountID: accountID,

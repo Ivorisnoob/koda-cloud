@@ -143,6 +143,7 @@ func BuildLive() LiveVectors {
 	}
 	state = state.uint(12, 2).bytes(13, []byte("radio:placeholder"))
 	done := msg(nil).bytes(1, handoffNonce).bytes(2, e.id)
+	play := msg(nil).bytes(1, handoffNonce).bytes(2, n.id).uint(3, sent-61_500).uint(4, 60_800).uint(5, 1)
 	seek := msg(nil).bytes(1, e.id).uint(2, 5).uint(3, 90_000)
 	queueAdd := msg(nil).bytes(1, e.id).uint(2, 8).bytes(5, item(2, "jNQXAC9IVRw", "Placeholder Video", "Placeholder Channel", "", 19_000)).uint(8, 1)
 
@@ -163,6 +164,8 @@ func BuildLive() LiveVectors {
 		{"handoff_done", n, e, 1, sent*1000 + 2000, sent + 2000, 13, done},
 		{"command_seek", n, e, 1, sent*1000 + 3000, sent + 3000, 14, seek},
 		{"command_queue_add", n, e, 0, sent*1000 + 4000, sent + 4000, 14, queueAdd},
+		// Sent just before handoff_state; last here so the messages above keep their bytes.
+		{"handoff_play", e, n, 1, sent*1000 + 900, sent + 900, 15, play},
 	}
 	hashes := map[uint64][]byte{0: genesis.hash, 1: add.hash}
 	names := map[string]string{h(e.id): "existing", h(n.id): "new"}

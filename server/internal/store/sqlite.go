@@ -251,6 +251,18 @@ func (s sqliteQueries) listActiveDevices(ctx context.Context, accountID []byte) 
 	return s.q.ListActiveDevices(ctx, accountID)
 }
 
+func (s sqliteQueries) listActiveDeviceSightings(ctx context.Context, accountID []byte) ([]sightingRow, error) {
+	rows, err := s.q.ListActiveDeviceSightings(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]sightingRow, len(rows))
+	for i, r := range rows {
+		out[i] = sightingRow{r.DeviceID, r.LastSeenMs.Int64}
+	}
+	return out, nil
+}
+
 func (s sqliteQueries) markDeviceRemoved(ctx context.Context, deviceID, accountID []byte, removedSeq, removedMs int64) (int64, error) {
 	return s.q.MarkDeviceRemoved(ctx, sqlitedb.MarkDeviceRemovedParams{
 		RemovedSeq: nullInt(removedSeq), RemovedMs: nullInt(removedMs), DeviceID: deviceID, AccountID: accountID,

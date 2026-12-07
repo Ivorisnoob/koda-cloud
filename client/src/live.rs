@@ -3,7 +3,8 @@
 //! it sends and reads every frame it receives.
 
 use koda_core::live::{
-    Action, Body, Command, HandoffState, Item, ItemKind, PlayMode, Presence, QueueEntry, RepeatMode,
+    Action, Body, Command, HandoffPlay, HandoffState, Item, ItemKind, PlayMode, Presence,
+    QueueEntry, RepeatMode,
 };
 use koda_core::pb::Enc;
 use koda_core::{Error, Result, random};
@@ -193,6 +194,9 @@ fn item_kind(s: &str) -> Result<ItemKind> {
     match s {
         "song" => Ok(ItemKind::Song),
         "video" => Ok(ItemKind::Video),
+        "album" => Ok(ItemKind::Album),
+        "playlist" => Ok(ItemKind::Playlist),
+        "artist" => Ok(ItemKind::Artist),
         _ => Err(Error::Malformed("item kind")),
     }
 }
@@ -201,6 +205,9 @@ fn item_kind_name(k: ItemKind) -> &'static str {
     match k {
         ItemKind::Song => "song",
         ItemKind::Video => "video",
+        ItemKind::Album => "album",
+        ItemKind::Playlist => "playlist",
+        ItemKind::Artist => "artist",
     }
 }
 
@@ -336,6 +343,13 @@ pub fn body_from(v: &Value) -> Result<Body> {
             nonce: id(v, "nonce")?,
             source_device_id: id(v, "source_device_id")?,
         },
+        "handoff_play" => Body::HandoffPlay(HandoffPlay {
+            nonce: id(v, "nonce")?,
+            target_device_id: id(v, "target_device_id")?,
+            started_ms: get_i64(v, "started_ms"),
+            heard_ms: get_i64(v, "heard_ms"),
+            scrobbled: get_bool(v, "scrobbled"),
+        }),
         "command" => Body::Command(Command {
             target_device_id: id(v, "target_device_id")?,
             action: named(&ACTIONS, get_str(v, "action"), "action")?,
@@ -400,6 +414,14 @@ pub fn body_json(b: &Body) -> Value {
             "kind": "handoff_done",
             "nonce": hex(nonce),
             "source_device_id": hex(source_device_id),
+        }),
+        Body::HandoffPlay(p) => json!({
+            "kind": "handoff_play",
+            "nonce": hex(&p.nonce),
+            "target_device_id": hex(&p.target_device_id),
+            "started_ms": p.started_ms,
+            "heard_ms": p.heard_ms,
+            "scrobbled": p.scrobbled,
         }),
         Body::Command(c) => json!({
             "kind": "command",
@@ -540,6 +562,11 @@ mod tests {
                    "playing": false, "rate_permille": 1000, "shuffle": true, "unshuffled_order": [hex(&[6u8; 16])],
                    "repeat": "all", "radio_seed": "r"}),
             json!({"kind": "handoff_done", "nonce": hex(&[4u8; 16]), "source_device_id": hex(&[5u8; 16])}),
+            json!({"kind": "handoff_play", "nonce": hex(&[4u8; 16]), "target_device_id": hex(&[5u8; 16]),
+                   "started_ms": 1_700_000_000_000i64, "heard_ms": 61_000, "scrobbled": true}),
+            json!({"kind": "command", "target_device_id": hex(&[5u8; 16]), "action": "open_item", "position_ms": 0,
+                   "volume_percent": 0, "item": {"kind": "album", "youtube_id": "MPREb_x", "title": "T", "artist": "A",
+                   "artwork_url": "", "duration_ms": 0}, "occurrence_id": null, "to_index": 0, "play_next": false}),
             json!({"kind": "command", "target_device_id": hex(&[5u8; 16]), "action": "queue_move", "position_ms": 0,
                    "volume_percent": 0, "item": null, "occurrence_id": hex(&[6u8; 16]), "to_index": 2, "play_next": false}),
         ];

@@ -2,11 +2,11 @@
 
 Where the work stands and what comes next, in order. [features.md](features.md) says what each phase does for a person; this file tracks the engineering. It is updated with every step.
 
-## Where it stands (4 December 2026)
+## Where it stands (7 December 2026)
 
-Koda Cloud works end to end for one thing: keeping a profile's likes, saved music and own playlists the same on several devices. Koda for iPhone and Mac links `client/` (iKoda `Koda/Cloud`, `CloudFFI/`, and its `docs/cloud.md` for the app side): you create an account on one device, add another by scanning a QR code and comparing six digits, and the libraries merge and stay merged. CI here runs that whole flow against a real server on every push. Nothing is released. Since 4 December the owner runs a public server at a permanent https address, on PostgreSQL, and the end-to-end run passes against it; no app has used it yet.
+Koda Cloud is in use. Koda for iPhone and Mac and Koda for Android link `client/` (iKoda `Koda/Cloud`, `CloudFFI/`, and its `docs/cloud.md` for the app side; Koda through JNI): you create an account on one device, add another by scanning a QR code and comparing six digits, the libraries merge and stay merged, and each device shows what the others are playing, controls them and can take playback over. The owner runs a public server at a permanent https address, on PostgreSQL, and both apps fill it in as their server, still editable. As of 5 December the owner and three beta testers use it through the apps, and it works. CI runs the whole flow against a real server on every push. Nothing is released.
 
-The next step is trying the apps against that server, then the rest of the collections; see "Next" below.
+The next step is the 7 December batch: send to device, playlists that merge, restore to an earlier day and the rest; see "Next" below. Friends come after it.
 
 ## Done
 
@@ -59,15 +59,33 @@ The next step is trying the apps against that server, then the rest of the colle
 
 **The operator's console** (4 December 2026, server.md section 7): `koda-cloud admin` serves a page on a loopback address of the operator's computer against the database: accounts by id with plan, devices and when each was seen, storage against the plan, server-wide counts and 30 days of activity, the public server's status, changing an account's plan, deleting an account, and making, listing and withdrawing registration codes. Nothing new is reachable on the public server.
 
-**In the apps, built but not yet tried against a server** (2 December 2026, pull requests open in each app's repository): Koda for iPhone and Mac has removing and renaming devices, key updates with `stale_epoch` handling, `history` with clears, snapshots, device names, recovery from the words, replacing them and deleting the account. Koda for Android binds the client through JNI and has all of that from the start, alongside `likes` and `playlists` written in the same shapes as Koda for iPhone and Mac, and pairing by typed code, and since 4 December by QR code, shown and scanned (in its open pull request, checked by compiling only). The client change they needed is merged.
+**The profile's name** (7 December 2026, collections.md "`profile`"): one register, `name`, written by the device that creates the account and taken, not overwritten, by a device that joins. No picture: it needs blobs, and the owner left it for later.
+
+**Play Here keeps the play, the protocol half** (7 December 2026, live.md "Handoff", vector `handoff_play` in `live.json`): the source sends `handoff_play` (the play's start time, heard time and whether it was scrobbled) just before `handoff_state`, so the target records the same history key and Last.fm counts the play once. A message of its own, so a build from before it drops only that message and still takes the handoff.
+
+**Send to device, the protocol half** (7 December 2026, live.md "Items", collections.md "`inbox`"): items may be albums, playlists and artists as well as songs and videos, only in `play_item` and `open_item` (`core::live` refuses them anywhere else); the `inbox` collection carries a send to a device that is not connected, taken once by the target, a late `play_item` opening instead of playing; and `GET /v1/status` lists the collections a server accepts, so an app writes `inbox` only to a server that takes it. The apps' half is next.
+
+**When each device last signed in** (7 December 2026): `GET /v1/account` lists every active device in the order added with when it last opened a session (`AccountInfo.devices`, field 8), and `usage.read` hands it to the apps as `devices_seen`, for the device list and for offering to remove a device not seen for a long time. The server already kept it for the console; only the account's own devices are told.
+
+**In the apps** (2 to 4 December 2026, merged into each app's `beta`): Koda for iPhone and Mac has removing and renaming devices, key updates with `stale_epoch` handling, `history` with clears, snapshots, device names, recovery from the words, replacing them and deleting the account. Koda for Android binds the client through JNI and has all of that, alongside `likes` and `playlists` written in the same shapes as Koda for iPhone and Mac, and pairing by typed code and by QR code, shown and scanned. Both fill in Koda's own server by default and take any other address (Koda pull request #403, iKoda #17, 4 December 2026). The owner and three beta testers use them against the public server.
 
 ## Next, in order
 
-1. **Try the apps against the public server.** Two devices of each app and one of the other: pair (by code and by QR, Android and iPhone both ways), sync both ways, remove, rename, recover a third with the words, and restore a new device from snapshots.
-2. **Phase 2, playing across devices** (the owner's priority since 4 December). The spec, the server, the vectors (`spec/vectors/v1/live.json`), `core::live` and the `live.*` calls in `client/` are done. Koda for iPhone and Mac has it, merged into iKoda's `beta` (pull request #16, 4 December 2026): the connection, devices on now, "Playing on your Mac" with its controls, and Play Here. The owner tried it between a Mac and an iPhone on 4 December: remote control and Play Here worked. Koda for Android has the same, built but not yet tried on a device (Koda pull request #402, stacked on #401): presence, the remote pill and controls, On now in settings, and Play here both ways. Left: Koda for Windows, video in presence, and send to device. In each app: the WebSocket itself (connect, re-hello before the session ends, backoff, as client/README.md's "Live" says), then presence ("playing on your Mac"), "Take it here", remote control and send to device in the apps (protocol.md sections 3 and 5).
-3. **The rest of the collections.** `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `settings`, `profile`, with the merge types of protocol.md section 4, and `playlists` moved to per-field registers and a Fugue song list. Each needs the owner's decisions where the apps differ. YouTube accounts are not synced at all (the owner's decision, 4 December 2026): the `youtube_accounts` collection is gone from the spec, `core/` and the server, and each device keeps its own sign-ins.
-4. **Koda for Windows.** It binds the same two C functions through P/Invoke; the JSON calls are in `client/README.md`.
-5. **Billing's admin API** (server.md section 7): setting an account's plan from a billing service, on a separate listen address with a token. Until then the operator sets plans by hand in the console.
+1. **The 7 December batch** (the owner's choice, 7 December 2026): what is left of playing across devices, and the library features below, each through the spec, `core/` and `client/` and the server where it needs it, then Koda for Android and Koda for iPhone and Mac. Playing across devices itself is in both apps' `beta` (iKoda pull request #16, Koda pull requests #401 and #402, 4 December 2026), tried by the owner on devices.
+   - **Old devices.** The server half is done (below). The apps show when each device last signed in and offer to remove one not seen for 90 days.
+   - **Send to device.** `play_item` and `open_item` for songs, albums, playlists and artists, from each app's share and item menus; the `inbox` collection for a device that is not connected, carried out when it next syncs (protocol.md section 5).
+   - **Commands while the connection is down.** Kept for up to 10 seconds and sent once it is back; otherwise the controls go back and say the device could not be reached. Never shown as done before the other device says so (Known gaps).
+   - **Play Here keeps the play.** The handoff carries the current play's start and heard time, so history keeps one play and Last.fm (a Koda Pro feature) scrobbles it once.
+   - **Keep offline everywhere.** Own playlists, saved albums and saved playlists, marked once and downloaded by every device, songs added later included.
+   - **The profile's name** in the `profile` collection. No picture and no blob storage yet (the owner's decision).
+   - **Playlists that merge.** `playlists` as per-field registers and a Fugue song list, implemented once in `core/` for every app. Updated apps convert the whole-playlist items once and write only the new form; the owner and the beta testers update both apps together.
+   - **Restore to an earlier day** from restore points, the library (likes and playlists) and history as separate choices. Restoring history removes the plays added since; plays cleared since stay cleared.
+   Video stays out (the owner's decision, 7 December 2026): no video in presence and no `video_progress` until it is picked up again.
+2. **Phase 3, friends** (next after the batch, the owner's choice): invites, MLS groups, rooms, shared playlists.
+3. **The rest of the first test pass on the public server.** The beta covers pairing, sync and playing across devices. Not yet reported tried on it: recovering a device with the words, restoring a new device from snapshots, removing a device, and pairing Android and iPhone in both directions.
+4. **The rest of the collections.** `subscriptions`, `blocklist`, `taste`, `search_history`, `settings`, with the merge types of protocol.md section 4. Each needs the owner's decisions where the apps differ. YouTube accounts are not synced at all (the owner's decision, 4 December 2026): the `youtube_accounts` collection is gone from the spec, `core/` and the server, and each device keeps its own sign-ins.
+5. **Koda for Windows.** It binds the same two C functions through P/Invoke; the JSON calls are in `client/README.md`. Its live connection does the WebSocket itself (connect, re-hello before the session ends, backoff, as client/README.md's "Live" says), then presence, "Take it here", remote control and send to device (protocol.md sections 3 and 5).
+6. **Billing's admin API** (server.md section 7): setting an account's plan from a billing service, on a separate listen address with a token. Until then the operator sets plans by hand in the console.
 
 ## Picking it up on another machine
 
@@ -78,7 +96,6 @@ The next step is trying the apps against that server, then the rest of the colle
 
 ## Later
 
-- **Phase 3, friends:** invites, MLS groups, rooms, shared playlists.
 - **Phase 4, extras:** new-upload alerts, the web view, moving servers.
 - **An independent audit** of `core/` and the protocol before the first stable release (security.md section 12).
 
@@ -86,7 +103,6 @@ The next step is trying the apps against that server, then the rest of the colle
 
 Things noticed and not yet fixed, so they are not lost:
 
-- protocol.md's `inbox` collection is not in sync.md's collection list (step 2).
 - The client's request bodies and response readers live in `client/`, not `core/`; they move into `core/` if a binding other than the C ABI ever needs them.
 - collections.md's `playlists` is one register per playlist, not protocol.md's per-field registers and Fugue list: concurrent edits of one playlist keep only the later.
 - The client puts every applied feed in each op's `seen`, not only when changed (data.md allows sending them more often than needed).
