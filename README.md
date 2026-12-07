@@ -20,6 +20,10 @@ It is end-to-end encrypted. Your devices encrypt everything before it leaves the
 
 The full list, in the order it will be built: [docs/features.md](docs/features.md).
 
+## Koda's server
+
+Koda runs its own server at **`https://koda-cloud.ivorisnoob.lol`**. The Koda apps fill it in as the server address, and anyone can type another, their own included. Its address never changes: the address is part of every account's identity ([spec/v1/auth.md](spec/v1/auth.md)), so devices signed in there could not sign in at any other.
+
 ## Principles
 
 1. **The server cannot read your data.** Not your history, not your playlists, not what you are playing, not what your friends say in a room. It sees only what it needs to route messages, and [docs/security.md](docs/security.md) lists exactly what that is.
@@ -42,7 +46,7 @@ The full list, in the order it will be built: [docs/features.md](docs/features.m
 | Friends, rooms, the live connection, admin API | Later |
 | `core/`, the shared client library the apps will use | Started: signatures, strict decoding, verifying and writing the chain, the op and snapshot format, pairing as a state machine for each device, and recovery keys, checked against every test vector. Next steps: [docs/roadmap.md](docs/roadmap.md) |
 | `client/`, what the apps link: account state, the API's bodies, pairing and sync behind a C ABI | Built, and run end to end against the server in CI |
-| Koda apps connecting to it | Koda for iPhone and Mac, for testing: likes, saved music and playlists |
+| Koda apps connecting to it | Koda for Android, iPhone and Mac, for testing: library sync and playing across devices |
 
 ## Try the server
 
