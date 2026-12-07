@@ -149,7 +149,7 @@ Each collection uses one conflict-free type. Two devices that applied the same s
 | `history` | Grow-only map keyed by play id | A play's `heard_ms` merges as the maximum. Each app's existing play id becomes the op key, so a backup imported on two devices yields one play, not two. Clearing a range is a tombstone op covering a time range. |
 | `likes`, `taste`, `profile`, `settings`, `video_progress` | Last-writer-wins register per key, by HLC | `video_progress` keeps the newer position; finishing a video is a separate flag that wins over any position |
 | `subscriptions`, `blocklist` | Observed-remove set | Adding after a remove on another device keeps the add |
-| `playlists` | Per playlist: LWW registers for name, cover, description; a sequence CRDT (Fugue) for the song list | Concurrent inserts at one point interleave without duplication; a moved song is one move op, not a delete and insert |
+| `own_playlists`, replacing `playlists` | Per playlist: LWW registers for name, description, offline and whether it exists (a cover later, with blobs); a sequence CRDT (Fugue) for the song list, each song a register naming its place | Songs added at one point on two devices stay together and are never doubled; a moved song is one change, not a delete and insert; a playlist from `playlists` is converted once, with ids derived from it so two devices converting it write the same songs. `playlists` stays a whole-playlist register for builds from before it ([spec/v1/collections.md](../spec/v1/collections.md)) |
 | `search_history` | Grow-only set with a clear-before tombstone | |
 | `inbox` | Last-writer-wins register per key | Send to device for a device that is not connected: written once, removed by the target as it carries it out |
 

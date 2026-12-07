@@ -26,6 +26,7 @@ import (
 var Collections = []string{
 	"history", "likes", "playlists", "subscriptions", "blocklist", "taste",
 	"video_progress", "search_history", "profile", "settings", "inbox",
+	"own_playlists",
 }
 
 var collectionSet = func() map[string]bool {

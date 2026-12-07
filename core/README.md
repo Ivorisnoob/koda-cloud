@@ -14,8 +14,9 @@ The client side of the Koda Cloud protocol, shared by every Koda app. It follows
 | `label` | Device names and platforms: sealed under the epoch's label key, padded to one size, opened and checked | chain.md, "Labels" |
 | `keys` | Key updates: sealing a new epoch's ARK, and a removal's new AIK, to each device active after the link; opening and checking them; taking a device's secrets up to the chain's epoch and AIK | keys.md |
 | `pairing` | The pairing exchange's values: commitment, digits, pairing key, tags, sealed secrets, its messages, and the chain checks on both sides; `NewDevice` and `ExistingDevice` run the exchange step by step and keep its rules | pairing.md |
+| `playlists` | The listener's own playlists: registers per field and song, the song list as a Fugue tree read without recursion, the changes that make a playlist read as the device has it, the conversion of `playlists`, snapshots | collections.md, "`own_playlists`" |
 
-Not yet here: the merge types of each collection, and the bindings to Kotlin, Swift and C#.
+Not yet here: the merge types of the other collections, and the bindings to Kotlin, Swift and C#.
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo audit

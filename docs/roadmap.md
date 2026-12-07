@@ -59,6 +59,8 @@ The next step is the 7 December batch: send to device, playlists that merge, res
 
 **The operator's console** (4 December 2026, server.md section 7): `koda-cloud admin` serves a page on a loopback address of the operator's computer against the database: accounts by id with plan, devices and when each was seen, storage against the plan, server-wide counts and 30 days of activity, the public server's status, changing an account's plan, deleting an account, and making, listing and withdrawing registration codes. Nothing new is reachable on the public server.
 
+**Playlists that merge, the protocol half** (7 December 2026, collections.md "`own_playlists`", `core::playlists`, the client's `playlists.*`): a new collection in which a playlist's name, description, offline flag and existence are registers of their own and its songs sit at places in a Fugue tree. A rename and a reorder made at once both stay, songs added at one point on two devices stay together, and a song moved on two devices is there once. Merged once in `core/` for every app, behind the client. Devices convert `playlists` with ids derived from each playlist and song, so two that convert one write the same items, and a converted item loses to every edit, so a late conversion never undoes one. A new collection rather than new keys in `playlists`, because builds from before it leave keys they cannot apply out of the snapshots they write; apps use it only with a server that lists it.
+
 **The profile's name** (7 December 2026, collections.md "`profile`"): one register, `name`, written by the device that creates the account and taken, not overwritten, by a device that joins. No picture: it needs blobs, and the owner left it for later.
 
 **Play Here keeps the play, the protocol half** (7 December 2026, live.md "Handoff", vector `handoff_play` in `live.json`): the source sends `handoff_play` (the play's start time, heard time and whether it was scrobbled) just before `handoff_state`, so the target records the same history key and Last.fm counts the play once. A message of its own, so a build from before it drops only that message and still takes the handoff.
@@ -78,7 +80,7 @@ The next step is the 7 December batch: send to device, playlists that merge, res
    - **Play Here keeps the play.** The handoff carries the current play's start and heard time, so history keeps one play and Last.fm (a Koda Pro feature) scrobbles it once.
    - **Keep offline everywhere.** Own playlists, saved albums and saved playlists, marked once and downloaded by every device, songs added later included.
    - **The profile's name** in the `profile` collection. No picture and no blob storage yet (the owner's decision).
-   - **Playlists that merge.** `playlists` as per-field registers and a Fugue song list, implemented once in `core/` for every app. Updated apps convert the whole-playlist items once and write only the new form; the owner and the beta testers update both apps together.
+   - **Playlists that merge.** The protocol half is done (below): `own_playlists`, merged in `core/`. Left: each app moves its playlists onto the client's `playlists.*`, converts once and writes only the new form; the owner and the beta testers update both apps together.
    - **Restore to an earlier day** from restore points, the library (likes and playlists) and history as separate choices. Restoring history removes the plays added since; plays cleared since stay cleared.
    Video stays out (the owner's decision, 7 December 2026): no video in presence and no `video_progress` until it is picked up again.
 2. **Phase 3, friends** (next after the batch, the owner's choice): invites, MLS groups, rooms, shared playlists.
@@ -104,7 +106,8 @@ The next step is the 7 December batch: send to device, playlists that merge, res
 Things noticed and not yet fixed, so they are not lost:
 
 - The client's request bodies and response readers live in `client/`, not `core/`; they move into `core/` if a binding other than the C ABI ever needs them.
-- collections.md's `playlists` is one register per playlist, not protocol.md's per-field registers and Fugue list: concurrent edits of one playlist keep only the later.
+- A playlist changed in `playlists` by a build from before `own_playlists`, after an updated device converted it, is not converted again: updated devices do not see that change.
+- `own_playlists` has no vectors in `spec/vectors/`: only `core/` implements it, and its tests check convergence in any order and the conversion's ids against the spec's formula.
 - The client puts every applied feed in each op's `seen`, not only when changed (data.md allows sending them more often than needed).
 - `pairing.json` starts its pairing at genesis; a vector for a pairing right after an AIK hand-over (the review's point on `A`) is not written yet.
 - A device's key updates are kept on the server while it is active, one per removal or rotation since it joined; nothing lets a device say it has taken them, so they are never dropped earlier.
@@ -116,9 +119,9 @@ Things noticed and not yet fixed, so they are not lost:
 - A self message refused because the receiver's chain is behind is dropped, not kept for after the chain is fetched; a presence repeats, but a command sent at that moment is lost.
 - A command given while an app's live connection is down or reconnecting is not sent and not kept. Koda for iPhone and Mac still shows it as done (the new volume, play or pause) until the other device's next presence, up to 30 seconds later; Koda for Android shows nothing. Koda for iPhone also closes the connection whenever it leaves the active scene phase while not playing, including for Control Center, which empties its device list until it reconnects.
 - The console reads plans and the registration mode from its own configuration, not the server's; when they differ it shows and sets limits the apps do not see. It does not measure a SQLite database's size, and its activity counts only the ops still stored (compaction removes older ones).
-- Each collection's merge rules exist only in collections.md and in the apps; `core/` has no shared implementation of them yet.
+- Each collection's merge rules but `own_playlists`' exist only in collections.md and in the apps; `core/` has no shared implementation of them yet.
 - With a long `janitor_interval`, an unfinished snapshot past its hour keeps counting against its account's sync storage until the account next acknowledges or the janitor runs, so a push in that window can be refused `sync_bytes` that a fresh compaction would allow. Pushes do not compact first.
 - Any request but `/ping` counts as traffic for the janitor, `/v1/status` included, so a monitor polling `/v1/status` keeps the janitor running (that endpoint wakes the database itself anyway). Monitors should call `/ping`.
 - `server/Dockerfile` does not stamp the version, so a container's `/v1/status` reports `commit: "unknown"`.
 - `client/examples/e2e.rs` speaks plain HTTP only; against an https server it needs a local relay in front.
-- Step 2's collections need the owner's decisions: subscriptions and the blocklist exist only in Koda for Android (Koda for iPhone and Mac's "Not interested" is a different thing), which settings sync, what `taste` and `profile` hold, and whether `playlists` moves to per-field registers and a Fugue song list now. `video_progress` and `search_history` have the same shape in both apps.
+- Step 2's collections need the owner's decisions: subscriptions and the blocklist exist only in Koda for Android (Koda for iPhone and Mac's "Not interested" is a different thing), which settings sync and what `taste` holds. `video_progress` and `search_history` have the same shape in both apps.
