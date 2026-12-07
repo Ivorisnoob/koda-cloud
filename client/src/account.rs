@@ -1672,7 +1672,22 @@ pub struct Usage {
     pub sync_bytes: u64,
     /// This device is past the device limit and may only pull.
     pub read_only: bool,
+    /// Every active device, in the order added, with when it last signed in.
+    pub seen: Vec<Sighting>,
 }
+
+/// When a device last opened a session, for offering to remove one not seen
+/// for a long time.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Sighting {
+    /// The device.
+    pub device_id: [u8; 16],
+    /// Milliseconds since the Unix epoch; 0 when it never has.
+    pub last_seen_ms: i64,
+}
+
+/// No account has more active devices (sync.md, key updates).
+const MAX_SIGHTINGS: usize = 1000;
 
 /// `Limits` as the server sends it.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -1717,7 +1732,23 @@ pub fn read_usage(body: &[u8]) -> Result<Usage> {
         blob_bytes: usage.u64(2),
         sync_bytes: usage.u64(3),
         read_only: r.u64(7) != 0,
+        seen: read_sightings(&r.all(8))?,
     })
+}
+
+fn read_sightings(all: &[&[u8]]) -> Result<Vec<Sighting>> {
+    if all.len() > MAX_SIGHTINGS {
+        return Err(Error::Malformed("too many devices"));
+    }
+    all.iter()
+        .map(|s| {
+            let s = read(s)?;
+            Ok(Sighting {
+                device_id: array(s.bytes(1), "device id")?,
+                last_seen_ms: i64::try_from(s.u64(2)).unwrap_or(0),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1782,6 +1813,11 @@ mod tests {
             .uint(8, 50 << 20)
             .finish();
         let usage = Enc::new().uint(1, 2).uint(3, 123_456).finish();
+        let phone = Enc::new()
+            .bytes(1, &[1; 16])
+            .uint(2, 1_700_000_000_000)
+            .finish();
+        let unseen = Enc::new().bytes(1, &[2; 16]).finish();
         let body = Enc::new()
             .bytes(1, &[9; 16])
             .bytes(2, b"free")
@@ -1790,6 +1826,8 @@ mod tests {
             .uint(5, 4)
             .uint(6, 1)
             .uint(7, 1)
+            .bytes(8, &phone)
+            .bytes(8, &unseen)
             .uint(99, 5)
             .finish();
         let u = read_usage(&body).unwrap();
@@ -1800,6 +1838,21 @@ mod tests {
         assert!(!u.limits.server_smart_features);
         assert_eq!((u.devices, u.blob_bytes, u.sync_bytes), (2, 0, 123_456));
         assert!(u.read_only);
+        assert_eq!(
+            u.seen,
+            [
+                Sighting {
+                    device_id: [1; 16],
+                    last_seen_ms: 1_700_000_000_000
+                },
+                Sighting {
+                    device_id: [2; 16],
+                    last_seen_ms: 0
+                },
+            ]
+        );
+        let short_id = Enc::new().bytes(1, &[1; 15]).finish();
+        assert!(read_usage(&Enc::new().bytes(8, &short_id).finish()).is_err());
         assert_eq!(read_usage(&[]).unwrap(), Usage::default());
         assert!(read_usage(&[0x0a, 0x05]).is_err());
     }

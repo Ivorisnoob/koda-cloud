@@ -119,16 +119,18 @@ func (a *api) getAccount(r *http.Request, _ []byte) (proto.Message, int, error) 
 	if err != nil {
 		return nil, 0, err
 	}
-	active, err := a.DB.ActiveDevices(r.Context(), s.AccountID)
+	active, err := a.DB.DeviceSightings(r.Context(), s.AccountID)
 	if err != nil {
 		return nil, 0, err
 	}
 	name, plan := a.Plans.For(acct.Plan)
 	position := len(active)
-	for i, id := range active {
-		if id == s.DeviceID {
+	devices := make([]*cloudv1.DeviceSighting, len(active))
+	for i, d := range active {
+		if d.ID == s.DeviceID {
 			position = i
 		}
+		devices[i] = &cloudv1.DeviceSighting{DeviceId: d.ID.Bytes(), LastSeenMs: d.LastSeenMs}
 	}
 	return &cloudv1.AccountInfo{
 		AccountId: acct.ID.Bytes(),
@@ -138,6 +140,7 @@ func (a *api) getAccount(r *http.Request, _ []byte) (proto.Message, int, error) 
 		HeadSeq:   acct.ChainSeq,
 		Epoch:     acct.Epoch,
 		ReadOnly:  limits.ReadOnly(position, plan),
+		Devices:   devices,
 	}, http.StatusOK, nil
 }
 

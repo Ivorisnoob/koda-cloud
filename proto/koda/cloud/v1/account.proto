@@ -67,4 +67,14 @@ message AccountInfo {
   uint64 epoch = 6;
   // True when this device is over the device limit and may only pull.
   bool read_only = 7;
+  // Every active device, in the order added, with when it last signed in.
+  repeated DeviceSighting devices = 8;
+}
+
+// When a device last opened a session, so an app can offer to remove one
+// that has not been seen for a long time.
+message DeviceSighting {
+  bytes device_id = 1;
+  // Milliseconds since the Unix epoch; 0 when it never has.
+  int64 last_seen_ms = 2;
 }

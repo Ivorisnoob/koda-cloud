@@ -50,6 +50,8 @@ Every play of a song, as protocol.md section 4 says: a **grow-only map keyed by 
 
 `<at>`, `<from>` and `<to>` are decimal, without sign or leading zeros. A play's id is the song's video id and the time the play started, to the millisecond: what Koda for Android's backup identifies a play by (`songId`, `timestamp`; it already counts two plays of one song within ten seconds as one), and what every app can compute from a play it has, so a backup imported on two devices gives one play, not two. An app whose own plays carry another id (Koda for iPhone and Mac's `PlayEvent.id`) keys them by song and start time all the same.
 
+A play handed over by Play Here keeps its key: the device taking over records it under the `started_ms` its `handoff_play` carries (live.md, "Handoff"), so it stays one play.
+
 `v` is never `null` in `history`: removing is a clear. An item whose `at`, `from`, `to` or song differs from its key, or a clear with `from` after `to`, is left alone, as an item a receiver cannot read.
 
 ### Merge
@@ -63,6 +65,34 @@ A device keeps, for each play key, the item and the clock of the newest change i
 Both sets only grow and the rules above take the maximum, so any order of the same changes gives the same plays, hidden and shown alike. A play written after a clear, inside its range, stays hidden: a clear is of a range of time, not of what one device had seen.
 
 Removing one play is a clear of that song from its `at` to its `at`; removing every play of a song is a clear of that song from 0 to the current time; clearing history is a clear from 0 to the current time. A device that keeps no plays older than some date writes nothing: plays it drops are still in the account.
+
+## `profile`
+
+The Koda profile the account belongs to. Each key is a last-writer-wins register, as in `likes`.
+
+| Key | Item |
+|---|---|
+| `name` | `name`: the profile's name, 1 to 64 bytes of UTF-8 |
+
+- A name outside that length, or an item without one, is left alone ([Encoding](#encoding)).
+- The device that creates the account writes its profile's name. A device that joins one, by pairing or with the recovery words, writes none until it has applied the account's, and then takes it as its profile's name: joining a profile does not rename it.
+- A picture is not synced yet: it needs blobs.
+
+## `inbox`
+
+What a device sends to another of the account's devices that is not connected (live.md, "Send to device"). Each key is a last-writer-wins register, as in `likes`, written once by the sender and afterwards only removed.
+
+| Key | Item |
+|---|---|
+| `send:<id>` | `to` (the target's device id, hex), `action` (`play_item` or `open_item`), `item` (live.md's item as the client writes it: `kind`, `youtube_id`, `title`, `artist`, `artwork_url`?, `duration_ms`?), `sent_ms` (when it was sent, milliseconds since the Unix epoch) |
+
+`<id>` is 16 random bytes in lowercase hex, fresh for every send.
+
+- **The target** takes each item addressed to it and not yet removed: it removes it (`v` null) and then carries it out as the command it names, so it is carried out at most once. A `play_item` sent more than 10 minutes before the target takes it is carried out as `open_item`: music that starts by itself long after it was sent would be a surprise. An item sent more than 30 days before is removed without being carried out. Times are the target's own clock against `sent_ms`.
+- **The sender** may remove an item the target has not taken, to take it back. Any device may remove an item whose target is no longer an active device.
+- Other devices leave the rest alone, and may show what waits for each device.
+- An item with an `action` or `kind` the device cannot read, or a `to` that is not a device id, is left alone ([Encoding](#encoding)).
+- A snapshot of `inbox` may leave out removed keys and items sent more than 30 days before: a key is written once and then only removed, so nothing brings a left-out key back.
 
 ## Snapshots
 
@@ -82,4 +112,4 @@ A device writes a snapshot of a collection after about 1,000 ops of it (applied 
 
 ## Not yet
 
-`subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `settings`.
+`subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `settings`.

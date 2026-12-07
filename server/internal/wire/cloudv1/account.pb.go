@@ -348,7 +348,9 @@ type AccountInfo struct {
 	HeadSeq   uint64                 `protobuf:"varint,5,opt,name=head_seq,json=headSeq,proto3" json:"head_seq,omitempty"`
 	Epoch     uint64                 `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	// True when this device is over the device limit and may only pull.
-	ReadOnly      bool `protobuf:"varint,7,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	ReadOnly bool `protobuf:"varint,7,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	// Every active device, in the order added, with when it last signed in.
+	Devices       []*DeviceSighting `protobuf:"bytes,8,rep,name=devices,proto3" json:"devices,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -432,6 +434,68 @@ func (x *AccountInfo) GetReadOnly() bool {
 	return false
 }
 
+func (x *AccountInfo) GetDevices() []*DeviceSighting {
+	if x != nil {
+		return x.Devices
+	}
+	return nil
+}
+
+// When a device last opened a session, so an app can offer to remove one
+// that has not been seen for a long time.
+type DeviceSighting struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	DeviceId []byte                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	// Milliseconds since the Unix epoch; 0 when it never has.
+	LastSeenMs    int64 `protobuf:"varint,2,opt,name=last_seen_ms,json=lastSeenMs,proto3" json:"last_seen_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeviceSighting) Reset() {
+	*x = DeviceSighting{}
+	mi := &file_koda_cloud_v1_account_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceSighting) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceSighting) ProtoMessage() {}
+
+func (x *DeviceSighting) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_account_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceSighting.ProtoReflect.Descriptor instead.
+func (*DeviceSighting) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_account_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *DeviceSighting) GetDeviceId() []byte {
+	if x != nil {
+		return x.DeviceId
+	}
+	return nil
+}
+
+func (x *DeviceSighting) GetLastSeenMs() int64 {
+	if x != nil {
+		return x.LastSeenMs
+	}
+	return 0
+}
+
 var File_koda_cloud_v1_account_proto protoreflect.FileDescriptor
 
 const file_koda_cloud_v1_account_proto_rawDesc = "" +
@@ -465,7 +529,7 @@ const file_koda_cloud_v1_account_proto_rawDesc = "" +
 	"\n" +
 	"blob_bytes\x18\x02 \x01(\x04R\tblobBytes\x12\x1d\n" +
 	"\n" +
-	"sync_bytes\x18\x03 \x01(\x04R\tsyncBytes\"\xe9\x01\n" +
+	"sync_bytes\x18\x03 \x01(\x04R\tsyncBytes\"\xa2\x02\n" +
 	"\vAccountInfo\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\fR\taccountId\x12\x12\n" +
@@ -474,7 +538,12 @@ const file_koda_cloud_v1_account_proto_rawDesc = "" +
 	"\x05usage\x18\x04 \x01(\v2\x14.koda.cloud.v1.UsageR\x05usage\x12\x19\n" +
 	"\bhead_seq\x18\x05 \x01(\x04R\aheadSeq\x12\x14\n" +
 	"\x05epoch\x18\x06 \x01(\x04R\x05epoch\x12\x1b\n" +
-	"\tread_only\x18\a \x01(\bR\breadOnlyBGZEgithub.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1b\x06proto3"
+	"\tread_only\x18\a \x01(\bR\breadOnly\x127\n" +
+	"\adevices\x18\b \x03(\v2\x1d.koda.cloud.v1.DeviceSightingR\adevices\"O\n" +
+	"\x0eDeviceSighting\x12\x1b\n" +
+	"\tdevice_id\x18\x01 \x01(\fR\bdeviceId\x12 \n" +
+	"\flast_seen_ms\x18\x02 \x01(\x03R\n" +
+	"lastSeenMsBGZEgithub.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1b\x06proto3"
 
 var (
 	file_koda_cloud_v1_account_proto_rawDescOnce sync.Once
@@ -488,24 +557,26 @@ func file_koda_cloud_v1_account_proto_rawDescGZIP() []byte {
 	return file_koda_cloud_v1_account_proto_rawDescData
 }
 
-var file_koda_cloud_v1_account_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_koda_cloud_v1_account_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_koda_cloud_v1_account_proto_goTypes = []any{
 	(*CreateAccountRequest)(nil),  // 0: koda.cloud.v1.CreateAccountRequest
 	(*CreateAccountResponse)(nil), // 1: koda.cloud.v1.CreateAccountResponse
 	(*Limits)(nil),                // 2: koda.cloud.v1.Limits
 	(*Usage)(nil),                 // 3: koda.cloud.v1.Usage
 	(*AccountInfo)(nil),           // 4: koda.cloud.v1.AccountInfo
-	(*ChainLink)(nil),             // 5: koda.cloud.v1.ChainLink
+	(*DeviceSighting)(nil),        // 5: koda.cloud.v1.DeviceSighting
+	(*ChainLink)(nil),             // 6: koda.cloud.v1.ChainLink
 }
 var file_koda_cloud_v1_account_proto_depIdxs = []int32{
-	5, // 0: koda.cloud.v1.CreateAccountRequest.genesis:type_name -> koda.cloud.v1.ChainLink
+	6, // 0: koda.cloud.v1.CreateAccountRequest.genesis:type_name -> koda.cloud.v1.ChainLink
 	2, // 1: koda.cloud.v1.AccountInfo.limits:type_name -> koda.cloud.v1.Limits
 	3, // 2: koda.cloud.v1.AccountInfo.usage:type_name -> koda.cloud.v1.Usage
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	5, // 3: koda.cloud.v1.AccountInfo.devices:type_name -> koda.cloud.v1.DeviceSighting
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_koda_cloud_v1_account_proto_init() }
@@ -520,7 +591,7 @@ func file_koda_cloud_v1_account_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koda_cloud_v1_account_proto_rawDesc), len(file_koda_cloud_v1_account_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

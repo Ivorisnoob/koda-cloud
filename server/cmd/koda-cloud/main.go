@@ -179,6 +179,7 @@ func serve(cfg *config.Config) error {
 	status := health.NewStatus(health.Info{
 		Version: version, Commit: buildCommit(), StartedAt: started,
 		Registration: cfg.Registration, DefaultPlan: defaultPlan, BlobDir: cfg.BlobDir,
+		Collections: syncstore.Collections,
 	}, db, maintenance)
 
 	syncLog := syncstore.New(db, cfg.Plans.Plans)

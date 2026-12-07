@@ -111,8 +111,30 @@ macro_rules! wire_enum {
 
 wire_enum!(
     /// What an item is.
-    ItemKind { /** A song. */ Song = 1, /** A video. */ Video = 2 }
+    ItemKind {
+        /** A song. */ Song = 1,
+        /** A video. */ Video = 2,
+        /** An album, by its browse id. */ Album = 3,
+        /** A playlist, by its id without `VL`. */ Playlist = 4,
+        /** An artist, by its channel id. */ Artist = 5,
+    }
 );
+
+impl ItemKind {
+    /// A song or video: what can play, sit in a queue or be liked. Albums,
+    /// playlists and artists travel only in `play_item` and `open_item`.
+    pub fn playable(self) -> bool {
+        matches!(self, ItemKind::Song | ItemKind::Video)
+    }
+}
+
+/// Requires `item`, when there is one, to be a song or video.
+fn playable(item: Option<Item>) -> Result<Option<Item>> {
+    match item {
+        Some(i) if !i.kind.playable() => Err(Error::Malformed("an item that does not play")),
+        i => Ok(i),
+    }
+}
 
 wire_enum!(
     /// What a device is doing.
@@ -262,7 +284,7 @@ impl Presence {
         }
         Ok(Presence {
             mode: PlayMode::from_number(m.u64(1))?,
-            item: Item::optional(m.bytes(2))?,
+            item: playable(Item::optional(m.bytes(2))?)?,
             position_ms: non_negative(m.i64(3), "negative position")?,
             at_server_ms: non_negative(m.i64(4), "negative time")?,
             playing: m.u64(5) == 1,
@@ -310,7 +332,10 @@ impl QueueEntry {
         }
         Ok(QueueEntry {
             occurrence_id: id16(m.bytes(1), "occurrence id")?,
-            kind: ItemKind::from_number(m.u64(2))?,
+            kind: match ItemKind::from_number(m.u64(2))? {
+                k if k.playable() => k,
+                _ => return Err(Error::Malformed("a queue entry that does not play")),
+            },
             youtube_id: m.string(3).to_owned(),
             hand_queued: m.u64(4) == 1,
         })
@@ -393,7 +418,7 @@ impl HandoffState {
             target_device_id: id16(m.bytes(2), "target")?,
             queue: m.all(3).map(QueueEntry::decode).collect::<Result<_>>()?,
             current_occurrence_id: opt16(m.bytes(4), "current occurrence id")?,
-            current: Item::optional(m.bytes(5))?,
+            current: playable(Item::optional(m.bytes(5))?)?,
             position_ms: non_negative(m.i64(6), "negative position")?,
             at_server_ms: non_negative(m.i64(7), "negative time")?,
             playing: m.u64(8) == 1,
@@ -473,7 +498,8 @@ impl Command {
     fn check(&self) -> Result<()> {
         let ok = match self.action {
             Action::SetVolume => self.volume_percent <= 100,
-            Action::Like | Action::QueueAdd | Action::PlayItem | Action::OpenItem => self.item.is_some(),
+            Action::Like | Action::QueueAdd => self.item.as_ref().is_some_and(|i| i.kind.playable()),
+            Action::PlayItem | Action::OpenItem => self.item.is_some(),
             Action::QueueMove | Action::QueueRemove => self.occurrence_id.is_some(),
             Action::Play | Action::Pause | Action::Next | Action::Previous | Action::Seek => true,
         };
@@ -508,6 +534,55 @@ pub enum Body {
     },
     /// A command to one device.
     Command(Command),
+    /// The play a handoff carries on, sent just before its state.
+    HandoffPlay(HandoffPlay),
+}
+
+/// The play a handoff carries on (live.md, "Handoff"), so the target keeps
+/// one history entry and one scrobble.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffPlay {
+    /// The request's nonce.
+    pub nonce: [u8; 16],
+    /// The device taking over.
+    pub target_device_id: [u8; 16],
+    /// When the play started, ms since the Unix epoch: its history key's time.
+    pub started_ms: i64,
+    /// How long it has been heard so far.
+    pub heard_ms: i64,
+    /// Whether the source has scrobbled it already.
+    pub scrobbled: bool,
+}
+
+const HANDOFF_PLAY: &[Field] = &[
+    Field::bytes(1, 16),
+    Field::bytes(2, 16),
+    Field::varint(3),
+    Field::varint(4),
+    Field::boolean(5),
+];
+
+impl HandoffPlay {
+    fn encode(&self) -> Vec<u8> {
+        Enc::new()
+            .bytes(1, &self.nonce)
+            .bytes(2, &self.target_device_id)
+            .int(3, self.started_ms)
+            .int(4, self.heard_ms)
+            .uint(5, boolean(self.scrobbled))
+            .finish()
+    }
+
+    fn decode(b: &[u8]) -> Result<HandoffPlay> {
+        let m = pb::decode(b, HANDOFF_PLAY)?;
+        Ok(HandoffPlay {
+            nonce: id16(m.bytes(1), "nonce")?,
+            target_device_id: id16(m.bytes(2), "target")?,
+            started_ms: non_negative(m.i64(3), "negative time")?,
+            heard_ms: non_negative(m.i64(4), "negative heard time")?,
+            scrobbled: m.u64(5) == 1,
+        })
+    }
 }
 
 const HANDOFF_PAIR: &[Field] = &[Field::bytes(1, 16), Field::bytes(2, 16)];
@@ -528,6 +603,7 @@ impl Body {
             }
             Body::HandoffState(s) => Some(&s.target_device_id),
             Body::Command(c) => Some(&c.target_device_id),
+            Body::HandoffPlay(p) => Some(&p.target_device_id),
         }
     }
 
@@ -544,11 +620,12 @@ impl Body {
                 source_device_id,
             } => (13, Enc::new().bytes(1, nonce).bytes(2, source_device_id).finish()),
             Body::Command(c) => (14, c.encode()),
+            Body::HandoffPlay(p) => (15, p.encode()),
         }
     }
 
     fn decode(m: &Msg) -> Result<Body> {
-        let set: Vec<u32> = (10..=14).filter(|&n| m.has(n)).collect();
+        let set: Vec<u32> = (10..=15).filter(|&n| m.has(n)).collect();
         let [n] = set[..] else {
             return Err(Error::Malformed("not exactly one body"));
         };
@@ -570,7 +647,8 @@ impl Body {
                     source_device_id,
                 }
             }
-            _ => Body::Command(Command::decode(b)?),
+            14 => Body::Command(Command::decode(b)?),
+            _ => Body::HandoffPlay(HandoffPlay::decode(b)?),
         })
     }
 }
@@ -609,6 +687,7 @@ const SELF_PAYLOAD: &[Field] = &[
     Field::bytes(12, MAX_SIGNED_SELF),
     Field::bytes(13, MAX_SIGNED_SELF),
     Field::bytes(14, MAX_SIGNED_SELF),
+    Field::bytes(15, MAX_SIGNED_SELF),
 ];
 
 const SIGNED_SELF: &[Field] = &[Field::bytes(1, MAX_SIGNED_SELF), Field::bytes(2, 64)];
@@ -794,4 +873,156 @@ pub fn receive_self(
         return refuse(7, "for another device");
     }
     Ok(msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(kind: ItemKind) -> Item {
+        Item {
+            kind,
+            youtube_id: "id".into(),
+            title: "T".into(),
+            artist: "A".into(),
+            artwork_url: String::new(),
+            duration_ms: 0,
+        }
+    }
+
+    fn command(action: Action, kind: ItemKind) -> Command {
+        Command {
+            target_device_id: [1; 16],
+            action,
+            position_ms: 0,
+            volume_percent: 0,
+            item: Some(item(kind)),
+            occurrence_id: None,
+            to_index: 0,
+            play_next: false,
+        }
+    }
+
+    #[test]
+    fn only_send_to_device_carries_albums_playlists_and_artists() {
+        for kind in [ItemKind::Album, ItemKind::Playlist, ItemKind::Artist] {
+            for action in [Action::PlayItem, Action::OpenItem] {
+                let c = command(action, kind);
+                assert_eq!(Command::decode(&c.encode()).unwrap(), c);
+            }
+            for action in [Action::Like, Action::QueueAdd] {
+                assert!(Command::decode(&command(action, kind).encode()).is_err());
+            }
+            let p = Presence {
+                mode: PlayMode::Music,
+                item: Some(item(kind)),
+                position_ms: 0,
+                at_server_ms: 0,
+                playing: true,
+                rate_permille: 1000,
+                queue_length: 0,
+                volume_percent: 50,
+            };
+            assert!(Presence::decode(&p.encode()).is_err());
+            let q = QueueEntry {
+                occurrence_id: [2; 16],
+                kind,
+                youtube_id: "id".into(),
+                hand_queued: false,
+            };
+            assert!(QueueEntry::decode(&q.encode()).is_err());
+        }
+        for kind in [ItemKind::Song, ItemKind::Video] {
+            let c = command(Action::QueueAdd, kind);
+            assert_eq!(Command::decode(&c.encode()).unwrap(), c);
+        }
+        assert!(ItemKind::from_number(6).is_err());
+    }
+
+    /// Every body, then each payload cut short and with bytes changed: the
+    /// decoder refuses or decodes, and never panics.
+    #[test]
+    fn payloads_survive_mutation() {
+        let presence = Presence {
+            mode: PlayMode::Music,
+            item: Some(item(ItemKind::Song)),
+            position_ms: 1,
+            at_server_ms: 2,
+            playing: true,
+            rate_permille: 1000,
+            queue_length: 3,
+            volume_percent: 40,
+        };
+        let state = HandoffState {
+            nonce: [3; 16],
+            target_device_id: [4; 16],
+            queue: vec![QueueEntry {
+                occurrence_id: [5; 16],
+                kind: ItemKind::Video,
+                youtube_id: "v".into(),
+                hand_queued: true,
+            }],
+            current_occurrence_id: Some([5; 16]),
+            current: Some(item(ItemKind::Video)),
+            position_ms: 7,
+            at_server_ms: 8,
+            playing: true,
+            rate_permille: 1000,
+            shuffle: true,
+            unshuffled_order: vec![[5; 16]],
+            repeat: RepeatMode::All,
+            radio_seed: "r".into(),
+        };
+        let bodies = [
+            Body::Presence(presence),
+            Body::HandoffRequest {
+                nonce: [3; 16],
+                source_device_id: [4; 16],
+            },
+            Body::HandoffState(state),
+            Body::HandoffDone {
+                nonce: [3; 16],
+                source_device_id: [4; 16],
+            },
+            Body::Command(command(Action::OpenItem, ItemKind::Playlist)),
+            Body::HandoffPlay(HandoffPlay {
+                nonce: [3; 16],
+                target_device_id: [4; 16],
+                started_ms: 1_700_000_000_000,
+                heard_ms: 61_000,
+                scrobbled: true,
+            }),
+        ];
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for body in bodies {
+            let p = SelfPayload {
+                account_id: [1; 16],
+                device_id: [2; 16],
+                epoch: 0,
+                chain_seq: 1,
+                chain_hash: [6; 32],
+                counter: 9,
+                sent_ms: 10,
+                body,
+            };
+            let b = p.encode();
+            assert_eq!(SelfPayload::decode(&b).unwrap(), p);
+            for _ in 0..2_000 {
+                let mut m = b.clone();
+                let r = next();
+                let i = (r as usize) % m.len();
+                m[i] ^= (r >> 32) as u8 | 1;
+                if r & (1 << 20) != 0 {
+                    m.truncate((r >> 40) as usize % (m.len() + 1));
+                }
+                let _ = SelfPayload::decode(&m);
+            }
+        }
+    }
 }

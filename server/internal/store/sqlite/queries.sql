@@ -87,6 +87,12 @@ SELECT device_id FROM devices
 WHERE account_id = sqlc.arg(account_id) AND removed_seq IS NULL
 ORDER BY added_seq;
 
+-- When each active device last opened a session, for GET /v1/account.
+-- name: ListActiveDeviceSightings :many
+SELECT device_id, last_seen_ms FROM devices
+WHERE account_id = sqlc.arg(account_id) AND removed_seq IS NULL
+ORDER BY added_seq;
+
 -- name: MarkDeviceRemoved :execrows
 UPDATE devices SET removed_seq = sqlc.arg(removed_seq), removed_ms = sqlc.arg(removed_ms)
 WHERE device_id = sqlc.arg(device_id) AND account_id = sqlc.arg(account_id) AND removed_seq IS NULL;

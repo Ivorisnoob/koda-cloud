@@ -75,7 +75,7 @@ Per blob
 
 - **Where keys are kept.** Account secrets and device private keys are stored in the platform keystore: Android Keystore (wrapping key, hardware-backed where available), the Apple Keychain (`ThisDeviceOnly`, never synced to iCloud), Windows DPAPI under the user's credentials. A backup of the device's files does not contain them.
 - **Account ids** are random 128-bit values, not derived from anything about the person.
-- **Collection keys** are derived per collection (`history`, `likes`, `playlists`, `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `settings`) so a bug in one collection's handling cannot be used to decrypt another's.
+- **Collection keys** are derived per collection (`history`, `likes`, `playlists`, `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `settings`, `inbox`) so a bug in one collection's handling cannot be used to decrypt another's.
 
 ---
 
@@ -144,7 +144,7 @@ A device periodically writes an encrypted snapshot of a collection, with the fee
 Profile pictures and playlist covers are encrypted with a fresh random key and stored by the SHA-256 of the ciphertext. The key travels only inside the op that references the blob. The server stores opaque bytes of a padded size.
 
 ### What is never encrypted, because the server needs it
-Account id, device ids, device public keys, every AIK public key the account has had, collection name, sequence number, key epoch, ciphertext size bucket, timestamps of receipt, and which devices hold a key update for which link (each is sealed; that one exists is what the server stores it by). The server also records when each device last opened a session (for the device list), and holds one secret of its own: the key that MACs authentication challenges, which protects no account data.
+Account id, device ids, device public keys, every AIK public key the account has had, collection name, sequence number, key epoch, ciphertext size bucket, timestamps of receipt, and which devices hold a key update for which link (each is sealed; that one exists is what the server stores it by). Collection names show what kind of change an op is, never what it says: an op in `inbox` tells the server that a device sent something to another of the account's devices, or took one or withdrew it, and when, but not what, nor to which device (the live connection already shows it which devices exchange messages). The server also records when each device last opened a session, and tells the account's own devices (`GET /v1/account`, for the device list), and holds one secret of its own: the key that MACs authentication challenges, which protects no account data.
 
 ---
 
