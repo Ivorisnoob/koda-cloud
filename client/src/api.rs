@@ -13,6 +13,7 @@ use ed25519_dalek::SigningKey;
 use koda_core::chain::Link;
 use koda_core::pairing::{ExistingDevice, NewDevice, Output};
 use koda_core::pb::Enc;
+use koda_core::playlists::{self, Clock, Draft, Playlist, Playlists};
 use koda_core::{Error, Result, auth, random, recovery, sig};
 use serde_json::{Value, json};
 use x25519_dalek::StaticSecret;
@@ -44,6 +45,7 @@ struct Registry {
     accounts: HashMap<u64, Account>,
     pairs: HashMap<u64, Pair>,
     recoveries: HashMap<u64, Recovering>,
+    playlists: HashMap<u64, Playlists>,
 }
 
 impl Registry {
@@ -110,6 +112,85 @@ fn acct<'a>(reg: &'a mut Registry, p: &Value) -> Result<&'a mut Account> {
     reg.accounts
         .get_mut(&n(p, "account")?)
         .ok_or(Error::Malformed("no such account handle"))
+}
+
+fn lists<'a>(reg: &'a mut Registry, p: &Value) -> Result<&'a mut Playlists> {
+    reg.playlists
+        .get_mut(&n(p, "playlists")?)
+        .ok_or(Error::Malformed("no such playlists handle"))
+}
+
+fn playlist_json(pl: &Playlist) -> Value {
+    json!({
+        "id": pl.id,
+        "created_ms": pl.created_ms,
+        "name": pl.name,
+        "summary": pl.summary,
+        "offline": pl.offline,
+        "songs": pl.songs,
+    })
+}
+
+/// A playlist as the app now has it, or `None` for one it deleted.
+fn draft_from(v: &Value) -> Result<Option<Draft>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    Ok(Some(Draft {
+        created_ms: v["created_ms"].as_i64().unwrap_or(0),
+        name: v["name"]
+            .as_str()
+            .ok_or(Error::Malformed("a playlist without a name"))?
+            .to_owned(),
+        summary: v["summary"].as_str().map(str::to_owned),
+        offline: v["offline"].as_bool().unwrap_or(false),
+        songs: v["songs"]
+            .as_array()
+            .ok_or(Error::Malformed("a playlist without songs"))?
+            .clone(),
+    }))
+}
+
+/// Writes items as ops of `own_playlists`, applying each as it is written,
+/// and adds the playlists they changed to `changed`. Returns how many ops.
+fn write_items(
+    a: &mut Account,
+    pl: &mut Playlists,
+    items: &[playlists::Item],
+    now_ms: i64,
+    changed: &mut Vec<String>,
+) -> Result<usize> {
+    let all = playlists::changes(items)?;
+    for c in &all {
+        let (ms, count) = a.write(playlists::OWN, c, now_ms)?;
+        let clock = Clock {
+            ms,
+            count,
+            device: a.device_id(),
+        };
+        for id in pl.apply(playlists::OWN, c, clock)? {
+            if !changed.contains(&id) {
+                changed.push(id);
+            }
+        }
+    }
+    Ok(all.len())
+}
+
+/// The playlists and account handles of a call that writes, both at once.
+fn lists_and_account<'a>(
+    reg: &'a mut Registry,
+    p: &Value,
+) -> Result<(&'a mut Playlists, &'a mut Account)> {
+    let pl = reg
+        .playlists
+        .get_mut(&n(p, "playlists")?)
+        .ok_or(Error::Malformed("no such playlists handle"))?;
+    let a = reg
+        .accounts
+        .get_mut(&n(p, "account")?)
+        .ok_or(Error::Malformed("no such account handle"))?;
+    Ok((pl, a))
 }
 
 fn recovering<'a>(reg: &'a mut Registry, p: &Value) -> Result<&'a mut Recovering> {
@@ -376,6 +457,86 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
             let a = acct(reg, p)?;
             let (hlc_ms, hlc_count) = a.write(s(p, "collection")?, &bytes(p, "change")?, ms(p)?)?;
             Ok(json!({"hlc_ms": hlc_ms, "hlc_count": hlc_count, "device_id": hex(&a.device_id())}))
+        }
+        // --- Playlists (collections.md, "`own_playlists`")
+        "playlists.open" => {
+            let state = p["state"].as_str().unwrap_or("");
+            let pl = if state.is_empty() {
+                Playlists::new()
+            } else {
+                Playlists::load(state.as_bytes())?
+            };
+            let id = reg.id();
+            reg.playlists.insert(id, pl);
+            Ok(json!({ "playlists": id }))
+        }
+        "playlists.close" => {
+            reg.playlists.remove(&n(p, "playlists")?);
+            Ok(json!({}))
+        }
+        "playlists.save" => {
+            let state = String::from_utf8(lists(reg, p)?.save())
+                .map_err(|_| Error::Malformed("saved playlists"))?;
+            Ok(json!({ "state": state }))
+        }
+        "playlists.apply" => {
+            let pl = lists(reg, p)?;
+            let mut changed: Vec<String> = Vec::new();
+            for c in p["changes"]
+                .as_array()
+                .ok_or(Error::Malformed("changes is missing"))?
+            {
+                let clock = Clock {
+                    ms: c["hlc_ms"].as_i64().ok_or(Error::Malformed("hlc_ms"))?,
+                    count: c["hlc_count"]
+                        .as_u64()
+                        .and_then(|x| u32::try_from(x).ok())
+                        .ok_or(Error::Malformed("hlc_count"))?,
+                    device: array(&unhex(s(c, "device_id")?)?, "device id")?,
+                };
+                for id in pl.apply(s(c, "collection")?, &bytes(c, "change")?, clock)? {
+                    if !changed.contains(&id) {
+                        changed.push(id);
+                    }
+                }
+            }
+            Ok(json!({ "changed": changed }))
+        }
+        "playlists.apply_snapshot" => {
+            let changed = lists(reg, p)?.apply_snapshot(s(p, "collection")?, &bytes(p, "body")?)?;
+            Ok(json!({ "changed": changed }))
+        }
+        "playlists.list" => {
+            let all: Vec<Value> = lists(reg, p)?.list().iter().map(playlist_json).collect();
+            Ok(json!({ "playlists": all }))
+        }
+        "playlists.get" => {
+            let id = s(p, "id")?.to_ascii_uppercase();
+            Ok(json!({ "playlist": lists(reg, p)?.get(&id).as_ref().map(playlist_json) }))
+        }
+        "playlists.edit" => {
+            let id = s(p, "id")?.to_ascii_uppercase();
+            let draft = draft_from(&p["playlist"])?;
+            let now = ms(p)?;
+            let (pl, a) = lists_and_account(reg, p)?;
+            let items = pl.edit(&id, draft.as_ref())?;
+            let mut changed = Vec::new();
+            let ops = write_items(a, pl, &items, now, &mut changed)?;
+            Ok(json!({ "ops": ops, "changed": changed }))
+        }
+        "playlists.convert" => {
+            let now = ms(p)?;
+            let (pl, a) = lists_and_account(reg, p)?;
+            let (mut ops, mut changed, mut converted) = (0, Vec::new(), Vec::new());
+            for (id, items) in pl.conversions() {
+                ops += write_items(a, pl, &items, now, &mut changed)?;
+                converted.push(id);
+            }
+            Ok(json!({ "converted": converted, "ops": ops }))
+        }
+        "playlists.snapshot" => {
+            let body = lists(reg, p)?.snapshot(s(p, "collection")?)?;
+            Ok(json!({ "body": b64(&body) }))
         }
         "account.push" => Ok(match acct(reg, p)?.push_body()? {
             Some((body, count)) => json!({"body": b64(&body), "count": count}),
@@ -774,6 +935,102 @@ mod tests {
         );
         let words = created["ok"]["words"].as_str().unwrap();
         assert!(words.split(' ').all(|w| list.contains(&w)));
+    }
+
+    #[test]
+    fn playlists_are_written_as_ops_and_read_back() {
+        let a = ask(
+            "account.create",
+            json!({"origin": "http://localhost:8090", "now_ms": 1_000}),
+        )["ok"]["account"]
+            .clone();
+        let pl = ask("playlists.open", json!({}))["ok"]["playlists"].clone();
+        let id = "0b9d3c1a-7e2f-4a5b-9c8d-1e2f3a4b5c6d";
+        let upper = id.to_uppercase();
+        let songs = json!([{"id": "a", "title": "A"}, {"id": "b", "title": "B"}]);
+        let r = ask(
+            "playlists.edit",
+            json!({"playlists": pl, "account": a, "id": id, "now_ms": 2_000,
+                   "playlist": {"created_ms": 1_500, "name": "Mix", "songs": songs}}),
+        );
+        assert_eq!(r["ok"]["ops"], 1, "{r}");
+        assert_eq!(r["ok"]["changed"], json!([upper]));
+        let got =
+            ask("playlists.get", json!({"playlists": pl, "id": id}))["ok"]["playlist"].clone();
+        assert_eq!(
+            (
+                got["name"].clone(),
+                got["songs"].clone(),
+                got["created_ms"].clone()
+            ),
+            (json!("Mix"), songs.clone(), json!(1_500))
+        );
+        // The op waits to be pushed.
+        assert_eq!(ask("account.push", json!({"account": a}))["ok"]["count"], 1);
+
+        // A pulled change of `playlists`, then converting it.
+        let old = "1C2D3E4F-5A6B-4C7D-8E9F-0A1B2C3D4E5F";
+        let change =
+            serde_json::to_vec(&json!({"k": old, "v": {"name": "Old", "songs": [{"id": "x"}]}}))
+                .unwrap();
+        let r = ask(
+            "playlists.apply",
+            json!({"playlists": pl, "changes": [{"collection": "playlists", "change": b64(&change),
+                   "hlc_ms": 10, "hlc_count": 0, "device_id": hex(&[5u8; 16])}]}),
+        );
+        assert_eq!(r["ok"]["changed"], json!([old]));
+        let r = ask(
+            "playlists.convert",
+            json!({"playlists": pl, "account": a, "now_ms": 3_000}),
+        );
+        assert_eq!(
+            (r["ok"]["converted"].clone(), r["ok"]["ops"].clone()),
+            (json!([old]), json!(1))
+        );
+        assert_eq!(
+            ask("playlists.list", json!({"playlists": pl}))["ok"]["playlists"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // Saved and opened again, it reads the same; a snapshot restores it.
+        let state = ask("playlists.save", json!({"playlists": pl}))["ok"]["state"].clone();
+        let again = ask("playlists.open", json!({"state": state}))["ok"]["playlists"].clone();
+        assert_eq!(
+            ask("playlists.get", json!({"playlists": again, "id": id}))["ok"]["playlist"],
+            got
+        );
+        let body = ask(
+            "playlists.snapshot",
+            json!({"playlists": pl, "collection": "own_playlists"}),
+        )["ok"]["body"]
+            .clone();
+        let fresh = ask("playlists.open", json!({}))["ok"]["playlists"].clone();
+        let r = ask(
+            "playlists.apply_snapshot",
+            json!({"playlists": fresh, "collection": "own_playlists", "body": body}),
+        );
+        assert_eq!(r["ok"]["changed"].as_array().unwrap().len(), 2);
+
+        // Deleting writes one op; a playlist without songs is refused.
+        let r = ask(
+            "playlists.edit",
+            json!({"playlists": pl, "account": a, "id": id, "now_ms": 4_000, "playlist": null}),
+        );
+        assert_eq!(r["ok"]["ops"], 1);
+        assert!(
+            ask("playlists.get", json!({"playlists": pl, "id": id}))["ok"]["playlist"].is_null()
+        );
+        let r = ask(
+            "playlists.edit",
+            json!({"playlists": pl, "account": a, "id": id, "now_ms": 5_000, "playlist": {"name": "x"}}),
+        );
+        assert_eq!(r["error"]["kind"], "malformed");
+        for h in [pl, again, fresh] {
+            ask("playlists.close", json!({ "playlists": h }));
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # v1 collections (draft)
 
-What an op's `change` holds and how it merges, for the collections that sync so far, and what a snapshot's body holds (data.md leaves both opaque). **Draft**: `likes` and `playlists` are what Koda for iPhone and Mac sends today, written down so the other apps can match it; `history` and the snapshot body are written from protocol.md section 4 before any app sends them. It changes only by adding fields until the owner fixes it, and is replaced by protocol.md section 4's types where they differ (below).
+What an op's `change` holds and how it merges, for the collections that sync so far, and what a snapshot's body holds (data.md leaves both opaque). **Draft**: `likes` and `playlists` are what Koda for iPhone and Mac sends today, written down so the other apps can match it; `history` and the snapshot body are written from protocol.md section 4 before any app sends them; `own_playlists` is merged in `core/` for every app. It changes only by adding fields until the owner fixes it, and is replaced by protocol.md section 4's types where they differ (below).
 
 ## Encoding
 
@@ -12,6 +12,7 @@ Every change is one UTF-8 JSON object:
 
 - `k` names the item within the collection. `v` is the item as it now is, or `null` when it was removed.
 - Receivers ignore fields of `v` they do not know, and leave alone a change whose key or item they cannot read (it is kept for a later version, never applied half).
+- In `own_playlists` a change may also be an array of such objects, read whole or left alone whole.
 
 ## Merge
 
@@ -34,7 +35,59 @@ Keys and items:
 
 The listener's own playlists. Key: the playlist's UUID in its canonical text form (uppercase, as Swift writes it). Item: `name`, `summary`?, `songs` (songs as in `likes`, in order), `created` (seconds since 2001-01-01, as Foundation writes dates). Photos do not travel yet (they need blobs).
 
-This is a whole-playlist register, simpler than protocol.md's per-field registers and Fugue song list: two devices editing one playlist's songs at once keep only the later edit. Replacing it with the per-field merge is a known gap.
+This is a whole-playlist register: two devices editing one playlist's songs at once keep only the later edit. [`own_playlists`](#own_playlists) replaces it: a device that syncs `own_playlists` converts each playlist from here once and writes here no more.
+
+## `own_playlists`
+
+The listener's own playlists, merged field by field and song by song: a rename on one device and a reorder on another both stay, songs two devices add at one place while apart all stay, each device's together, and a song moved on two devices at once ends in one place. It replaces `playlists`. A device syncs it only with a server that lists it in `GET /v1/status`'s `collections` (sync.md); with one that does not, it keeps to `playlists`.
+
+`core/` implements this section for every app (`koda_core::playlists`, behind the client's `playlists.*` calls).
+
+### Keys and items
+
+`<P>` is the playlist's UUID in canonical text form, uppercase. `<id>` is 8 bytes in lowercase hex (16 characters): random when an edit writes it, derived when converting.
+
+| Key | Item |
+|---|---|
+| `<P>/created` | `created_ms`: when the playlist was made, milliseconds since the Unix epoch. `null`: deleted |
+| `<P>/name` | `name` |
+| `<P>/summary` | `summary`, its description; `null` for none |
+| `<P>/offline` | `offline`: `true` when every device keeps the playlist's songs to play offline |
+| `<P>/n/<id>` | a place in the song list: `p`, the place it hangs from (absent: the start of the list), and `s`, the side it hangs on, `"l"` or `"r"` |
+| `<P>/e/<id>` | a song in the list: `song` (a song as in `likes`) and `n`, the place it is at. `null`: removed |
+
+**Changes.** A change is one `{"k", "v"}` object (Encoding) or an array of at least one, each key at most once, all taking the op's clock; a device writes arrays. One edit is one array, split across ops in order when it would not fit one (an op is at most 65,491 bytes, data.md). An object with `"converted": true` was written by converting `playlists` (below).
+
+### Merge
+
+Every key is a last-writer-wins register as in `likes`, with one addition: an item written by converting loses to every item written otherwise, whatever their clocks; among converted items, as among the others, the newer wins. So every device that applied the same changes holds the same items, and a device that converts late never undoes an edit. Places are written once; their registers only make a faulty second write converge. Everything shown is read from the items:
+
+- **A playlist** is shown while `<P>/created` holds an item, with the items of its `name` (empty until one arrives), `summary` and `offline` registers.
+- **Places** form a tree whose root is the start of the list; each hangs from the place `p` names, on side `s`. The tree is read in order: for each place, the places on its left, then the place, then those on its right; the places on one side of one place in order of their ids. A place that hangs from one the device does not have, or from itself through others, is not in the tree until that changes.
+- **Songs** are the `<P>/e/<id>` items, each at the place its `n` names, in the tree's order; songs at one place in order of their ids. A song at a place not in the tree is not shown.
+- An item that cannot be read (a place without `s`, a song whose `song` has no `id`) is kept as its register's item and shows nothing. So are keys of kinds this version does not know, for a later one.
+
+### Editing
+
+A device turns a local edit into changes by comparing the playlist it has with the one shown. A song that stays keeps its key: the k-th song with a video id in the old list is the k-th with that id in the new. Of those, the longest run still in the same order stays where it is and the others move; the rest are added or removed.
+
+- **Adding** a song after the song at place `A` (at the start, `A` is the root): when nothing hangs on `A`'s right, the new place hangs on its right; otherwise it hangs on the left of the place that comes right after `A` in the tree's order. Songs added in a row hang one from the next, so the songs two devices add at one point stay together.
+- **Removing** writes `null` for the song. Its place stays.
+- **Moving** is a new place, chosen as for adding, and the song's item rewritten to name it, in one change.
+- **Deleting** the playlist writes `null` for `<P>/created` and nothing else; writing it again brings the playlist back.
+
+### Converting `playlists`
+
+Once it has pulled both collections to the end, a device converts each playlist in `playlists` that has no key in `own_playlists` yet; an edit of one converts it first. It writes, as one edit with every object `"converted": true`:
+
+- `<P>/created` with `created_ms` = (`created` + 978,307,200) × 1000, rounded (`created` counts seconds from 2001-01-01), or 0 without one; `<P>/name`; and `<P>/summary` when the playlist has one.
+- For each song with an `id`, in order, the k-th with its video id counting from 0: `<id>` = the first 8 bytes of `SHA-256(ctx("koda-cloud/v1/playlist-convert") || <P> || 0x00 || video id || 0x00 || u32(k))` in hex (`ctx` and `u32` as data.md writes them); a place `<P>/n/<id>` hanging on the right of the previous song's place (the first on the right of the root), and the song `<P>/e/<id>` at it.
+
+The ids are derived, so devices that convert the same playlist write the same items, and each song is in it once. A device that has converted writes nothing more to `playlists`. A playlist changed there afterwards, by a device from before `own_playlists`, is not converted again.
+
+### Snapshots of `own_playlists`
+
+As for every collection (Snapshots, below), with `"converted": true` on an item whose newest change was converted. Removed songs and deleted playlists stay in it, so a late change cannot bring them back.
 
 ## `history`
 

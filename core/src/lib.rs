@@ -25,6 +25,9 @@
 //! - [`pairing`]: the derivations, tags and sealing of the pairing exchange,
 //!   and the exchange itself as one object per device and attempt
 //!   (pairing.md).
+//! - [`playlists`]: the listener's own playlists, merged field by field and
+//!   song by song, and the conversion of the whole-playlist registers before
+//!   them (collections.md, "`own_playlists`").
 //!
 //! Every value is checked against `spec/vectors/v1/` in this crate's tests.
 
@@ -37,6 +40,7 @@ pub mod label;
 pub mod live;
 pub mod pairing;
 pub mod pb;
+pub mod playlists;
 mod primitives;
 pub mod recovery;
 pub mod sig;

@@ -44,7 +44,7 @@ Koda runs its own server at **`https://koda-cloud.ivorisnoob.lol`**. The Koda ap
 | Snapshots, restore points and compaction | Built, with a written spec |
 | Recovery with the 24 words, replacing them, account deletion | Built, with a written spec and test vectors |
 | Friends, rooms, the live connection, admin API | Later |
-| `core/`, the shared client library the apps will use | Started: signatures, strict decoding, verifying and writing the chain, the op and snapshot format, pairing as a state machine for each device, and recovery keys, checked against every test vector. Next steps: [docs/roadmap.md](docs/roadmap.md) |
+| `core/`, the shared client library the apps will use | Started: signatures, strict decoding, verifying and writing the chain, the op and snapshot format, pairing as a state machine for each device, and recovery keys, checked against every test vector, and the merge of own playlists. Next steps: [docs/roadmap.md](docs/roadmap.md) |
 | `client/`, what the apps link: account state, the API's bodies, pairing and sync behind a C ABI | Built, and run end to end against the server in CI |
 | Koda apps connecting to it | Koda for Android, iPhone and Mac, for testing: library sync and playing across devices |
 

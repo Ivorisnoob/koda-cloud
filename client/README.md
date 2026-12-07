@@ -52,6 +52,26 @@ cargo run --example e2e -- http://localhost:8090     # against a local server, e
 
 Pairing outputs are `post` (`seq`, `body`: post it to the mailbox), `digits` (show them), `append` (`body` for `POST /v1/chain`, then `pair.appended`), `fetch_chain` (`account_id`: `pair.account`, sign in, fetch the chain and then the key updates, `pair.chain_fetched`; the key updates let N join an account whose epoch or AIK moved during the pairing), `install` (the joining account now holds the secrets: keep its files, then `pair.installed`) and `done`.
 
+## Playlists
+
+`own_playlists` (collections.md) is merged here, once for every app. The app keeps a `playlists` handle beside its account, gives it every change it pulls of `own_playlists` and `playlists`, and asks it for the ops of its own edits, which it writes to the account itself.
+
+| Method | Params | Answer |
+|---|---|---|
+| `playlists.open`, `playlists.save`, `playlists.close` | `state` (what `playlists.save` gave, or none) / `playlists` | `playlists` (a handle) / `state`, to keep beside the account's state (nothing secret) / - |
+| `playlists.apply` | `playlists`, `changes` (as `account.pull` answers them; other collections are skipped) | `changed`: the ids of the playlists that changed |
+| `playlists.apply_snapshot`, `playlists.snapshot` | `playlists`, `collection` (`own_playlists` or `playlists`), `body` / `playlists`, `collection` | `changed` / `body` for `account.snapshot` |
+| `playlists.list`, `playlists.get` | `playlists` / `playlists`, `id` | `playlists` / `playlist` or null; each `id` (uppercase UUID), `created_ms`, `name`, `summary`, `offline`, `songs` (as `likes` writes songs) |
+| `playlists.edit` | `playlists`, `account`, `id` (the playlist's UUID), `playlist` (`created_ms`, `name`, `summary`, `offline`, `songs`, as the device now has it) or null when deleted, `now_ms` | `ops` written to the account, `changed`. A playlist still only in `playlists` is converted first |
+| `playlists.convert` | `playlists`, `account`, `now_ms` | `converted` (ids) and `ops`: every playlist still only in `playlists` |
+
+How an app uses it:
+
+1. Only with a server whose `/v1/status` lists `own_playlists`; with another, it keeps syncing `playlists` as before.
+2. The first time, it applies what it already holds of `playlists` (each item as a change with its clock); from then on, every pulled change of both collections.
+3. When a pull has reached the end, `playlists.convert`; then `playlists.edit` for each playlist changed on this device since it last synced, with the playlist as it now is. It shows what `changed` names, read with `playlists.get`, and saves the state with the account's.
+4. It writes snapshots of both collections from `playlists.snapshot` and gives restored ones to `playlists.apply_snapshot`.
+
 ## Live
 
 The live connection (spec/v1/live.md) is a WebSocket to `/v1/live` (`wss://` for an `https` origin) that the app opens and keeps; this crate makes every frame it sends and reads every frame it receives. Frames travel as base64 like every other body, and go on the socket as binary messages.

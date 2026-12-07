@@ -10,7 +10,7 @@ Messages are in `proto/koda/cloud/v1/sync.proto`. Every endpoint here needs a se
 
 A feed is identified by `(device_id, collection)` within an account. Its ops are numbered `seq = 1, 2, 3, ...` by the device that writes it, without gaps; the feed's **head** is the highest `seq` stored (0 when empty). Only the device itself writes its feeds.
 
-`collection` is one of `history`, `likes`, `playlists`, `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `settings`, `inbox` (security.md section 3). A server lists the ones it accepts in `GET /v1/status` (`collections`), so an app writes a collection added after v1's first ten only to a server that lists it: a push naming one the server does not know is refused whole. Any other name is `malformed`. A new collection is a protocol change.
+`collection` is one of `history`, `likes`, `playlists`, `subscriptions`, `blocklist`, `taste`, `video_progress`, `search_history`, `profile`, `settings`, `inbox`, `own_playlists` (security.md section 3). A server lists the ones it accepts in `GET /v1/status` (`collections`), so an app writes a collection added after v1's first ten only to a server that lists it: a push naming one the server does not know is refused whole. Any other name is `malformed`. A new collection is a protocol change.
 
 Every stored op also gets the account's next **position**, an account-wide counter starting at 1. Positions order pulls; they are never reused.
 
