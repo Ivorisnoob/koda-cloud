@@ -89,6 +89,23 @@ The ids are derived, so devices that convert the same playlist write the same it
 
 As for every collection (Snapshots, below), with `"converted": true` on an item whose newest change was converted. Removed songs and deleted playlists stay in it, so a late change cannot bring them back.
 
+## `keep_offline`
+
+"Keep offline everywhere" for saved albums and saved YouTube playlists: every device downloads what is here for itself. The listener's own playlists carry their own flag (`<P>/offline` in [`own_playlists`](#own_playlists)). Each key is a last-writer-wins register, as in `likes`.
+
+| Key | Item |
+|---|---|
+| `album:<browse id>` | `offline`: `true` |
+| `playlist:<playlist id>` | `offline`: `true` |
+
+Keys are `likes`' keys for the same album or playlist (a playlist's id without the `VL` prefix). `v` is `null` once it is no longer kept offline.
+
+- **Only what is saved.** A key counts only while `likes` holds the same key. Marking an album or playlist that is not saved saves it too. A device that removes one from `likes` removes its key here as well, and a device that finds a key here whose item `likes` does not hold, after a pull that brought it up to date, removes it, so an unsave on one device and a mark on another end unmarked.
+- **Every device downloads** the songs of each key it holds: an album's tracks, and a playlist's songs as YouTube lists them now, read again when the app starts and at least once a day while it runs, so songs added later are downloaded and songs taken out may be dropped. A device may wait, for Wi-Fi or for space or by its own settings, and shows what it waits for; it never removes a key because it cannot download.
+- **When a key is removed**, each device may delete what it downloaded for it, but keeps a song it holds for another reason: another album or playlist kept offline, an own playlist kept offline, or a download made by hand.
+- Downloads are each device's own: no media goes through the server.
+- A key or item the device cannot read is left alone ([Encoding](#encoding)).
+
 ## `history`
 
 Every play of a song, as protocol.md section 4 says: a **grow-only map keyed by play id**, where a play's `heard_ms` merges as the maximum, and clearing is a tombstone over a range of time. Not a last-writer-wins register: a play once added is never removed by an older or newer add, only hidden by a clear.

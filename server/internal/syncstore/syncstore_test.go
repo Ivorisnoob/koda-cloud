@@ -24,7 +24,7 @@ func TestCursor(t *testing.T) {
 }
 
 func TestCollections(t *testing.T) {
-	if len(Collections) != 12 {
+	if len(Collections) != 13 {
 		t.Fatalf("%d collections", len(Collections))
 	}
 	for _, c := range Collections {

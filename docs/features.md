@@ -56,7 +56,7 @@ Where Koda Cloud does more than Apple Music or Spotify: it works the same way on
 - **Send to device.** Share a song, album, playlist, video or link straight to one of your devices; it opens there, or plays if you choose.
 - **Automatic handoff** (off by default). When headphones connect to the phone while the computer is playing, the phone offers to take over - or takes over, if you said so.
 - **Videos continue** on any device from where you stopped, with the same quality choice and captions.
-- **Downloads on every device.** Mark a playlist "keep offline everywhere" and each device downloads it for itself. Media never goes through the server.
+- **Downloads on every device.** Mark a playlist or a saved album "keep offline everywhere" and each device downloads it for itself, songs added later included. Media never goes through the server.
 - **Last.fm counts once.** Each play carries an id, so a play heard on one device and seen by another is never scrobbled twice.
 
 ---
