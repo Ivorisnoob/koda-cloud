@@ -2,11 +2,11 @@
 
 Where the work stands and what comes next, in order. [features.md](features.md) says what each phase does for a person; this file tracks the engineering. It is updated with every step.
 
-## Where it stands (7 December 2026)
+## Where it stands (8 December 2026)
 
 Koda Cloud is in use. Koda for iPhone and Mac and Koda for Android link `client/` (iKoda `Koda/Cloud`, `CloudFFI/`, and its `docs/cloud.md` for the app side; Koda through JNI): you create an account on one device, add another by scanning a QR code and comparing six digits, the libraries merge and stay merged, and each device shows what the others are playing, controls them and can take playback over. The owner runs a public server at a permanent https address, on PostgreSQL, and both apps fill it in as their server, still editable. As of 5 December the owner and three beta testers use it through the apps, and it works. CI runs the whole flow against a real server on every push. Nothing is released.
 
-The next step is the 7 December batch: send to device, playlists that merge, keep offline everywhere and the rest; see "Next" below. Friends come after it.
+The 7 December batch is under way: its protocol half is done and on the public server, Koda for Android has all of it waiting for the owner's test on devices, and Koda for iPhone and Mac has all of it built (8 December, iKoda pull request #21; KodaCore's tests pass and both apps build), not yet tried; see "Next" below. Friends come after it.
 
 ## Done
 
@@ -73,16 +73,19 @@ The next step is the 7 December batch: send to device, playlists that merge, kee
 
 **In the apps** (2 to 4 December 2026, merged into each app's `beta`): Koda for iPhone and Mac has removing and renaming devices, key updates with `stale_epoch` handling, `history` with clears, snapshots, device names, recovery from the words, replacing them and deleting the account. Koda for Android binds the client through JNI and has all of that, alongside `likes` and `playlists` written in the same shapes as Koda for iPhone and Mac, and pairing by typed code and by QR code, shown and scanned. Both fill in Koda's own server by default and take any other address (Koda pull request #403, iKoda #17, 4 December 2026). The owner and three beta testers use them against the public server.
 
+**Koda for Android's half of the 7 December batch** (7 and 8 December 2026, Koda pull request #407 into `beta`, not merged; built and compiled, not yet tried on devices): old devices, send to device and the `inbox`, commands held while the connection is down, `handoff_play`, the profile's name, and playlists through the client's `playlists.*`. Then (8 December, in the same pull request) saved albums and YouTube playlists in `likes`, which Koda for Android had kept unshown until then, and Keep offline: the `offline` register and `keep_offline`, with each device downloading for itself. The app-side details are in Koda's `cloud/README.md`.
+
 ## Next, in order
 
 1. **The 7 December batch** (the owner's choice, 7 December 2026): what is left of playing across devices, and the library features below, each through the spec, `core/` and `client/` and the server where it needs it, then Koda for Android and Koda for iPhone and Mac. Playing across devices itself is in both apps' `beta` (iKoda pull request #16, Koda pull requests #401 and #402, 4 December 2026), tried by the owner on devices.
+   Koda for Android has every item below (Koda pull request #407, above); what each line says is left is Koda for iPhone and Mac's, built in iKoda pull request #21.
    - **Old devices.** The server half is done (below). The apps show when each device last signed in and offer to remove one not seen for 90 days.
    - **Send to device.** `play_item` and `open_item` for songs, albums, playlists and artists, from each app's share and item menus; the `inbox` collection for a device that is not connected, carried out when it next syncs (protocol.md section 5).
    - **Commands while the connection is down.** Kept for up to 10 seconds and sent once it is back; otherwise the controls go back and say the device could not be reached. Never shown as done before the other device says so (Known gaps).
    - **Play Here keeps the play.** The handoff carries the current play's start and heard time, so history keeps one play and Last.fm (a Koda Pro feature) scrobbles it once.
-   - **Keep offline everywhere.** Own playlists, saved albums and saved playlists, marked once and downloaded by every device, songs added later included. The protocol half is done (above): the `offline` register in `own_playlists`, and `keep_offline` for saved albums and playlists. Left: each app's "Keep offline everywhere" switch and the downloads behind it.
+   - **Keep offline everywhere.** Own playlists, saved albums and saved playlists, marked once and downloaded by every device, songs added later included. The protocol half is done (above): the `offline` register in `own_playlists`, and `keep_offline` for saved albums and playlists. Left: Koda for iPhone and Mac's switch and the downloads behind it.
    - **The profile's name** in the `profile` collection. No picture and no blob storage yet (the owner's decision).
-   - **Playlists that merge.** The protocol half is done (below): `own_playlists`, merged in `core/`. Left: each app moves its playlists onto the client's `playlists.*`, converts once and writes only the new form; the owner and the beta testers update both apps together.
+   - **Playlists that merge.** The protocol half is done (below): `own_playlists`, merged in `core/`. Left: Koda for iPhone and Mac moves its playlists onto the client's `playlists.*`, converts once and writes only the new form; the owner and the beta testers update both apps together.
    Video stays out (the owner's decision, 7 December 2026): no video in presence and no `video_progress` until it is picked up again.
 2. **Phase 3, friends** (next after the batch, the owner's choice): invites, MLS groups, rooms, shared playlists.
 3. **The rest of the first test pass on the public server.** The beta covers pairing, sync and playing across devices. Not yet reported tried on it: recovering a device with the words, restoring a new device from snapshots, removing a device, and pairing Android and iPhone in both directions.
@@ -117,7 +120,7 @@ Things noticed and not yet fixed, so they are not lost:
 - `sync_hint` follows every accepted push, including one of retries only, because the push does not report whether it stored anything new. `Hello.sync_cursor` is unused.
 - Live connections are not in the metrics yet.
 - A self message refused because the receiver's chain is behind is dropped, not kept for after the chain is fetched; a presence repeats, but a command sent at that moment is lost.
-- A command given while an app's live connection is down or reconnecting is not sent and not kept. Koda for iPhone and Mac still shows it as done (the new volume, play or pause) until the other device's next presence, up to 30 seconds later; Koda for Android shows nothing. Koda for iPhone also closes the connection whenever it leaves the active scene phase while not playing, including for Control Center, which empties its device list until it reconnects.
+- A command given while an app's live connection is down or reconnecting is not sent and not kept. Koda for iPhone and Mac still shows it as done (the new volume, play or pause) until the other device's next presence, up to 30 seconds later. Koda for Android holds it for 10 seconds and shows it pending (Koda pull request #407, not merged yet). Koda for iPhone also closes the connection whenever it leaves the active scene phase while not playing, including for Control Center, which empties its device list until it reconnects.
 - The console reads plans and the registration mode from its own configuration, not the server's; when they differ it shows and sets limits the apps do not see. It does not measure a SQLite database's size, and its activity counts only the ops still stored (compaction removes older ones).
 - Each collection's merge rules but `own_playlists`' exist only in collections.md and in the apps; `core/` has no shared implementation of them yet.
 - With a long `janitor_interval`, an unfinished snapshot past its hour keeps counting against its account's sync storage until the account next acknowledges or the janitor runs, so a push in that window can be refused `sync_bytes` that a fresh compaction would allow. Pushes do not compact first.
