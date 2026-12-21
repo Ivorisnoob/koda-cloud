@@ -111,12 +111,12 @@ func TestPublicURLAlias(t *testing.T) {
 // Without aliases, the Host header changes nothing.
 func TestNoAliasIgnoresHost(t *testing.T) {
 	e := newEnv(t)
+	first := chaintest.NewDevice("noalias/first")
 	var ch cloudv1.ChallengeResponse
-	want(t, e.callHost("alias.example.net", "/v1/auth/challenge", &cloudv1.ChallengeRequest{DeviceId: make([]byte, 16)}, &ch), 200, "")
+	want(t, e.callHost("alias.example.net", "/v1/auth/challenge", &cloudv1.ChallengeRequest{DeviceId: first.ID.Bytes()}, &ch), 200, "")
 	if want := auth.ServerID(origin); !bytes.Equal(ch.ServerId, want[:]) {
 		t.Fatal("server id is not public_url's")
 	}
-	first := chaintest.NewDevice("noalias/first")
 	acct, g := chaintest.NewAccount("noalias", first)
 	want(t, e.call("POST", "/v1/accounts", "", createReqFor(aliasOrigin, acct, g), nil), 400, apierr.BadSignature)
 }
