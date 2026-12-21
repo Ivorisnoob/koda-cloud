@@ -5,7 +5,7 @@
 #   docker run -v koda-data:/data -p 8080:8080 \
 #     -e KODA_CLOUD_PUBLIC_URL=https://cloud.example.org \
 #     -e KODA_CLOUD_TRUSTED_PROXIES=172.16.0.0/12 koda-cloud
-FROM golang:1.27.4 AS build
+FROM golang:1.27.5 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
