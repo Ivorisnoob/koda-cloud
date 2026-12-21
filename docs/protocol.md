@@ -43,7 +43,7 @@ All endpoints except health, challenge, account creation, recovery and pairing r
 ### Authentication
 | Method and path | Purpose |
 |---|---|
-| `POST /v1/auth/challenge` | `{device_id}` returns a 32-byte nonce, valid 60 s, single use, and the server's identity `server_id`. Any well-formed id gets one; the server keeps no state until it is used. |
+| `POST /v1/auth/challenge` | `{device_id}` returns a 32-byte nonce, valid 60 s, single use, and the server's identity `server_id` (that of the alias the request was sent to, when the server lists `public_url_aliases`). Any well-formed id gets one; the server keeps no state until it is used. |
 | `POST /v1/auth/session` | `{device_id, nonce, signature}` returns a session token (1 h). The DSK signs `server_id \|\| account_id \|\| device_id \|\| nonce` ([spec/v1/auth.md](../spec/v1/auth.md)). |
 | `POST /v1/auth/logout` | Revokes the current session |
 

@@ -17,6 +17,7 @@ The 7 December batch is under way: its protocol half is done and on the public s
 - Pairing mailboxes and the exchange the devices run through them (pairing.md), after two outside reviews.
 - The sync log: push, pull, acknowledge; snapshots in parts, restore points, compaction; sync storage limits (sync.md).
 - Recovery with the 24 words, replacing them, deleting the account (recovery.md).
+- `public_url_aliases` (22 December 2026): a server reachable at several addresses accepts signatures for any of them, and a challenge carries the identity of the address it was sent to (auth.md). It exists because both apps' 20 December release fills in the server's second address, and every sign-up through that address was refused `bad_signature`.
 
 **Protocol written down with test vectors** (`spec/vectors/v1/`): chain links, session and recovery signatures, the pairing exchange, and the op and snapshot format (data.md). Vectors the server must not make (they need encryption) come from `spec/gen`.
 
@@ -125,6 +126,7 @@ Things noticed and not yet fixed, so they are not lost:
 - Each collection's merge rules but `own_playlists`' exist only in collections.md and in the apps; `core/` has no shared implementation of them yet.
 - With a long `janitor_interval`, an unfinished snapshot past its hour keeps counting against its account's sync storage until the account next acknowledges or the janitor runs, so a push in that window can be refused `sync_bytes` that a fresh compaction would allow. Pushes do not compact first.
 - Any request but `/ping` counts as traffic for the janitor, `/v1/status` included, so a monitor polling `/v1/status` keeps the janitor running (that endpoint wakes the database itself anyway). Monitors should call `/ping`.
+- Both apps fill in the public server's second address as the default since their 20 December release; the server accepts it only through `public_url_aliases`. The apps' default goes back to the main address in their next release.
 - `server/Dockerfile` does not stamp the version, so a container's `/v1/status` reports `commit: "unknown"`.
 - `client/examples/e2e.rs` speaks plain HTTP only; against an https server it needs a local relay in front.
 - Step 2's collections need the owner's decisions: subscriptions and the blocklist exist only in Koda for Android (Koda for iPhone and Mac's "Not interested" is a different thing), which settings sync and what `taste` holds. `video_progress` and `search_history` have the same shape in both apps.

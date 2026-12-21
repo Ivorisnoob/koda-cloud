@@ -39,8 +39,10 @@ func (a *api) granted(next http.Handler) http.Handler {
 	})
 }
 
-func challengeResponse(a *api, nonce []byte, expiresMs int64) *cloudv1.ChallengeResponse {
-	sid := a.Auth.ServerID()
+// challengeResponse carries the server identity for the address the
+// request was sent to (auth.Authenticator.ServerIDFor).
+func challengeResponse(a *api, r *http.Request, nonce []byte, expiresMs int64) *cloudv1.ChallengeResponse {
+	sid := a.Auth.ServerIDFor(r.Host)
 	return &cloudv1.ChallengeResponse{Nonce: nonce, ExpiresMs: expiresMs, ServerId: sid[:]}
 }
 
@@ -54,7 +56,7 @@ func (a *api) recoveryChallenge(r *http.Request, body []byte) (proto.Message, in
 	if err != nil {
 		return nil, 0, err
 	}
-	return challengeResponse(a, nonce, expires.UnixMilli()), http.StatusOK, nil
+	return challengeResponse(a, r, nonce, expires.UnixMilli()), http.StatusOK, nil
 }
 
 // POST /v1/recovery/bundle
@@ -125,7 +127,7 @@ func (a *api) replaceRecovery(r *http.Request, body []byte) (proto.Message, int,
 // POST /v1/account/delete-challenge
 func (a *api) deleteChallenge(r *http.Request, _ []byte) (proto.Message, int, error) {
 	nonce, expires := a.Auth.DeleteChallenge(sessionOf(r.Context()))
-	return challengeResponse(a, nonce, expires.UnixMilli()), http.StatusOK, nil
+	return challengeResponse(a, r, nonce, expires.UnixMilli()), http.StatusOK, nil
 }
 
 // DELETE /v1/account

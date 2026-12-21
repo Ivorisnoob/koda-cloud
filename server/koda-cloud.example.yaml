@@ -3,6 +3,7 @@
 
 listen: "127.0.0.1:8080"              # behind a TLS proxy on another host: ":8080" plus trusted_proxies
 public_url: "http://localhost:8080"   # https://... in production; clients sign against it
+public_url_aliases: []                # other addresses of this same server clients may sign against
 database_url: ""                      # empty: SQLite in data_dir
 data_dir: "./data"
 blob_dir: ""

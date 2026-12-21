@@ -166,7 +166,7 @@ func serve(cfg *config.Config) error {
 	if err != nil {
 		return fmt.Errorf("secret: %w", err)
 	}
-	authn := auth.New(db, key, cfg.Origin, nil)
+	authn := auth.New(db, key, cfg.Origin, nil, cfg.Aliases...)
 	lim, err := limits.NewSet(cfg.RateLimits)
 	if err != nil {
 		return err

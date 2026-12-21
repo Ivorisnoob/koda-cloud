@@ -110,6 +110,10 @@ func TestRejects(t *testing.T) {
 		"plaintext everywhere": "listen: \":8080\"\n",
 		"tls proxy unnamed":    "listen: \":8080\"\npublic_url: \"https://example.org\"\n",
 		"zone in public url":   "public_url: \"http://[fe80::1%25eth0]:8080\"\n",
+		"http alias":           "public_url_aliases: [\"http://cloud.example.org\"]\n",
+		"alias is public url":  "public_url_aliases: [\"http://localhost:8080\"]\n",
+		"alias twice":          "public_url_aliases: [\"https://a.example\", \"https://A.example:443\"]\n",
+		"too many aliases":     "public_url_aliases: [\"https://a.example\", \"https://b.example\", \"https://c.example\", \"https://d.example\", \"https://e.example\"]\n",
 	}
 	for name, body := range cases {
 		if _, err := Load(write(t, body), nil); err == nil {
@@ -124,6 +128,7 @@ func TestEnv(t *testing.T) {
 		"KODA_CLOUD_LISTEN=:7000",
 		"KODA_CLOUD_PUBLIC_URL=https://k.example.net:8443",
 		"KODA_CLOUD_TRUSTED_PROXIES=10.0.0.1, 10.0.0.2",
+		"KODA_CLOUD_PUBLIC_URL_ALIASES=https://Other.example.net/, https://third.example",
 		"KODA_CLOUD_MAINTENANCE=true",
 		"KODA_CLOUD_PLANS_FREE_DEVICES=5",
 		"KODA_CLOUD_PLANS_PRO_SERVER_SMART_FEATURES=false",
@@ -137,6 +142,9 @@ func TestEnv(t *testing.T) {
 	}
 	if c.Listen != ":7000" || c.Origin != "https://k.example.net:8443" || !c.Maintenance || len(c.Proxies) != 2 {
 		t.Fatalf("%+v", c)
+	}
+	if strings.Join(c.Aliases, " ") != "https://other.example.net https://third.example" {
+		t.Fatalf("aliases %v", c.Aliases)
 	}
 	if c.Plans.ByName["free"].Devices != 5 || c.Plans.ByName["pro"].ServerSmartFeatures {
 		t.Fatalf("plans %+v", c.Plans.ByName)

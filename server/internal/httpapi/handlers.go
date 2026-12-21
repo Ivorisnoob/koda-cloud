@@ -86,8 +86,10 @@ func (a *api) createAccount(r *http.Request, body []byte) (proto.Message, int, e
 	// The AIK binds this server and the recovery credentials to the
 	// genesis, so a genesis seen elsewhere cannot be registered here with
 	// someone else's recovery data.
-	msg := auth.RegistrationMessage(a.Auth.ServerID(), g.Hash, req.GetRecoveryPublicKey(), req.GetWrappedRecoveryBundle())
-	if !sig.Verify(g.AIK, sig.ContextRegistration, msg, req.GetRegistrationSignature()) {
+	msg := func(sid [32]byte) []byte {
+		return auth.RegistrationMessage(sid, g.Hash, req.GetRecoveryPublicKey(), req.GetWrappedRecoveryBundle())
+	}
+	if !a.Auth.VerifyAny(g.AIK, sig.ContextRegistration, msg, req.GetRegistrationSignature()) {
 		return nil, 0, apierr.New(apierr.BadSignature, "registration")
 	}
 	err = a.DB.CreateAccount(r.Context(), store.NewAccount{
@@ -328,8 +330,7 @@ func (a *api) challenge(r *http.Request, body []byte) (proto.Message, int, error
 		return nil, 0, apierr.New(apierr.Malformed, "device id")
 	}
 	nonce, expires := a.Auth.Challenge(auth.PurposeSession, id)
-	sid := a.Auth.ServerID()
-	return &cloudv1.ChallengeResponse{Nonce: nonce, ExpiresMs: expires.UnixMilli(), ServerId: sid[:]}, http.StatusOK, nil
+	return challengeResponse(a, r, nonce, expires.UnixMilli()), http.StatusOK, nil
 }
 
 // POST /v1/auth/session

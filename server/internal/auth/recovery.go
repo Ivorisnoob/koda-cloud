@@ -97,16 +97,16 @@ func (a *Authenticator) OpenRecovery(ctx context.Context, recoveryPublic, nonce,
 	if !ok {
 		return Recovery{}, badSig("ticket")
 	}
-	msg := RecoveryMessage(a.serverID, recoveryPublic, nonce)
+	msg := func(sid [32]byte) []byte { return RecoveryMessage(sid, recoveryPublic, nonce) }
 	accountID, err := a.db.AccountByRecoveryKey(ctx, recoveryPublic)
 	if errors.Is(err, store.ErrNotFound) {
-		sig.Verify(a.dummy, sig.ContextRecoverySession, msg, signature)
+		a.VerifyAny(a.dummy, sig.ContextRecoverySession, msg, signature)
 		return Recovery{}, badSig("unknown recovery key")
 	}
 	if err != nil {
 		return Recovery{}, err
 	}
-	if !sig.Verify(recoveryPublic, sig.ContextRecoverySession, msg, signature) {
+	if !a.VerifyAny(recoveryPublic, sig.ContextRecoverySession, msg, signature) {
 		return Recovery{}, badSig("signature")
 	}
 	token, hash := NewToken()
@@ -157,10 +157,10 @@ func (a *Authenticator) ReplaceRecovery(ctx context.Context, s Session, oldPubli
 	if err := sig.CheckPublicKey(newPublic); err != nil {
 		return apierr.New(apierr.Malformed, "recovery key")
 	}
-	msg := ReplaceMessage(a.serverID, s.AccountID, oldPublic, newPublic, bundle)
+	msg := func(sid [32]byte) []byte { return ReplaceMessage(sid, s.AccountID, oldPublic, newPublic, bundle) }
 	err := a.db.ReplaceRecovery(ctx, s.AccountID, s.DeviceID, s.TokenHash, a.now().UnixMilli(), oldPublic, newPublic, bundle,
 		func(aik []byte) error {
-			if !sig.Verify(aik, sig.ContextRecoveryReplace, msg, signature) {
+			if !a.VerifyAny(aik, sig.ContextRecoveryReplace, msg, signature) {
 				return badSig("replace")
 			}
 			return nil
@@ -197,7 +197,8 @@ func (a *Authenticator) DeleteAccount(ctx context.Context, s Session, nonce, sig
 	if err != nil {
 		return err
 	}
-	if !sig.Verify(dev.DSK, sig.ContextAccountDelete, DeleteMessage(a.serverID, s.AccountID, s.DeviceID, nonce), signature) {
+	msg := func(sid [32]byte) []byte { return DeleteMessage(sid, s.AccountID, s.DeviceID, nonce) }
+	if !a.VerifyAny(dev.DSK, sig.ContextAccountDelete, msg, signature) {
 		return badSig("signature")
 	}
 	err = a.db.DeleteAccount(ctx, s.AccountID, s.DeviceID, s.TokenHash, a.now().UnixMilli(), a.spend(nonce, acceptUntil))

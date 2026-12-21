@@ -128,27 +128,73 @@ func ParseToken(tok string) ([]byte, bool) {
 
 // Authenticator issues challenges and sessions.
 type Authenticator struct {
-	db       *store.DB
-	key      []byte
-	serverID [32]byte
-	now      func() time.Time
+	db  *store.DB
+	key []byte
+	// serverIDs holds the identity of public_url first, then one for
+	// each alias; hosts maps an alias's host[:port] to its index.
+	serverIDs [][32]byte
+	hosts     map[string]int
+	now       func() time.Time
 	// dummy is verified against when a device is unknown, so an unknown
 	// device costs the same as a known one.
 	dummy ed25519.PublicKey
 }
 
 // New returns an Authenticator. key is the ticket MAC key (store.Secret).
-func New(db *store.DB, key []byte, origin string, now func() time.Time) *Authenticator {
+// origin is the canonical origin of public_url; aliases are the canonical
+// origins of public_url_aliases, other addresses of this same server that
+// devices may have been configured with.
+func New(db *store.DB, key []byte, origin string, now func() time.Time, aliases ...string) *Authenticator {
 	if now == nil {
 		now = time.Now
 	}
 	seed := sha256.Sum256([]byte("koda-cloud/v1 unknown-device dummy key"))
 	dummy := ed25519.NewKeyFromSeed(seed[:]).Public().(ed25519.PublicKey)
-	return &Authenticator{db: db, key: key, serverID: ServerID(origin), now: now, dummy: dummy}
+	a := &Authenticator{db: db, key: key, serverIDs: [][32]byte{ServerID(origin)}, hosts: map[string]int{}, now: now, dummy: dummy}
+	for _, o := range aliases {
+		a.hosts[hostOf(o)] = len(a.serverIDs)
+		a.serverIDs = append(a.serverIDs, ServerID(o))
+	}
+	return a
 }
 
-// ServerID returns the server identity.
-func (a *Authenticator) ServerID() [32]byte { return a.serverID }
+// hostOf is the host[:port] of a canonical origin.
+func hostOf(origin string) string {
+	_, h, _ := strings.Cut(origin, "://")
+	return h
+}
+
+// ServerID returns the server identity: that of public_url.
+func (a *Authenticator) ServerID() [32]byte { return a.serverIDs[0] }
+
+// ServerIDs returns every identity this server accepts signatures for:
+// public_url's first, then the aliases'.
+func (a *Authenticator) ServerIDs() [][32]byte { return a.serverIDs }
+
+// ServerIDFor returns the identity a challenge carries for a request to
+// host (the Host header): an alias's when host is that alias, and
+// public_url's otherwise. The header only picks among this server's own
+// identities, so a forged one can only make a client refuse the challenge.
+func (a *Authenticator) ServerIDFor(host string) [32]byte {
+	h := strings.TrimSuffix(strings.ToLower(host), ":443")
+	if i, ok := a.hosts[h]; ok {
+		return a.serverIDs[i]
+	}
+	return a.serverIDs[0]
+}
+
+// VerifyAny reports whether signature is pub's over msg(id) for any of
+// this server's identities. Every identity is tried, so the cost does not
+// depend on which one matched.
+func (a *Authenticator) VerifyAny(pub []byte, context string, msg func(serverID [32]byte) []byte, signature []byte) bool {
+	ok := false
+	for _, id := range a.serverIDs {
+		if sig.Verify(pub, context, msg(id), signature) {
+			ok = true
+		}
+	}
+	return ok
+}
 
 func (a *Authenticator) ticketMAC(purpose byte, deviceID ids.ID, head []byte) []byte {
 	m := hmac.New(sha256.New, a.key)
@@ -212,14 +258,14 @@ func (a *Authenticator) CreateSession(ctx context.Context, deviceIDBytes, nonce,
 	}
 	dev, err := a.db.Device(ctx, deviceID)
 	if errors.Is(err, store.ErrNotFound) {
-		sig.Verify(a.dummy, sig.ContextAuthSession, SessionMessage(a.serverID, ids.ID{}, deviceID, nonce), signature)
+		a.VerifyAny(a.dummy, sig.ContextAuthSession, func(sid [32]byte) []byte { return SessionMessage(sid, ids.ID{}, deviceID, nonce) }, signature)
 		return "", time.Time{}, badSig("unknown device")
 	}
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	msg := SessionMessage(a.serverID, dev.AccountID, deviceID, nonce)
-	if !sig.Verify(dev.DSK, sig.ContextAuthSession, msg, signature) {
+	msg := func(sid [32]byte) []byte { return SessionMessage(sid, dev.AccountID, deviceID, nonce) }
+	if !a.VerifyAny(dev.DSK, sig.ContextAuthSession, msg, signature) {
 		return "", time.Time{}, badSig("signature")
 	}
 	if dev.Removed {

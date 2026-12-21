@@ -85,6 +85,9 @@ listen: "127.0.0.1:8080"                  # the default. Plain HTTP on any other
 public_url: "https://cloud.example.org"   # what QR codes and invite links contain; also the server's
                                           # identity in authentication, so it must be the URL clients use.
                                           # https, except http://localhost for development
+public_url_aliases: []                    # other addresses of this same server that devices may be
+                                          # configured with (at most 4); signatures for any of them are
+                                          # accepted (spec/v1/auth.md)
 database_url: ""                          # empty: SQLite at data_dir/koda-cloud.db
 data_dir: "./data"
 blob_dir: ""                              # empty: blobs in the database
@@ -131,7 +134,7 @@ plans:
 
 ### Running it
 
-The binary needs nothing beside its configuration and `data_dir`. Either run it directly (`go build -o bin/koda-cloud ./cmd/koda-cloud`, then `bin/koda-cloud --config koda-cloud.yaml`) or as the container `server/Dockerfile` builds, whose data lives in the `/data` volume. Either way it sits behind a TLS proxy that serves `public_url` and forwards to it (`trusted_proxies` names the proxy), or terminates TLS itself with `tls`. The public URL is part of every account's identity on the server (auth.md), so it must not change once devices have signed in.
+The binary needs nothing beside its configuration and `data_dir`. Either run it directly (`go build -o bin/koda-cloud ./cmd/koda-cloud`, then `bin/koda-cloud --config koda-cloud.yaml`) or as the container `server/Dockerfile` builds, whose data lives in the `/data` volume. Either way it sits behind a TLS proxy that serves `public_url` and forwards to it (`trusted_proxies` names the proxy), or terminates TLS itself with `tls`. The public URL is part of every account's identity on the server (auth.md), so it must not change once devices have signed in. If devices were set up with another address of the same server, list it in `public_url_aliases` rather than changing `public_url`.
 
 An account whose plan the configuration no longer defines gets the default plan, never fewer rights to its data. With `registration: invite`, `koda-cloud registration-code [--valid 168h]` prints a one-time code; the server keeps only its hash.
 

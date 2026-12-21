@@ -12,6 +12,8 @@ server_id = SHA-256("koda-cloud/v1/server-id" || 0x00 || origin)
 
 The client computes it from the server URL it is configured with. The server computes it from its `public_url` setting, never from request headers. A client refuses to sign when the `server_id` in a challenge differs from its own, so a signature made for one server is useless at another.
 
+A server reachable at more than one address may list the others as `public_url_aliases` (at most 4). It then accepts every signature in this protocol (registration, sessions, recovery, replacing the recovery key, deletion) made for any of its own identities, and a challenge carries the identity of the alias whose host the request was sent to (the `Host` header, a default port ignored), or that of `public_url` for any other host. The header only chooses among the server's own identities: a forged one can only make a client refuse the challenge. A signature made for a server that lists neither origin is still refused.
+
 ## Challenge
 
 `POST /v1/auth/challenge` with `ChallengeRequest{device_id}` returns `ChallengeResponse{nonce, expires_ms, server_id}`.

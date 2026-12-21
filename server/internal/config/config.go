@@ -85,6 +85,7 @@ func parseDuration(s string) (Duration, error) {
 type Config struct {
 	Listen          string                 `yaml:"listen" json:"listen"`
 	PublicURL       string                 `yaml:"public_url" json:"public_url"`
+	PublicURLAlias  []string               `yaml:"public_url_aliases" json:"public_url_aliases"`
 	DatabaseURL     string                 `yaml:"database_url" json:"database_url"`
 	DataDir         string                 `yaml:"data_dir" json:"data_dir"`
 	BlobDir         string                 `yaml:"blob_dir" json:"blob_dir"`
@@ -101,6 +102,9 @@ type Config struct {
 	// Derived by Validate.
 	Proxies []netip.Prefix `yaml:"-" json:"-"`
 	Origin  string         `yaml:"-" json:"-"`
+	// Aliases are the canonical origins of PublicURLAlias, none equal to
+	// Origin or to each other.
+	Aliases []string `yaml:"-" json:"-"`
 }
 
 // TLS is set only when the server terminates TLS itself.
@@ -257,6 +261,15 @@ func (c *Config) envSetters() map[string]func(string) error {
 		"DATABASE_URL": str(&c.DatabaseURL),
 		"DATA_DIR":     str(&c.DataDir),
 		"BLOB_DIR":     str(&c.BlobDir),
+		"PUBLIC_URL_ALIASES": func(v string) error {
+			c.PublicURLAlias = nil
+			for _, p := range strings.Split(v, ",") {
+				if p = strings.TrimSpace(p); p != "" {
+					c.PublicURLAlias = append(c.PublicURLAlias, p)
+				}
+			}
+			return nil
+		},
 		"TRUSTED_PROXIES": func(v string) error {
 			c.TrustedProxies = nil
 			for _, p := range strings.Split(v, ",") {
@@ -419,6 +432,10 @@ func (c *Config) envPlan(rest, val string) error {
 	return nil
 }
 
+// MaxAliases bounds public_url_aliases: each one is another signature check
+// on every authentication.
+const MaxAliases = 4
+
 // Validate checks every value and fills the derived fields.
 func (c *Config) Validate() error {
 	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
@@ -429,6 +446,22 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("public_url: %w", err)
 	}
 	c.Origin = origin
+	if len(c.PublicURLAlias) > MaxAliases {
+		return fmt.Errorf("public_url_aliases: at most %d", MaxAliases)
+	}
+	c.Aliases = nil
+	seen := map[string]bool{origin: true}
+	for _, raw := range c.PublicURLAlias {
+		a, err := Origin(raw)
+		if err != nil {
+			return fmt.Errorf("public_url_aliases: %w", err)
+		}
+		if seen[a] {
+			return fmt.Errorf("public_url_aliases: %s is listed twice or is public_url", a)
+		}
+		seen[a] = true
+		c.Aliases = append(c.Aliases, a)
+	}
 	if c.DatabaseURL != "" {
 		u, err := url.Parse(c.DatabaseURL)
 		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
