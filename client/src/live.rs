@@ -2,6 +2,8 @@
 //! apps' JSON. The app holds the WebSocket; this module makes every frame
 //! it sends and reads every frame it receives.
 
+use std::collections::VecDeque;
+
 use koda_core::live::{
     Action, Body, Command, HandoffPlay, HandoffState, Item, ItemKind, PlayMode, Presence,
     QueueEntry, RepeatMode,
@@ -187,6 +189,59 @@ pub fn clock_offset(t0: i64, t1: i64, t2: i64, t3: i64) -> (i64, i64) {
     let offset = ((t1 - t0) + (t2 - t3)) / 2;
     let rtt = (t3 - t0) - (t2 - t1);
     (offset, rtt.max(0))
+}
+
+/// This device's estimate of the server's clock: of the last eight exchanges,
+/// the one with the shortest round trip (protocol.md section 6).
+#[derive(Debug, Default)]
+pub struct ServerClock {
+    offset_ms: i64,
+    /// Round trip and offset of each exchange, the oldest first.
+    samples: VecDeque<(i64, i64)>,
+}
+
+impl ServerClock {
+    const SAMPLES: usize = 8;
+    /// Beyond what the round trips explain: rounding, and clocks drifting apart.
+    const SLACK_MS: u64 = 50;
+    /// How late a welcome may be before this device's clock must have been set.
+    const WELCOME_LATE_MS: u64 = 5_000;
+
+    /// The server's clock minus this device's.
+    pub fn offset_ms(&self) -> i64 {
+        self.offset_ms
+    }
+
+    /// What a welcome says. It took an unknown time to arrive, so it counts
+    /// only until there is an exchange, or when this device's clock was set
+    /// since the last one.
+    pub fn welcomed(&mut self, offset_ms: i64) {
+        let late = offset_ms.abs_diff(self.offset_ms);
+        if self.samples.is_empty() || late > Self::WELCOME_LATE_MS {
+            self.samples.clear();
+            self.offset_ms = offset_ms;
+        }
+    }
+
+    /// An exchange's offset and round trip (`clock_offset`).
+    pub fn exchanged(&mut self, offset_ms: i64, rtt_ms: i64) {
+        // The true offset is within half a round trip of every sample. Two
+        // that can't both be right: this device's clock was set in between.
+        let apart = |&(rtt, offset): &(i64, i64)| {
+            offset_ms.abs_diff(offset)
+                > (rtt_ms.unsigned_abs() + rtt.unsigned_abs()) / 2 + Self::SLACK_MS
+        };
+        if self.samples.iter().any(apart) {
+            self.samples.clear();
+        }
+        if self.samples.len() == Self::SAMPLES {
+            self.samples.pop_front();
+        }
+        self.samples.push_back((rtt_ms, offset_ms));
+        if let Some(&(_, best)) = self.samples.iter().min_by_key(|(rtt, _)| *rtt) {
+            self.offset_ms = best;
+        }
+    }
 }
 
 // --- Bodies as JSON
@@ -576,6 +631,29 @@ mod tests {
     fn clock_offset_is_symmetric() {
         // The server is 1000 ms ahead; 100 ms each way, 20 ms at the server.
         assert_eq!(clock_offset(0, 1100, 1120, 220), (1000, 200));
+    }
+
+    #[test]
+    fn the_shortest_round_trip_sets_the_clock() {
+        let mut c = ServerClock::default();
+        // A welcome is late by its way here: a start, and no more than that.
+        c.welcomed(880);
+        assert_eq!(c.offset_ms(), 880);
+        c.exchanged(1_060, 400);
+        c.exchanged(1_002, 40);
+        c.exchanged(940, 300);
+        c.welcomed(700);
+        assert_eq!(c.offset_ms(), 1_002);
+        // Eight later ones and it is forgotten.
+        for _ in 0..8 {
+            c.exchanged(1_020, 90);
+        }
+        assert_eq!(c.offset_ms(), 1_020);
+        // The device's clock was set: what came before says nothing now.
+        c.exchanged(-59_000, 500);
+        assert_eq!(c.offset_ms(), -59_000);
+        c.welcomed(1_000);
+        assert_eq!(c.offset_ms(), 1_000);
     }
 
     #[test]

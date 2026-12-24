@@ -978,14 +978,14 @@ fn read_live(a: &mut Account, frame: &[u8], now: i64) -> Result<Value> {
             session_expires_ms,
             online,
         } => {
-            a.set_server_offset(server_ms - now);
+            a.server_clock().welcomed(server_ms - now);
             json!({"type": "welcome", "device_id": hex(&device_id), "server_ms": server_ms,
                    "session_expires_ms": session_expires_ms, "online": ids_json(&online)})
         }
         Frame::Peers(online) => json!({"type": "peers", "online": ids_json(&online)}),
         Frame::Clock { t0, t1, t2 } => {
             let (offset, rtt) = live::clock_offset(t0, t1, t2, now);
-            a.set_server_offset(offset);
+            a.server_clock().exchanged(offset, rtt);
             json!({"type": "clock", "offset_ms": offset, "rtt_ms": rtt})
         }
         Frame::SyncHint => json!({"type": "sync_hint"}),

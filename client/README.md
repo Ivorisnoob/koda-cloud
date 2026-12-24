@@ -80,14 +80,14 @@ The live connection (spec/v1/live.md) is a WebSocket to `/v1/live` (`wss://` for
 | Method | Params | Answer |
 |---|---|---|
 | `live.hello` | `token` (a session token) | `frame`: send it first, within 10 seconds of connecting, and again with each new session before `session_expires_ms` |
-| `live.clock` | `now_ms` | `frame`: a clock exchange; the answer's `clock` keeps the account's estimate of the server's clock |
+| `live.clock` | `now_ms` | `frame`: a clock exchange. Send a few after each `welcome` and one a minute: the account's estimate of the server's clock is the one with the shortest round trip of the last eight, and a room is only as close as its members' estimates |
 | `live.server_now` | `account`, `now_ms` | `server_ms`: the server's clock as this device estimates it, for `at_server_ms` |
 | `live.send` | `account`, `message`, `now_ms`, and optionally `to` (device ids, at most 64; none: every other device) | `frame` and `message` as sealed (a handoff request's `nonce` is filled in when left out). Keep the state file after it: it holds the counter |
 | `live.read` | `account`, `frame`, `now_ms` | one of the types below |
 
 `live.read` answers by `type`:
 
-- `welcome`: `device_id`, `server_ms`, `session_expires_ms`, `online` (the account's other connected devices). The clock estimate is taken from it.
+- `welcome`: `device_id`, `server_ms`, `session_expires_ms`, `online` (the account's other connected devices). The clock estimate starts from it, late by its way here.
 - `peers`: `online`, whenever it changes.
 - `clock`: `offset_ms`, `rtt_ms`.
 - `sync_hint`: another device pushed; pull. `chain_hint`: `seq`, `need_chain` (fetch the chain and then the key updates).

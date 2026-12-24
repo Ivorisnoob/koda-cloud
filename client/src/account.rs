@@ -23,6 +23,7 @@ use x25519_dalek::StaticSecret;
 use zeroize::Zeroizing;
 
 use crate::codec::{self, array, b64, hex, read, unb64, unhex};
+use crate::live::ServerClock;
 
 /// A peer's clock is taken in at most this far past our own (data.md, "The
 /// clock").
@@ -252,8 +253,8 @@ pub struct Account {
     /// the collections it brought changes of that nobody took yet.
     pulls: u64,
     untaken: BTreeSet<String>,
-    /// The server's clock minus this device's, from the live connection.
-    server_offset_ms: i64,
+    /// The server's clock, from the live connection.
+    server_clock: ServerClock,
 }
 
 struct Outgoing {
@@ -359,7 +360,7 @@ impl Account {
             self_seen: BTreeMap::new(),
             pulls: 0,
             untaken: BTreeSet::new(),
-            server_offset_ms: 0,
+            server_clock: ServerClock::default(),
         }
     }
 
@@ -1607,15 +1608,14 @@ impl Account {
 
     // --- The live connection (live.md)
 
-    /// Takes the server's clock from a welcome or a clock exchange: the
-    /// server's clock minus this device's.
-    pub fn set_server_offset(&mut self, offset_ms: i64) {
-        self.server_offset_ms = offset_ms;
+    /// The estimate of the server's clock, for a welcome or a clock exchange.
+    pub fn server_clock(&mut self) -> &mut ServerClock {
+        &mut self.server_clock
     }
 
     /// This device's estimate of the server's clock at `now_ms`.
     pub fn server_now(&self, now_ms: i64) -> i64 {
-        now_ms.saturating_add(self.server_offset_ms)
+        now_ms.saturating_add(self.server_clock.offset_ms())
     }
 
     /// Signs, numbers and seals a self message under the current epoch's
@@ -2399,7 +2399,7 @@ mod tests {
         a2.seal_self(presence.clone(), now).unwrap();
         assert!(a2.self_counter > before);
         // The receiver's clock offset: 2 minutes off is outside the window.
-        b2.set_server_offset(120_000);
+        b2.server_clock().welcomed(120_000);
         let ct = a2.seal_self(presence, now + 10).unwrap();
         assert!(matches!(
             b2.open_self(&a.device_id, &ct, now + 10),
