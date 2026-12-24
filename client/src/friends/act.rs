@@ -33,6 +33,7 @@ pub struct Follow {
     occurrence: String,
     loaded_ms: i64,
     sought_ms: i64,
+    /// Zero until it is said: a player may have lost it since.
     rate: u32,
 }
 
@@ -988,7 +989,7 @@ impl Friends {
                 occurrence: occurrence.to_owned(),
                 loaded_ms: now,
                 sought_ms: now,
-                rate: base,
+                rate: 0,
             };
             return json!({"do": "load", "item": current["item"], "position_ms": target, "playing": plays});
         }
@@ -997,6 +998,7 @@ impl Friends {
             f.sought_ms = 0;
         }
         if plays != playing {
+            f.rate = 0;
             return json!({"do": if plays { "play" } else { "pause" }});
         }
         let off = target - get_i64(p, "position_ms");
@@ -1011,12 +1013,17 @@ impl Friends {
         if !plays {
             return nothing;
         }
-        // Up to 3% faster or slower, more the further off it is.
-        let rate = if off.abs() < 40 {
-            base
+        // One steady rate until in step: every change costs a player a moment.
+        let normal = i64::from(base);
+        let bent = match f.rate {
+            0 => 0,
+            rate => (i64::from(rate) - normal).signum(),
+        };
+        let catching_up = bent == off.signum() && off.abs() >= 20;
+        let rate = if catching_up || off.abs() >= 80 {
+            (normal + normal * 3 / 100 * off.signum()) as u32
         } else {
-            let bend = (off * 30 / 500).clamp(-30, 30);
-            (i64::from(base) + i64::from(base) * bend / 1000) as u32
+            base
         };
         if rate == f.rate {
             return nothing;
