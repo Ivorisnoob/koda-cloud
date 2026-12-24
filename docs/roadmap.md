@@ -96,7 +96,7 @@ Friends (phase 3) are built in the server, `core/` and `client/`, with their spe
    - **The profile's name** in the `profile` collection. No picture and no blob storage yet (the owner's decision).
    - **Playlists that merge.** The protocol half is done (below): `own_playlists`, merged in `core/`. Left: Koda for iPhone and Mac moves its playlists onto the client's `playlists.*`, converts once and writes only the new form; the owner and the beta testers update both apps together.
    Video stays out (the owner's decision, 7 December 2026): no video in presence and no `video_progress` until it is picked up again.
-2. **Phase 3, friends, in the apps**: Koda for Android and Koda for iPhone and Mac on the client's `friends.*`, then tried by the owner on devices.
+2. **Phase 3, friends, in the apps**: built in Koda for Android and in Koda for iPhone and Mac (25 December 2026), on the client's `friends.*`. Checked with two copies of the Mac app's code in a room, playing silently against a local server: songs and videos settled 15 to 40 ms apart. Left: the owner tries it on devices, first a room between two phones.
 3. **The rest of the first test pass on the public server.** The beta covers pairing, sync and playing across devices. Not yet reported tried on it: recovering a device with the words, restoring a new device from snapshots, removing a device, and pairing Android and iPhone in both directions.
 4. **The rest of the collections.** `subscriptions`, `blocklist`, `taste`, `search_history`, `settings`, with the merge types of protocol.md section 4. Each needs the owner's decisions where the apps differ. YouTube accounts are not synced at all (the owner's decision, 4 December 2026): the `youtube_accounts` collection is gone from the spec, `core/` and the server, and each device keeps its own sign-ins.
 5. **Koda for Windows.** It binds the same two C functions through P/Invoke; the JSON calls are in `client/README.md`. Its live connection does the WebSocket itself (connect, re-hello before the session ends, backoff, as client/README.md's "Live" says), then presence, "Take it here", remote control and send to device (protocol.md sections 3 and 5).
@@ -124,6 +124,9 @@ Things noticed and not yet fixed, so they are not lost:
 - `pairing.json` starts its pairing at genesis; a vector for a pairing right after an AIK hand-over (the review's point on `A`) is not written yet.
 - A device's key updates are kept on the server while it is active, one per removal or rotation since it joined; nothing lets a device say it has taken them, so they are never dropped earlier.
 - Whether a song a friend sent was seen is kept on each device, not synced.
+- `room_size` counts member devices, so on the free plan (2) a room is two people with one device each: a third friend can't come in, nor can a member's second device.
+- After a pause for the whole room, a member can start up to half a second off and take about 15 seconds to close that at 3%. Seeking sooner than at 500 ms would be quicker, and heard.
+- An invite link is `koda-cloud://`, which many chat apps don't make tappable: the apps send it with a line saying to copy and paste it. A page over `https` that opens the app would end that.
 - A shared playlist whose owner has only devices that never held it (the one that made it was removed before it could add the others) cannot be recovered by the owner; a member still has a copy, but nothing asks them for it.
 - A friend's newly added device is let into activity and playlists when one of the owner's devices is next open; until then it sees nothing of them.
 - Someone who unfriends or blocks the owner of a room they are in leaves it, but two members of someone else's room who block each other both stay.
