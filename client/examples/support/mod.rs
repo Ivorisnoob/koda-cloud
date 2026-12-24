@@ -95,10 +95,14 @@ pub struct Ws {
     pub s: TcpStream,
 }
 
+/// How long to wait for a frame. A proxy may pass a closed connection on to
+/// the server only after 10 seconds.
+const FRAME_WAIT: Duration = Duration::from_secs(30);
+
 impl Ws {
     pub fn connect(host: &str) -> Ws {
         let mut s = TcpStream::connect(host).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        s.set_read_timeout(Some(FRAME_WAIT)).unwrap();
         let req = format!(
             "GET /v1/live HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
         );
@@ -180,9 +184,7 @@ impl Ws {
             let brief = Some(Duration::from_millis(10));
             self.s.set_read_timeout(brief).unwrap();
             let there = self.s.peek(&mut [0u8; 1]).is_ok_and(|n| n > 0);
-            self.s
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
+            self.s.set_read_timeout(Some(FRAME_WAIT)).unwrap();
             if !there {
                 return None;
             }
