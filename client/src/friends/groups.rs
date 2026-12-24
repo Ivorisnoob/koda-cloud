@@ -11,8 +11,10 @@ use koda_core::pb::Enc;
 use koda_core::playlists::Playlists;
 use serde_json::{Value, json};
 
-use super::data::{ACTIVITY, Group, Job, Known, PLAYLIST, ROOM, Waiting};
-use super::{DAY, Friends, MINUTE, Request, What, clean, cut, id, key32, me, request, url};
+use super::data::{ACTIVITY, Group, Job, PLAYLIST, ROOM, Waiting};
+use super::{
+    COLLECTION, DAY, Friends, MINUTE, Request, What, alone, clean, cut, id, key32, me, request, url,
+};
 use crate::account::{Account, KeyState};
 use crate::codec::{array, b64, hex, read, unb64, unhex};
 
@@ -20,6 +22,10 @@ use crate::codec::{array, b64, hex, read, unb64, unhex};
 /// long.
 const HEAL_SENT: u32 = 1000;
 const HEAL_AFTER: i64 = 7 * DAY;
+/// How long a change of who is in a group waits for the account's sync, at
+/// most: to send what this device wrote, and to hear what the others did.
+const SAY_FIRST: i64 = 10 * 1000;
+pub(super) const HEAR_FIRST: i64 = 20 * 1000;
 /// The most devices one commit adds.
 const MAX_ADDS: usize = 100;
 /// The most playlist changes, in bytes, in one kept message.
@@ -80,6 +86,7 @@ impl Friends {
         now: i64,
     ) -> Result<()> {
         let kind = self.data.groups.remove(g).map_or(0, |e| e.kind);
+        self.seen.remove(g);
         self.members_changed = true;
         self.groups.forget(&id(g)?)?;
         if self.agreed_activity().as_deref() == Some(g) {
@@ -460,6 +467,15 @@ impl Friends {
             .take(MAX_ADDS)
             .copied()
             .collect();
+        let e = &self.data.groups[g];
+        let heal = leaves.len() > 1 && (e.sent >= HEAL_SENT || now - e.healed_ms > HEAL_AFTER);
+        if remove.is_empty() && missing.is_empty() && !heal {
+            return Ok(None);
+        }
+        if e.kind != ROOM && !self.in_step(a, g, now) {
+            self.pause(&key, 300, now);
+            return Ok(None);
+        }
         // A package claimed for someone else's keys is of no use.
         self.packages.retain(|d, kp| {
             missing
@@ -499,8 +515,6 @@ impl Friends {
             .iter()
             .filter_map(|m| Some((*m, self.packages.get(&hex(&m.device_id))?.clone())))
             .collect();
-        let e = &self.data.groups[g];
-        let heal = leaves.len() > 1 && (e.sent >= HEAL_SENT || now - e.healed_ms > HEAL_AFTER);
         if add.is_empty() && remove.is_empty() && !heal {
             return Ok(None);
         }
@@ -538,6 +552,31 @@ impl Friends {
         let r = send(&w)?;
         self.data.groups.get_mut(g).expect("listed").commit = Some(w);
         Ok(r)
+    }
+
+    /// Whether this device knows what the account's others want, and they
+    /// know what it wants, so far as its sync log tells: only then does it
+    /// change who is in a group of theirs. Who shares with whom travels in
+    /// the log and the groups in the mail, so two devices would otherwise
+    /// each undo what the other just did.
+    fn in_step(&self, a: &Account, g: &str, now: i64) -> bool {
+        if alone(a) {
+            return true;
+        }
+        let within = |since: i64, ms: i64| (0..ms).contains(&(now - since));
+        if a.is_pending(COLLECTION) && within(self.wrote_ms, SAY_FIRST) {
+            return false;
+        }
+        let opened = (0, self.opened_ms.unwrap_or(now));
+        let (pulls, since) = self.seen.get(g).copied().unwrap_or(opened);
+        // What the listener takes someone out of here is not to wait.
+        let heard = a.pulls() > pulls || self.took_out_ms > since;
+        (heard && !a.is_untaken(COLLECTION)) || !within(since, HEAR_FIRST)
+    }
+
+    /// Another of this account's devices changed one of its groups.
+    pub(super) fn saw_change(&mut self, a: &Account, g: &str, now: i64) {
+        self.seen.insert(g.to_owned(), (a.pulls(), now));
     }
 
     /// The server took this device's commit.
@@ -772,10 +811,14 @@ impl Friends {
         }
         self.data.met.retain(|k, _| there.contains(k));
         for k in there {
-            self.data.met.entry(k).or_insert_with(|| Known {
-                refetch: true,
-                ..Known::default()
-            });
+            let c = self.data.met.entry(k.clone()).or_default();
+            // Someone whose chain was not to be had may be here anew, in
+            // another group.
+            if c.gone || c.known_seq.is_none() {
+                c.gone = false;
+                c.refetch = true;
+                self.data.backoff.remove(&format!("chain:{k}"));
+            }
         }
         Ok(())
     }

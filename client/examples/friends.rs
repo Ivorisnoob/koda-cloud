@@ -12,6 +12,8 @@
 
 mod support;
 
+use std::time::{Duration, Instant};
+
 use koda_client::codec::b64;
 use serde_json::{Value, json};
 use support::*;
@@ -25,11 +27,14 @@ struct Dev {
     ws: Ws,
     events: Vec<Value>,
     requests: usize,
+    commits: usize,
 }
 
 struct World {
     http: Http,
     devs: Vec<Dev>,
+    /// How long nothing must move before everything has arrived.
+    quiet: Duration,
 }
 
 impl World {
@@ -51,8 +56,22 @@ impl World {
             ws,
             events: Vec::new(),
             requests: 0,
+            commits: 0,
         });
-        self.devs.len() - 1
+        let d = self.devs.len() - 1;
+        self.pull(d);
+        d
+    }
+
+    /// Pulls the account's sync log to its end.
+    fn pull(&mut self, d: usize) {
+        let account = self.devs[d].account;
+        let changes = pull_changes(&self.http, account, &self.devs[d].token);
+        let r = call(
+            "friends.apply",
+            json!({"account": account, "changes": changes, "now_ms": now()}),
+        );
+        self.take(d, &r);
     }
 
     /// Takes a call's events and sends its frames.
@@ -85,14 +104,7 @@ impl World {
                 "friends" => self.take(d, &r),
                 "mail_hint" => wake("mail"),
                 "friends_hint" => wake("friends"),
-                "sync_hint" => {
-                    let changes = pull_changes(&self.http, account, &self.devs[d].token);
-                    let r = call(
-                        "friends.apply",
-                        json!({"account": account, "changes": changes, "now_ms": now()}),
-                    );
-                    self.take(d, &r);
-                }
+                "sync_hint" => self.pull(d),
                 "chain_hint" => {
                     fetch_chain(&self.http, account, &self.devs[d].token);
                     fetch_keys(&self.http, account, &self.devs[d].token);
@@ -128,6 +140,7 @@ impl World {
                 .map(|b| koda_client::codec::unb64(b).unwrap());
             let path = r["path"].as_str().unwrap();
             let method = r["method"].as_str().unwrap();
+            self.devs[d].commits += usize::from(path.ends_with("/commit"));
             let (status, answer) = self.http.req(
                 method,
                 path,
@@ -151,29 +164,44 @@ impl World {
             );
             self.take(d, &r);
         }
+        any
+    }
+
+    /// Pushes what a device wrote to the sync log; whether there was any.
+    fn push(&mut self, d: usize) -> bool {
+        let account = self.devs[d].account;
         let info = call("account.info", json!({ "account": account }));
-        if info["pending"].as_u64() != Some(0) {
+        let any = info["pending"].as_u64() != Some(0);
+        if any {
             push(&self.http, account, &self.devs[d].token);
-            any = true;
         }
         any
     }
 
     /// Everyone listens and works until nothing moves.
     fn settle(&mut self) {
-        let mut quiet = 0;
-        for _ in 0..400 {
+        let mut moved = Instant::now();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(120) {
             let mut any = false;
             for d in 0..self.devs.len() {
                 any |= self.listen(d);
                 any |= self.run(d);
             }
-            // A frame may still be on its way from the server.
-            quiet = if any { 0 } else { quiet + 1 };
-            if quiet == 3 {
+            // Sync is another part of an app and may be slower than friends:
+            // here it always is.
+            if !any {
+                for d in 0..self.devs.len() {
+                    any |= self.push(d);
+                }
+            }
+            // A frame may still be on its way through the server.
+            if any {
+                moved = Instant::now();
+            } else if moved.elapsed() > self.quiet {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(30));
+            std::thread::sleep(Duration::from_millis(30));
         }
         panic!("it never settles");
     }
@@ -215,6 +243,7 @@ impl World {
             assert!(errors.is_empty(), "{}: {errors:?}", d.name);
             d.events.clear();
             d.requests = 0;
+            d.commits = 0;
         }
     }
 
@@ -255,6 +284,7 @@ impl World {
                 self.devs[d].name
             );
         }
+        self.pull(d);
     }
 }
 
@@ -302,9 +332,15 @@ fn main() {
     let host = std::env::args()
         .nth(2)
         .unwrap_or_else(|| origin.trim_start_matches("http://").to_owned());
+    let http = Http { host };
+    let asked = Instant::now();
+    for _ in 0..3 {
+        http.ok("GET", "/ping", None, &[]);
+    }
     let mut w = World {
-        http: Http { host },
+        http,
         devs: Vec::new(),
+        quiet: Duration::from_millis(120) + asked.elapsed(),
     };
     let tag = format!("{:x}", now() & 0xff_ffff);
 
@@ -465,13 +501,15 @@ fn main() {
     w.clear();
     println!("Cleo is a friend by username; Ben turned one request down");
 
-    // Activity: to those shared with, from either device, until hidden.
+    // Activity: to those shared with, from either device, until hidden. One
+    // of Ada's devices adds Ben, and the other does not take him out again.
     w.act(
         a,
         "set_sharing",
         json!({"account_id": ben_id, "share": true}),
     );
     w.settle();
+    assert_eq!(w.devs[a].commits + w.devs[m].commits, 1);
     w.act(
         a,
         "activity",

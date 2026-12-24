@@ -73,6 +73,12 @@ fn username_problem(u: &str) -> Option<&'static str> {
 impl Friends {
     /// Carries out an action; what it answers besides events and frames.
     pub fn act(&mut self, a: &mut Account, p: &Value, now: i64) -> Result<Value> {
+        if matches!(
+            get_str(p, "action"),
+            "set_sharing" | "set_hidden" | "remove_friend" | "playlist_remove_member"
+        ) {
+            self.took_out_ms = now;
+        }
         let out = self.carry_out(a, p, now)?;
         self.settle(a, now)?;
         Ok(out)
