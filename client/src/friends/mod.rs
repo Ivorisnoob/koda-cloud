@@ -192,6 +192,14 @@ pub struct Friends {
     warm: HashSet<String>,
     /// Mail waits for this account's own chain, from this head, until then.
     own_chain: Option<(u64, i64)>,
+    /// When the loop first ran, when a register was last written, and when
+    /// the listener last took someone out of something.
+    opened_ms: Option<i64>,
+    wrote_ms: i64,
+    took_out_ms: i64,
+    /// How many pulls had ended, and when, as another of this account's
+    /// devices was last seen to change one of its groups.
+    seen: HashMap<String, (u64, i64)>,
     follow: act::Follow,
 }
 
@@ -209,6 +217,13 @@ fn me(a: &Account) -> Me<'_> {
         device_id: a.device_id(),
         dsk: a.dsk(),
     }
+}
+
+/// Whether this is the account's only device.
+fn alone(a: &Account) -> bool {
+    let me = a.device_id();
+    a.chain()
+        .is_none_or(|c| c.active_devices().all(|d| d.device.id == me))
 }
 
 impl Friends {
@@ -236,6 +251,10 @@ impl Friends {
             members_changed: true,
             warm: HashSet::new(),
             own_chain: None,
+            opened_ms: None,
+            wrote_ms: 0,
+            took_out_ms: 0,
+            seen: HashMap::new(),
             follow: act::Follow::default(),
         }
     }
@@ -347,6 +366,7 @@ impl Friends {
         }
         let change = serde_json::to_vec(&json!({"k": key, "v": v})).expect("serializable");
         let (ms, count) = a.write(COLLECTION, &change, now)?;
+        self.wrote_ms = now;
         let c = (ms, count, hex(&a.device_id()));
         self.data
             .registers
@@ -378,6 +398,7 @@ impl Friends {
 
     /// Applies pulled changes; those of other collections are skipped.
     pub fn apply(&mut self, a: &mut Account, changes: &[Change], now: i64) -> Result<()> {
+        a.taken(COLLECTION);
         for ch in changes.iter().filter(|c| c.collection == COLLECTION) {
             let Ok(v) = serde_json::from_slice::<Value>(&unb64(&ch.change)?) else {
                 continue;
@@ -450,6 +471,7 @@ impl Friends {
         } else if key == "hidden" && self.hidden() {
             self.hide(a, now)?;
         } else if let Some(account) = key.strip_prefix("friend:") {
+            self.need_friends |= self.data.backoff.contains_key(&format!("pin:{account}"));
             let pinned = self.reg(key).map(|v| v["genesis_aik"].clone());
             if let (Some(pinned), Some(f)) = (pinned, self.data.friends.get(account))
                 && let Some(first) = f.chain.links.first()
@@ -602,6 +624,13 @@ impl Friends {
     /// The next request, or none when there is nothing to do now. A request
     /// not answered yet is given again.
     pub fn next(&mut self, a: &mut Account, now: i64) -> Result<Option<Value>> {
+        self.opened_ms.get_or_insert(now);
+        // Friends this device waited to be told about, and was not.
+        self.need_friends |= self
+            .data
+            .backoff
+            .iter()
+            .any(|(k, (_, until))| k.starts_with("pin:") && *until <= now);
         if self.flight.is_none() {
             self.pump(a, now)?;
             self.flight = self.plan(a, now)?.map(|r| {
@@ -618,6 +647,12 @@ impl Friends {
     pub fn wait_ms(&self, now: i64) -> Option<i64> {
         let due = self.data.backoff.values().map(|(_, until)| *until);
         due.filter(|until| *until > now).min().map(|t| t - now)
+    }
+
+    /// Holds a request back for a moment. Unlike [`Friends::wait`], nothing
+    /// failed.
+    fn pause(&mut self, key: &str, ms: i64, now: i64) {
+        self.data.backoff.entry(key.to_owned()).or_insert((0, 0)).1 = now + ms;
     }
 
     fn held(&self, key: &str, now: i64) -> bool {
@@ -1067,6 +1102,7 @@ impl Friends {
                     self.need_friends = true;
                 } else if let Some(c) = self.data.met.get_mut(&k) {
                     c.gone = true;
+                    c.refetch = false;
                 }
                 self.wait(&key, retry, now);
             }
@@ -1399,6 +1435,24 @@ impl Friends {
             .as_ref()
             .and_then(|v| v["genesis_aik"].as_str().map(str::to_owned))
             .or_else(|| pin.as_ref().map(|p| p.genesis_aik.clone()));
+        let invited = hello
+            .as_ref()
+            .is_some_and(|(card, h)| self.proves_invite(a, card, &h.invite_tag));
+        // Another of this account's devices asked them or said yes, and what
+        // was chosen there is on its way. Only when it does not come does
+        // this device write what it can tell itself.
+        let wait = format!("pin:{k}");
+        if hello.is_some() && pinned.is_none() && pin.is_none() && !invited && !alone(a) {
+            match self.data.backoff.get(&wait) {
+                None => {
+                    self.pause(&wait, groups::HEAR_FIRST, now);
+                    return Ok(());
+                }
+                Some((_, until)) if *until > now => return Ok(()),
+                Some(_) => {}
+            }
+        }
+        self.data.backoff.remove(&wait);
         let genesis = match &hello {
             Some((card, hello)) => {
                 let genesis = hex(&card.genesis_aik);
@@ -1426,13 +1480,20 @@ impl Friends {
         {
             f.axk = p.axk.clone();
         }
+        if let (Some(_), Some(p)) = (&pinned, &pin) {
+            // Written by a device that could not know what was chosen here.
+            if p.share {
+                self.amend(a, &key, "share", json!(true), now)?;
+            }
+            if p.by == "invite" {
+                self.amend(a, &key, "by", json!("invite"), now)?;
+            }
+        }
         if pinned.is_none() {
-            let by = match (&pin, &hello) {
-                (Some(p), _) => p.by.clone(),
-                (None, Some((card, hello))) if self.proves_invite(a, card, &hello.invite_tag) => {
-                    "invite".into()
-                }
-                _ => "username".into(),
+            let by = match &pin {
+                Some(p) => p.by.clone(),
+                None if invited => "invite".into(),
+                None => "username".into(),
             };
             let share = pin.as_ref().is_some_and(|p| p.share);
             let v = json!({"genesis_aik": genesis, "verified": false, "share": share, "by": by});
@@ -1468,6 +1529,7 @@ impl Friends {
         self.data.friends.remove(k);
         self.members_changed = true;
         self.data.pins.remove(k);
+        self.data.backoff.remove(&format!("pin:{k}"));
         self.put(a, &format!("friend:{k}"), Value::Null, now)?;
         for list in [
             &mut self.data.room_invites,

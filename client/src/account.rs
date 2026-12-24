@@ -6,7 +6,7 @@
 //! and gives the answer back. Everything that is checked, signed, sealed or
 //! opened happens here, through `koda-core`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::SigningKey;
 use koda_core::chain::{Chain, Entry, Link};
@@ -248,6 +248,10 @@ pub struct Account {
     self_counter: u64,
     /// The highest self message counter accepted from each other device.
     self_seen: BTreeMap<[u8; 16], u64>,
+    /// How often a pull reached the end of the log since this was opened, and
+    /// the collections it brought changes of that nobody took yet.
+    pulls: u64,
+    untaken: BTreeSet<String>,
     /// The server's clock minus this device's, from the live connection.
     server_offset_ms: i64,
 }
@@ -353,6 +357,8 @@ impl Account {
             replacing: None,
             self_counter: 0,
             self_seen: BTreeMap::new(),
+            pulls: 0,
+            untaken: BTreeSet::new(),
             server_offset_ms: 0,
         }
     }
@@ -1058,7 +1064,28 @@ impl Account {
         }
         let mut out = self.retry(now_ms)?;
         out.has_more = r.u64(3) != 0;
+        self.pulls += u64::from(!out.has_more);
         Ok(out)
+    }
+
+    /// How often a pull reached the end of the log since this was opened.
+    pub fn pulls(&self) -> u64 {
+        self.pulls
+    }
+
+    /// Whether pulled changes of a collection still wait to be merged.
+    pub fn is_untaken(&self, collection: &str) -> bool {
+        self.untaken.contains(collection)
+    }
+
+    /// The pulled changes of a collection were merged.
+    pub fn taken(&mut self, collection: &str) {
+        self.untaken.remove(collection);
+    }
+
+    /// Whether changes of a collection wait to be pushed.
+    pub fn is_pending(&self, collection: &str) -> bool {
+        self.pending.iter().any(|p| p.collection == collection)
     }
 
     /// Tries every op not applied yet again, until none moves: after the
@@ -1133,6 +1160,7 @@ impl Account {
         }
         for c in counted {
             self.count_op(&c, now_ms);
+            self.untaken.insert(c);
         }
         Ok(out)
     }

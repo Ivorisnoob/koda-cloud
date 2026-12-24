@@ -243,6 +243,7 @@ impl Friends {
         };
         // When it was made decides between two activity groups of ours.
         if mine {
+            self.saw_change(a, &m.group, now);
             self.need_friends = true;
         }
         match m.group_kind {
@@ -317,6 +318,9 @@ impl Friends {
             }
             Ok(Received::Committed { added }) => {
                 self.members_changed = true;
+                if self.data.groups.get(g).map(|e| &*e.owner) == Some(&*hex(&a.account_id())) {
+                    self.saw_change(a, g, now);
+                }
                 let gid = id(g)?;
                 if self.groups.committing(&gid) {
                     self.groups.refused(&gid)?;
