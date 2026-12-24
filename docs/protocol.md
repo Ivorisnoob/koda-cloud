@@ -224,7 +224,7 @@ A `command` with `open_item` or `play_item`, for a song, video, album, playlist 
 ## 6. Clock and listen-together
 
 ### Clock sync
-On connecting and every 60 s, a device sends `clock{t0}`; the server answers `{t0, t1, t2}` (received, sent); the device records `t3`. Offset `((t1 - t0) + (t2 - t3)) / 2`, keeping the sample with the smallest round trip of the last eight. Everything time-sensitive is expressed in server time.
+On connecting (a few in a row) and every 60 s, a device sends `clock{t0}`; the server answers `{t0, t1, t2}` (received, sent); the device records `t3`. Offset `((t1 - t0) + (t2 - t3)) / 2`, keeping the sample with the smallest round trip of the last eight. Everything time-sensitive is expressed in server time.
 
 ### Room state
 The controlling device publishes `RoomState` as an MLS application message on every change and every 10 s:
