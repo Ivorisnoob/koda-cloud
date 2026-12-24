@@ -14,6 +14,7 @@ A request is `{"method": "...", "params": {...}}`; the answer is `{"ok": {...}}`
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo run --example e2e -- http://localhost:8090     # against a local server, end to end
+cargo run --example friends -- http://localhost:8090 # friends, on a server whose room_size is at least 3
 ```
 
 ## Methods
@@ -100,3 +101,120 @@ Send to device: to a connected device, `live.send` a `command` with `play_item` 
 When the connection drops, reconnect with backoff (one second, doubling to a minute, with jitter, reset after a minute connected) and a fresh hello; after `rate_limited` or `maintenance`, wait `retry_after_ms` first.
 
 Collections' `change` bytes, and a snapshot's `body`, are the app's, as spec/v1/collections.md writes them. A new device restores each collection's current snapshot (`GET /v1/sync/snapshots?collection=<c>`, `account.snapshot_pick`) before it pulls.
+
+## Friends
+
+Friends, activity, rooms, shared playlists and blends (spec/v1/friends.md) are run by this crate. The app does three things: it carries out the HTTP requests it is given, passes on live frames, and draws the state. It holds no protocol logic of its own and never sees a group, a commit or a key.
+
+Only with a server whose `GET /v1/status` answers `features.friends: true`; with another, the app shows nothing of friends.
+
+### The loop
+
+| Method | Params | Answer |
+|---|---|---|
+| `friends.open` | `account`, `store` (what `friends.save` gave, or null), `now_ms` | `state_version`. Once, after `account.open` |
+| `friends.save` | `account` | `store`: an opaque sealed text. It is safe in the profile's folder beside the state file; without the keys file it cannot be opened |
+| `friends.wake` | `account`, `reason` (`start`, `mail`, `friends`, `timer`, `chain`), `now_ms` | -. Says there may be something to fetch |
+| `friends.next` | `account`, `now_ms` | `request`: null, or `id`, `method`, `path` (from the origin, with its query) and `body` (base64, or null). `events`, `frames`. With no request, `wait_ms`: when something held back can be tried again, or null |
+| `friends.done` | `account`, `id`, `status` (the HTTP status), `body` (base64, whatever came), `now_ms` | `events`, `frames` |
+| `friends.failed` | `account`, `id`, `now_ms` | -. No answer came (offline, timeout): it is asked again later |
+| `friends.state` | `account`, `now_ms` | the whole state to draw, below |
+| `friends.act` | `account`, `action`, the action's own params, `now_ms` | `events`, `frames`, and what the action says it answers |
+
+One loop at a time per account, on a background thread:
+
+1. `friends.next`. A null `request`: stop, save, and wait for a reason to wake, or for `wait_ms` if it is not null. Take its `events` and `frames` as in 4.
+2. Carry it out with the session's `Authorization` header and `application/x-protobuf`, as every other request. On `401`, sign in again and repeat the same request.
+3. `friends.done` with whatever status and body came back, errors included; the crate reads the error code itself. Only when nothing came back, `friends.failed`, and stop the loop until the connection is back or 30 seconds pass.
+4. Send `frames` on the live connection if it is up; drop them if it is not. Show `events`. Go to 1.
+
+**Save with `friends.save` after every loop and after every `friends.act`, before the app sleeps.** The mail a loop handled is acknowledged only by a later request, so a crash repeats work and loses none.
+
+Run the loop after `friends.open`, when the live connection is welcomed (`wake` `start`), on the live answers `mail_hint` (`mail`) and `friends_hint` (`friends`), after the chain or the key updates changed (`chain`), after every `friends.act` and `friends.apply`, when `wait_ms` has passed (no `wake` needed), and every 15 minutes while the app is open (`timer`).
+
+`live.read` gains three answers: `mail_hint`, `friends_hint`, and `friends` with `events` and `frames`, for a message from a friend that needed no request. When `friends` says `more: true`, run the loop as well.
+
+The `friends` collection is the crate's too. Give it every pulled change with `friends.apply` (`account`, `changes` as `account.pull` answers them; others are skipped) and its snapshots with `friends.apply_snapshot` / `friends.snapshot` (`body`), as with `playlists.*`; it writes its own ops to the account, so push when `account.info` shows any `pending`.
+
+### The state
+
+`friends.state` answers this. Ids are hex, `item` is as in Live (or null), pictures are base64 JPEG or null. Lists are in the order to show them.
+
+```json
+{
+  "version": 12,
+  "ready": true,
+  "me": {"account_id": "..", "username": "ivor", "name": "Ivor", "bio": "", "favourite": null, "picture": null, "hidden": false, "sharing": true},
+  "friends": [{
+    "account_id": "..", "name": "..", "username": "..", "bio": "..", "favourite": null, "picture": null,
+    "since_ms": 0, "by": "invite", "verified": false, "warning": null,
+    "sharing": false, "shares_with_me": true,
+    "activity": {"now": null, "live": false, "at_ms": 0, "recent": [{"item": {}, "played_ms": 0}]}
+  }],
+  "incoming": [{"request_id": "..", "username": "..", "name": "..", "picture": null, "note": "..", "created_ms": 0, "readable": true}],
+  "outgoing": [{"request_id": "..", "username": "..", "created_ms": 0, "sending": false}],
+  "blocked": [{"account_id": "..", "name": ".."}],
+  "invites": [{"invite_id": "..", "link": "..", "expires_ms": 0, "uses_left": 1}],
+  "received": [{"letter_id": "..", "from": "<account id>", "name": "..", "item": {}, "note": "..", "sent_ms": 0, "seen": false}],
+  "room_invites": [{"room": "..", "from": "..", "title": "..", "item": null, "sent_ms": 0}],
+  "room": null,
+  "playlist_invites": [{"playlist": "..", "from": "..", "name": "..", "songs": 12, "sent_ms": 0}],
+  "playlists": [{"playlist": "..", "name": "..", "summary": "..", "owner": "..", "mine": true, "members": [".."], "invited": [".."], "names": {"<account id>": ".."}, "songs": 12, "changed_ms": 0}],
+  "blend_invites": [{"blend": "..", "from": "..", "sent_ms": 0}],
+  "blends": [{"blend": "..", "with": "..", "status": "waiting", "week": 0, "songs": [{"item": {}, "from": "both"}], "match_percent": 0, "needs_sample": false}],
+  "busy": ["set_username"]
+}
+```
+
+- `ready` is false until the first loop has ended; draw a loading state, not an empty one.
+- `warning` is `forked` (their devices list changed in a way it must not; nothing is sent to them) or null.
+- `activity.now` is a presence (Live), `live` false once it is over 90 seconds old. `at_ms` is when anything last came. `activity` is null when they share nothing.
+- `me.sharing` is whether anyone gets this account's activity now. `invites[].link` is null when this device does not have the link yet. `playlists[].names` names every member, friends or not; `name` in `received` stays when the friend does not.
+- `room` is `{"room", "title", "joined" (false until the host let this device in), "host" (account id), "hosting", "open_control", "members": [{"account_id", "name", "picture", "me"}], "invited": [..], "state": null or {"version", "current": {"occurrence_id", "item", "added_by"} or null, "position_ms", "at_server_ms", "playing", "rate_permille", "queue": [..]}, "chat": [{"from", "text", "at_ms"}], "can_control"}`. One room at a time.
+- A blend's `status` is `waiting` (for the other's sample) or `ready`; `from` is `both`, `me` or `them`.
+- `needs_sample`: give one with `blend_sample`. `busy` names the actions still on their way.
+
+### Actions
+
+| `action` | Params | Note |
+|---|---|---|
+| `set_profile` | any of `name`, `bio` (160 bytes), `favourite` (item or null), `picture` (a square JPEG of at most 24 KB, or null) | The app scales the picture, 256 px is plenty |
+| `check_username` | `username` | Answers `ok` or `problem`: `short`, `long`, `letters`, `start`. No request |
+| `set_username`, `clear_username` | `username` / - | `error` events: `username_taken`, `rate_limited` |
+| `create_invite`, `withdraw_invite` | `uses` (1), `valid_ms` (7 days) / `invite_id` | Answers `link`, `invite_id` and `expires_ms` at once; the link works after `invite_ready` |
+| `read_link` | `link` | Answers `origin`, `invite_id`, `same_server`. No request |
+| `add_by_link`, `add_by_username` | `link` / `username`; `note` (200 bytes) | Ends in `friend_added`, `request_sent`, or `error`: `not_found`, `already_friends`, `other_server`, `bad_link`, `yourself` |
+| `accept_request`, `decline_request`, `withdraw_request` | `request_id`; accept: `share` | |
+| `remove_friend`, `unblock` | `account_id`; remove: `block` | |
+| `set_sharing`, `set_hidden` | `account_id`, `share` / `hidden` | |
+| `safety_code`, `set_verified` | `account_id` / + `verified` | Answers `digits` (60) and `qr` / - |
+| `check_safety_qr` | `account_id`, `qr` (as scanned) | Answers `match`; a match also marks them verified |
+| `activity` | `presence` (Live's, or null when idle), `recent` (`item`, `played_ms`, newest first) | On every change and every 30 seconds while playing. Not in incognito: then `presence` null and `incognito` true |
+| `send_item` | `to` (account ids), `item` (any kind), `note` (280 bytes) | |
+| `seen_item`, `remove_item` | `letter_id` | |
+| `room_start` | `title`, `item` (or null), `invite` (account ids), `open_control` | Answers `room`. `error`: `in_room` when in one already, `limit_reached` when the plan's rooms are open |
+| `room_invite`, `room_answer` | `invite` / `room`, `join` | Host only (`not_hosting`) / joining while in another room is `in_room`: leave it first |
+| `room_state` | `current`, `queue` (`occurrence_id` or null for a new one, `item`, `added_by` or null), `position_ms`, `playing`, `rate_permille`, `open_control` | Host only: on every change and every 10 seconds |
+| `room_command` | `command` (`play`, `pause`, `next`, `previous`, `seek`, `queue_add`, `queue_move`, `queue_remove`, `play_item`), and Live's fields for it | Anyone when `can_control` (else `not_allowed`). The host's app gets it as an event, its own never |
+| `room_follow` | `position_ms`, `playing`, `item_id` (the YouTube id it has on, or null) | A member's app, every second: answers `do`: `none`, `rate` (`rate_permille`), `seek` (`position_ms`), `play`, `pause`, `load` (`item`, `position_ms`, `playing`), `stop` |
+| `room_react`, `room_chat` | `emoji` / `text` (500 bytes) | |
+| `room_give_host`, `room_leave`, `room_end` | `account_id` / - / - | |
+| `playlist_create` | `name`, `summary`, `songs` (as `likes` writes songs), `invite` | Answers `playlist` |
+| `playlist_get` | `playlist` | Answers `name`, `summary`, `songs`: each song with `added_by` |
+| `playlist_edit` | `playlist`, and as it now is: `name`, `summary`, `songs` | As `playlists.edit`: the crate finds what changed |
+| `playlist_invite`, `playlist_answer` | `playlist`, `invite` / `playlist`, `join` | |
+| `playlist_remove_member`, `playlist_leave`, `playlist_delete` | `playlist`, `account_id` / `playlist` / `playlist` | Owner / member / owner; `not_owner` otherwise |
+| `blend_start`, `blend_answer`, `blend_end` | `account_id` / `blend`, `join` / `blend` | |
+| `blend_sample` | `songs`: up to 150 of the most played in the last 90 days, `item` and `plays`, most first | One sample serves every blend that needs one |
+
+### Codes an action answers itself
+
+`bad_link`, `other_server`, `yourself`, `unreadable` (a request whose sender cannot be read; decline it), `already_friends`, `in_room`, `not_hosting`, `not_allowed`, `not_owner`. They come as `error` events, like the server's.
+
+### Events
+
+Each has a `type`. After any event, read `friends.state` again.
+
+`changed`; `error` (`action`, `code`, `retry_after_ms` or null, and the action's ids; show it as the action's failure, whatever the code); `invite_ready` (`invite_id`); `request_sent`, `request_received` (`request_id`, `name`, `username`); `friend_added` (`account_id`, `name`); `item_received` (`letter_id`, `from`, `name`, `item`, `note`); `room_invited` (`room`, `from`, `name`, `title`); `room_joined`, `room_changed` (its state: follow it), `room_ended` (`reason`: `ended`, `left`, `lost`), `room_host` (`hosting`); `room_command` (host: `command`, its fields, `from`: carry it out, then `room_state`); `room_reaction` (`from`, `emoji`), `room_message` (`from`, `text`); `playlist_invited` (`playlist`, `from`, `name` of the playlist, `by`: the friend's name), `playlist_changed` (`playlist`), `playlist_gone` (`playlist`, `name`); `blend_invited` (`blend`, `from`, `name`), `blend_ready` (`blend`, `with`); `security_warning` (`account_id`, `name`). Every room event carries `room`.
+
+Worth a notification while the app is in the background: `request_received`, `friend_added`, `item_received`, `room_invited`, `playlist_invited`, `blend_invited`.

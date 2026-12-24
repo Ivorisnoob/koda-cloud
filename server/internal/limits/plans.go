@@ -23,10 +23,25 @@ type Plan struct {
 	OpenRooms            int  `yaml:"open_rooms" json:"open_rooms"`
 	ServerSmartFeatures  bool `yaml:"server_smart_features" json:"server_smart_features"`
 	UploadAlertsChannels int  `yaml:"upload_alerts_channels" json:"upload_alerts_channels"`
+	// Friends is how many friends an account can have, SharedPlaylists how
+	// many shared playlists it can own (spec/v1/friends.md).
+	Friends         int `yaml:"friends" json:"friends"`
+	SharedPlaylists int `yaml:"shared_playlists" json:"shared_playlists"`
 }
 
+// NewPlan is what a configured plan starts from: the limits that came after
+// the first release have a default, so an older configuration keeps working.
+func NewPlan() Plan { return Plan{Friends: 200, SharedPlaylists: 20} }
+
+// The most a plan may allow. An account's friends are listed and told of
+// changes one by one, so these stay far below maxLimit.
+const (
+	maxFriends         = 5000
+	maxSharedPlaylists = 1000
+)
+
 // PlanFields lists the configuration keys of a plan.
-var PlanFields = []string{"devices", "restore_days", "blob_mb", "sync_mb", "room_size", "open_rooms", "server_smart_features", "upload_alerts_channels"}
+var PlanFields = []string{"devices", "restore_days", "blob_mb", "sync_mb", "room_size", "open_rooms", "server_smart_features", "upload_alerts_channels", "friends", "shared_playlists"}
 
 // maxLimit keeps every configured limit far inside the wire types.
 const maxLimit = 1 << 30
@@ -43,6 +58,12 @@ func (p Plan) Validate() error {
 		if v < 0 || v > maxLimit {
 			return fmt.Errorf("%s must be between 0 and %d", name, maxLimit)
 		}
+	}
+	if p.Friends < 0 || p.Friends > maxFriends {
+		return fmt.Errorf("friends must be between 0 and %d", maxFriends)
+	}
+	if p.SharedPlaylists < 0 || p.SharedPlaylists > maxSharedPlaylists {
+		return fmt.Errorf("shared_playlists must be between 0 and %d", maxSharedPlaylists)
 	}
 	return nil
 }
@@ -61,6 +82,8 @@ func (p Plan) Wire() *cloudv1.Limits {
 		OpenRooms:            uint32(p.OpenRooms),
 		ServerSmartFeatures:  p.ServerSmartFeatures,
 		UploadAlertsChannels: uint32(p.UploadAlertsChannels),
+		Friends:              uint32(p.Friends),
+		SharedPlaylists:      uint32(p.SharedPlaylists),
 	}
 }
 
@@ -83,8 +106,8 @@ func DefaultPlans() Plans {
 	return Plans{
 		Default: "free",
 		ByName: map[string]Plan{
-			"free": {Devices: 3, RestoreDays: 7, BlobMB: 50, SyncMB: 50, RoomSize: 2, OpenRooms: 1},
-			"pro":  {Devices: 10, RestoreDays: 365, BlobMB: 1000, SyncMB: 500, RoomSize: 20, OpenRooms: 5, ServerSmartFeatures: true, UploadAlertsChannels: 500},
+			"free": {Devices: 3, RestoreDays: 7, BlobMB: 50, SyncMB: 50, RoomSize: 2, OpenRooms: 1, Friends: 200, SharedPlaylists: 20},
+			"pro":  {Devices: 10, RestoreDays: 365, BlobMB: 1000, SyncMB: 500, RoomSize: 20, OpenRooms: 5, ServerSmartFeatures: true, UploadAlertsChannels: 500, Friends: 200, SharedPlaylists: 20},
 		},
 	}
 }

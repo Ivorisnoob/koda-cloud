@@ -18,7 +18,7 @@ use crate::sig::{self, contexts};
 use crate::{Error, Result};
 
 /// The collections of sync.md, in its order.
-pub const COLLECTIONS: [&str; 13] = [
+pub const COLLECTIONS: [&str; 14] = [
     "history",
     "likes",
     "playlists",
@@ -32,6 +32,7 @@ pub const COLLECTIONS: [&str; 13] = [
     "inbox",
     "own_playlists",
     "keep_offline",
+    "friends",
 ];
 
 /// Whether `c` is a collection of v1.

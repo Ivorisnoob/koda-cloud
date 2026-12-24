@@ -42,6 +42,12 @@ pub mod contexts {
     pub const SNAPSHOT: &str = "koda-cloud/v1/snapshot";
     /// A self message's payload, by the sender's DSK.
     pub const SELF: &str = "koda-cloud/v1/self";
+    /// An account's card, by the AIK in force.
+    pub const ACCOUNT_CARD: &str = "koda-cloud/v1/account-card";
+    /// A friend hello, by the sender's AIK in force.
+    pub const FRIEND_HELLO: &str = "koda-cloud/v1/friend-hello";
+    /// A letter's payload, by the sending device's DSK.
+    pub const LETTER: &str = "koda-cloud/v1/letter";
 }
 
 /// Checks 1 to 3 of signatures.md: canonical, on the curve, not of small

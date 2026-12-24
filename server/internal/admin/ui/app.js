@@ -490,7 +490,7 @@ function renderServer() {
   }
   $("live").replaceChildren(el("dl", { class: "live" }, rows.map(([k, v]) => el("div", {}, el("dt", { text: k }), el("dd", { text: v ?? "" })))));
 
-  const cols = [["devices", "Devices"], ["sync_mb", "Sync MB"], ["blob_mb", "Files MB"], ["restore_days", "Restore days"], ["room_size", "Room size"], ["open_rooms", "Open rooms"]];
+  const cols = [["devices", "Devices"], ["sync_mb", "Sync MB"], ["blob_mb", "Files MB"], ["restore_days", "Restore days"], ["room_size", "Room size"], ["open_rooms", "Open rooms"], ["friends", "Friends"], ["shared_playlists", "Shared playlists"]];
   $("plans").replaceChildren(
     el("thead", {}, el("tr", {}, el("th", { scope: "col", text: "Plan" }), cols.map(([, h]) => el("th", { scope: "col", text: h })))),
     el("tbody", {}, o.plans.map((p) => el("tr", {},

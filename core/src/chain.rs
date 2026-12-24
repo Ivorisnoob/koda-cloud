@@ -75,6 +75,18 @@ pub fn handover_message(account_id: &[u8; 16], seq: u64, prev: &[u8; 32], old: &
     [&account_id[..], &seq.to_be_bytes(), prev, old, new].concat()
 }
 
+/// The hand-over and possession signatures inside a removal's payload, to
+/// show the hand-over on its own (friends.md, "The card").
+pub(crate) fn removal_signatures(payload: &[u8]) -> Result<([u8; 64], [u8; 64])> {
+    let (m, body) = decode_payload(payload)?;
+    if body != 12 {
+        return Err(Error::Malformed("not a removal"));
+    }
+    let r = pb::decode(m.bytes(12), REMOVE_DEVICE)?;
+    let take = |b: &[u8]| b.try_into().map_err(|_| Error::Malformed("signature size"));
+    Ok((take(r.bytes(4))?, take(r.bytes(5))?))
+}
+
 /// A device as a link admitted it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {

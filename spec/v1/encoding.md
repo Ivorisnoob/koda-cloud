@@ -64,15 +64,17 @@ Milliseconds since the Unix epoch, UTC, as `int64`.
 | 400 | `stale_epoch` | A new sync op under a key epoch other than the account's (sync.md) |
 | 401 | `session_expired` | No, unknown, malformed or expired session token |
 | 401 | `device_removed` | The device has been removed from its account's chain |
-| 403 | `not_a_member` | (rooms, later) |
+| 403 | `not_a_member` | The device is not in the group, or its account may not do this to it (friends.md) |
 | 403 | `limit_reached` | An account limit; see `limit`. `devices` also answers a push from a device over its plan's device limit, which is read-only |
 | 403 | `registration_closed` | Account creation is closed, or the registration code is missing or not valid |
 | 404 | `not_found` | Also for anything the caller may not know exists, and every way of not being a participant of a pairing mailbox |
 | 405 | `method_not_allowed` | The path exists, the method does not |
 | 409 | `sequence_conflict` | A sync op that neither retries a stored one nor continues its feed (sync.md), or a pairing message that does not continue its sender's sequence (pairing.md) |
 | 409 | `chain_conflict` | A link does not continue the chain (see chain.md) |
-| 409 | `epoch_conflict` | (MLS, later) |
+| 409 | `epoch_conflict` | A commit or group message for an epoch other than the group's current one (friends.md) |
 | 409 | `account_exists` | An account with that id exists, or another account has that recovery key (recovery.md) |
+| 409 | `username_taken` | Someone has the name, it is held after they gave it up, or it is reserved (friends.md) |
+| 409 | `already_friends` | A friend request to a friend (friends.md) |
 | 429 | `rate_limited` | With `retry_after_ms` |
 | 500 | `internal` | A server fault; nothing about it is returned |
 | 503 | `maintenance` | With `retry_after_ms` |

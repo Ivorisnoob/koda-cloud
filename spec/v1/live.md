@@ -39,15 +39,17 @@ Welcome { device_id, server_ms, session_expires_ms, online_device_ids }
 | `self` | both | `SelfFrame` | Sealed messages between the account's devices (below) |
 | `error` | server | `ErrorFrame{error}` | A frame was refused (below) |
 | `bye` | server | `Bye{reason}` | The server is closing the connection |
-| `mls` | | | Reserved for the MLS milestone; refused until then |
+| `mls` | both | `GroupFrame{group_id, message}` | An MLS message to the other connected members of a group, not kept (friends.md, "Groups") |
+| `mail_hint` | server | `MailHint{}` | Mail was added for this device; read `GET /v1/mail` (friends.md) |
+| `friends_hint` | server | `FriendsHint{}` | The account's friends, requests, invites or blocks changed, or a friend's chain, card or username; read `GET /v1/friends` (friends.md) |
 
 A frame whose type the device may not send, or whose body does not decode, gets `error{malformed}` and the connection closes with 1008. Unknown fields inside a body are ignored, as in requests (protocol.md section 1).
 
-**Hints carry nothing but that something changed.** `sync_hint` goes to the account's connected devices other than the pusher after each accepted push (a push of retries only sends one too; the pull finds nothing); `chain_hint` to its connected devices other than the submitter after a new link is stored, whichever route appended it (a chain append, which is also how pairing adds a device, or recovery). Neither replaces pulling: a device pulls and fetches the chain whenever it connects, and on a timer as before, because hints are best effort.
+**Hints carry nothing but that something changed.** `sync_hint` goes to the account's connected devices other than the pusher after each accepted push (a push of retries only sends one too; the pull finds nothing); `chain_hint` to its connected devices other than the submitter after a new link is stored, whichever route appended it (a chain append, which is also how pairing adds a device, or recovery). `mail_hint` goes to the device the mail is for, and `friends_hint` to the connected devices of the accounts a change concerns, but not to the device that made it. None replaces asking: a device pulls, fetches the chain and reads its friends and mail whenever it connects, and on a timer as before, because hints are best effort.
 
 **Peers come from connections**, not from what devices say: a device is online while it has a connection. The list is metadata the server holds anyway (who is connected); a server can lie about it, so apps use it to show "online" and never to decide anything about keys or trust.
 
-**Rate.** `clock` and `self` frames count against `live_frame` per device (server.md section 5): 120 a minute with bursts of 60. A frame over the limit is dropped and answered with `error{rate_limited, retry_after_ms}`; the connection stays open.
+**Rate.** `clock`, `self` and `mls` frames count against `live_frame` per device (server.md section 5): 120 a minute with bursts of 60. A frame over the limit is dropped and answered with `error{rate_limited, retry_after_ms}`; the connection stays open.
 
 **Closing.** The server sends `bye` and closes with status 1000 when:
 

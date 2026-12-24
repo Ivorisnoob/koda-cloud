@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/Ivorisnoob/koda-cloud/server/internal/ids"
 )
@@ -200,18 +201,11 @@ func (d *DB) AdminSetPlan(ctx context.Context, id ids.ID, plan string) error {
 // operator. It is the same deletion as the account's own (DeleteAccount),
 // without a device's signature: the operator holds the database anyway.
 func (d *DB) AdminDeleteAccount(ctx context.Context, id ids.ID) error {
-	return d.b.writeTx(ctx, func(q queries) error {
-		if _, err := q.getAccount(ctx, id[:], true); err != nil {
+	return d.changeTx(ctx, ids.ID{}, time.Now().UnixMilli(), func(t *txn) error {
+		if _, err := t.lockAccounts(ctx, []ids.ID{id}); err != nil {
 			return err
 		}
-		n, err := q.deleteAccount(ctx, id[:])
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return ErrConflict
-		}
-		return nil
+		return t.deleteAccount(ctx, id)
 	})
 }
 

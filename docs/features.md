@@ -66,10 +66,12 @@ Where Koda Cloud does more than Apple Music or Spotify: it works the same way on
 Opt-in at every step. Nothing about you is visible to anyone until you choose to share it.
 
 ### Friends
-- **Add a friend with a link or a QR code.** There is no searchable directory of people, so nobody can find you who you did not invite.
+- **Add a friend with a link or a QR code**, or by username. A username is optional. There is no searchable directory of people: without your link or your exact username, nobody can find you, and a request by username waits until you accept it.
+- **A profile** friends see: a name, a picture, a few words and a favourite song. Only friends can read it.
 - **Verify a friend** (optional) by comparing a short safety code in person, as in Signal.
 - **Friend activity.** See what friends are playing now and recently, if they share it. Sharing is per friend: share with your partner and not your manager.
 - **Hide yourself** from everyone in one switch; incognito does it automatically.
+- **Send a song, album, playlist or video** to a friend with a short note. It waits for them if they are away.
 - **Remove or block** a friend: they stop seeing anything at once, and the key they had is replaced.
 
 ### Listen together
@@ -83,7 +85,7 @@ Opt-in at every step. Nothing about you is visible to anyone until you choose to
 
 ### Shared playlists
 - **Playlists several friends can edit**, merged the same way your own devices merge.
-- **Blend**: a playlist made from two people's listening, computed on their devices from their own histories. A Blend that refreshes itself each week runs as a server-side job only for people who turn it on; see [Smart features](#smart-features).
+- **Blend**: a playlist made from two people's listening, computed on their devices from their own histories, with how well they match. It refreshes each week once both have opened the app; nothing of it runs on the server.
 
 ---
 

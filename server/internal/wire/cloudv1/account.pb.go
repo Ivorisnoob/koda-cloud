@@ -185,9 +185,13 @@ type Limits struct {
 	ServerSmartFeatures  bool                   `protobuf:"varint,6,opt,name=server_smart_features,json=serverSmartFeatures,proto3" json:"server_smart_features,omitempty"`
 	UploadAlertsChannels uint32                 `protobuf:"varint,7,opt,name=upload_alerts_channels,json=uploadAlertsChannels,proto3" json:"upload_alerts_channels,omitempty"`
 	// Sync storage: op and snapshot ciphertext together (spec/v1/sync.md).
-	SyncBytes     uint64 `protobuf:"varint,8,opt,name=sync_bytes,json=syncBytes,proto3" json:"sync_bytes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SyncBytes uint64 `protobuf:"varint,8,opt,name=sync_bytes,json=syncBytes,proto3" json:"sync_bytes,omitempty"`
+	// How many friends the account can have, and shared playlists it can own
+	// (spec/v1/friends.md).
+	Friends         uint32 `protobuf:"varint,9,opt,name=friends,proto3" json:"friends,omitempty"`
+	SharedPlaylists uint32 `protobuf:"varint,10,opt,name=shared_playlists,json=sharedPlaylists,proto3" json:"shared_playlists,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Limits) Reset() {
@@ -272,6 +276,20 @@ func (x *Limits) GetUploadAlertsChannels() uint32 {
 func (x *Limits) GetSyncBytes() uint64 {
 	if x != nil {
 		return x.SyncBytes
+	}
+	return 0
+}
+
+func (x *Limits) GetFriends() uint32 {
+	if x != nil {
+		return x.Friends
+	}
+	return 0
+}
+
+func (x *Limits) GetSharedPlaylists() uint32 {
+	if x != nil {
+		return x.SharedPlaylists
 	}
 	return 0
 }
@@ -511,7 +529,7 @@ const file_koda_cloud_v1_account_proto_rawDesc = "" +
 	"\x16registration_signature\x18\x06 \x01(\fR\x15registrationSignature\"O\n" +
 	"\x15CreateAccountResponse\x12\x19\n" +
 	"\bhead_seq\x18\x01 \x01(\x04R\aheadSeq\x12\x1b\n" +
-	"\thead_hash\x18\x02 \x01(\fR\bheadHash\"\xa9\x02\n" +
+	"\thead_hash\x18\x02 \x01(\fR\bheadHash\"\xee\x02\n" +
 	"\x06Limits\x12\x18\n" +
 	"\adevices\x18\x01 \x01(\rR\adevices\x12!\n" +
 	"\frestore_days\x18\x02 \x01(\rR\vrestoreDays\x12\x1d\n" +
@@ -523,7 +541,10 @@ const file_koda_cloud_v1_account_proto_rawDesc = "" +
 	"\x15server_smart_features\x18\x06 \x01(\bR\x13serverSmartFeatures\x124\n" +
 	"\x16upload_alerts_channels\x18\a \x01(\rR\x14uploadAlertsChannels\x12\x1d\n" +
 	"\n" +
-	"sync_bytes\x18\b \x01(\x04R\tsyncBytes\"_\n" +
+	"sync_bytes\x18\b \x01(\x04R\tsyncBytes\x12\x18\n" +
+	"\afriends\x18\t \x01(\rR\afriends\x12)\n" +
+	"\x10shared_playlists\x18\n" +
+	" \x01(\rR\x0fsharedPlaylists\"_\n" +
 	"\x05Usage\x12\x18\n" +
 	"\adevices\x18\x01 \x01(\rR\adevices\x12\x1d\n" +
 	"\n" +

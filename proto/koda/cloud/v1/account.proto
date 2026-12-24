@@ -47,6 +47,10 @@ message Limits {
   uint32 upload_alerts_channels = 7;
   // Sync storage: op and snapshot ciphertext together (spec/v1/sync.md).
   uint64 sync_bytes = 8;
+  // How many friends the account can have, and shared playlists it can own
+  // (spec/v1/friends.md).
+  uint32 friends = 9;
+  uint32 shared_playlists = 10;
 }
 
 message Usage {

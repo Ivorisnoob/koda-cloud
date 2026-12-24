@@ -151,23 +151,34 @@ Account id, device ids, device public keys, every AIK public key the account has
 ## 7. Friends, presence and rooms
 
 ### Friend invites
-- An invite is `koda-cloud://invite?v=1&s=<server>&i=<invite id>#<secret>.<AIK fingerprint>`. The server stores only the SHA-256 of the secret, the inviter, an expiry (7 days by default) and a use count (1 by default).
+- An invite is `koda-cloud://invite?v=1&s=<server>&i=<invite id>#<secret>.<AIK fingerprint>`. **The secret never reaches the server.** It stores the SHA-256 of a token derived from the secret, the inviter, an expiry (7 days by default) and a use count (1 by default); whoever uses the link shows it the token.
+- The person using the link also puts a tag under the secret inside the hello sealed to the inviter. A friend whose tag checks out is recorded as added by the link. A friendship the server made up, or an account it put in place of the one that used the link, has no such tag, and the app shows that friend as not verified.
 - The person accepting fetches the inviter's AIK from the server and **checks it against the fingerprint in the link**, so a server cannot substitute a key. If the inviter removed a device after making the link, the AIK has moved on, and the accepting app follows the hand-over statements from the fingerprinted key to the current one, as below. The accepting app then exchanges its own AIK and AXK with the inviter through the server, sealed with HPKE.
+- **Usernames are the server's word.** A username is optional, unique and matched exactly; there is no search. The server says which account has a name, and a lying one could answer with an account of its own. A friend added by name is therefore shown as not verified until the two compare the safety code. The first card seen for a friend is pinned, so the server cannot change its answer later.
 - **Following a friend's AIK.** A removal replaces the AIK (section 4). Each hand-over is a statement (account id, sequence number, previous link hash, outgoing key, new key) signed by both keys. It can be shown on its own, without the device list. A friend accepts a new AIK only through an unbroken run of hand-overs from a key it already trusts. Two different hand-overs from one key are a fork: the friend is flagged and stays on the last key it trusted until re-verified.
 - **Safety codes.** Each friendship has a 60-digit code derived from both accounts' genesis AIKs, which never change, shown as a QR to scan in person. A friend whose AIK changes other than by a valid hand-over is flagged until re-verified.
 
+Everything two friends then exchange is in [spec/v1/friends.md](../spec/v1/friends.md).
+
+### Letters
+- What has to arrive, such as a song sent to a friend, an invitation or a changed profile, is a **letter**: signed by the sending device's DSK and sealed with HPKE to the DXK of each of the friend's devices, one copy each. Its ids are bound to it, so a copy cannot be passed on, moved to another conversation or replayed.
+- Letters are sealed to device keys, not to the AXK, because a removed device still holds the AXK. A hello is sealed to the AXK, since the sender knows no devices yet; a removed device that also has the server's help could read a hello sent later, which holds a profile and a note. Nothing else is sealed to it.
+
 ### Presence
 - Your own devices receive presence encrypted with `PK(e)`, as do handoff state and remote-control commands: each signed by the sending device's DSK, checked against the verified chain, and bound to its sender and epoch ([spec/v1/live.md](../spec/v1/live.md)). The server routes them by account and device id and learns which devices are connected and when, and the size bucket, time, sender and recipients of each, never what they say or which kind they are. Which devices it reports online is the server's word, used only for display.
-- Friends receive it through an **MLS group per sharer** whose members are the friends that person shares with. Removing a friend from it is an MLS commit, so the removed friend cannot read anything after that point (forward secrecy and post-compromise security come from MLS, not from code of ours).
-- Sharing per friend is a membership choice, enforced by keys, not by a server-side filter.
+- Friends receive it through an **MLS group per sharer** whose members are that person's devices and those of the friends they share with. Removing a friend from it is an MLS commit, so the removed friend cannot read anything after that point (forward secrecy and post-compromise security come from MLS, not from code of ours).
+- Sharing per friend is a membership choice, enforced by keys, not by a server-side filter. It is off until it is turned on.
+- **A device never sends to a group of its own account while someone who should not be there still is**: a friend no longer shared with, removed or blocked, or a removed device. It commits the removal first.
 
 ### Rooms
-- A room is an MLS group whose members are the participants' devices. Each device's MLS credential is its DSK, and every device checks that the DSK appears in the participant's verified device chain.
-- **Only a member can add a member.** The server orders commits for each group (it accepts the first commit for an epoch and rejects the rest) but cannot create one. A join request reaches the host's devices; the host approves it; the host's device commits the add.
+- A room is an MLS group whose members are the participants' devices. Each device's MLS credential is its DSK, and every device checks that the DSK appears in the participant's verified device chain. For a friend that is the chain pinned to them. Two members who are not friends of each other are there because the host, a friend of both, let them in: each reads the other's chain from the server and checks the key against it, but has no link or safety code that ties that chain to a person. If the server withholds the chain, the member is neither shown nor sent to.
+- **Only a member can add a member.** The server orders commits for each group (it accepts the first commit for an epoch and rejects the rest) but cannot create one. The host approves people by inviting them: the answer to an invitation reaches the host's devices, which admit only an account they invited, and commit the add. Only the owner's devices commit, and a member refuses a commit from anyone else.
+- **Shared playlists** work the same way, owned by who made them. A member can write only to that playlist, whatever a change it sends names, and cannot keep winning with a clock set in the future.
+- **Blend** is computed on both people's devices from a sample each sends the other as a letter: at most 150 songs and how much they are played, to that one friend, after both agreed.
 - Room messages - the playing song, its position, the queue, reactions, chat - are MLS application messages. The server routes them by group id.
 
 ### What the server sees here
-That two accounts are friends; which accounts are in which room and when; the size and timing of messages. It never sees what is shared, played or said.
+Usernames and who has them; who is friends with whom, who asked whom and who blocked whom; which devices are in which group, whether it is for activity, a room or a playlist, and who owns it, and so who shares activity with whom; the time, size step, sender and recipients of each letter and message. It never sees a name, a picture, or what is shared, played or said.
 
 ---
 
@@ -185,7 +196,7 @@ That two accounts are friends; which accounts are in which room and when; the si
 ## 9. Removing a device
 
 1. Another device appends a "remove" link to the chain, signed by the outgoing AIK. A device cannot remove itself. The link names the next key epoch and a freshly generated AIK, with the hand-over signed by both keys (section 4). The removal, the move to the new epoch and the move to the new AIK are one step.
-2. It generates the new ARK for that epoch and seals it, with the new AIK, with HPKE to each remaining device's DXK, itself included: one **key update** per device, signed by the new AIK so a device accepts it only from a holder of that key, and bound to the link, the epoch and the recipient ([spec/v1/keys.md](../spec/v1/keys.md)). It then rotates the account's presence and MLS memberships.
+2. It generates the new ARK for that epoch and seals it, with the new AIK, with HPKE to each remaining device's DXK, itself included: one **key update** per device, signed by the new AIK so a device accepts it only from a holder of that key, and bound to the link, the epoch and the recipient ([spec/v1/keys.md](../spec/v1/keys.md)). Presence moves with the epoch. The removed device's leaves are committed out of the account's own MLS groups before anything more is sent to them, and friends do the same in theirs as soon as their devices have fetched the removal.
 3. In the same request it sends the key updates and the recovery bundle, re-sealed with the new AIK and ARK (section 10). The server stores the link, puts the new AIK in force, stores one key update for each device active after the link (it refuses a request that misses one or names another device), replaces the bundle, and revokes the removed device's sessions and deletes its key updates, all in one transaction, and refuses the removed device's key from then on. Each device fetches its own key updates with its session and checks them against its verified chain.
 4. Everything written after the rotation uses the new epoch, and every later link must be signed by the new AIK. Data the removed device already had, it keeps - no system can take back what a device has already read - but it cannot read anything new, and the AIK it holds can no longer add a device or change the chain.
 

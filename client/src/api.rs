@@ -20,6 +20,7 @@ use x25519_dalek::StaticSecret;
 
 use crate::account::{self, Account, copy_secrets};
 use crate::codec::{array, b32, b64, b64url, hex, read, unb64, unhex};
+use crate::friends::Friends;
 use crate::live::{self, Frame};
 use crate::recover::Recovering;
 
@@ -46,6 +47,8 @@ struct Registry {
     pairs: HashMap<u64, Pair>,
     recoveries: HashMap<u64, Recovering>,
     playlists: HashMap<u64, Playlists>,
+    /// By account handle.
+    friends: HashMap<u64, Friends>,
 }
 
 impl Registry {
@@ -193,6 +196,100 @@ fn lists_and_account<'a>(
     Ok((pl, a))
 }
 
+/// An account's friends, with the account they are of.
+fn friends<'a>(reg: &'a mut Registry, p: &Value) -> Result<(&'a mut Friends, &'a mut Account)> {
+    let id = n(p, "account")?;
+    let a = reg
+        .accounts
+        .get_mut(&id)
+        .ok_or(Error::Malformed("no such account handle"))?;
+    let f = reg
+        .friends
+        .get_mut(&id)
+        .ok_or(Error::Malformed("friends are not open"))?;
+    Ok((f, a))
+}
+
+/// What a friends call gives back besides its own answer: events to show,
+/// and live frames to send.
+fn outcome(f: &mut Friends, mut answer: Value) -> Value {
+    let o = f.take();
+    answer["events"] = Value::Array(o.events);
+    answer["frames"] = json!(o.frames);
+    answer["state_version"] = json!(f.version());
+    answer
+}
+
+/// Pulled changes, as `account.pull` answers them.
+fn changes_from(v: &Value) -> Result<Vec<account::Change>> {
+    v.as_array()
+        .ok_or(Error::Malformed("changes"))?
+        .iter()
+        .map(|c| {
+            Ok(account::Change {
+                collection: s(c, "collection")?.to_owned(),
+                change: s(c, "change")?.to_owned(),
+                hlc_ms: c["hlc_ms"].as_i64().ok_or(Error::Malformed("hlc_ms"))?,
+                hlc_count: c["hlc_count"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or(Error::Malformed("hlc_count"))?,
+                device_id: s(c, "device_id")?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+fn friends_call(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
+    let now = ms(p);
+    if method == "friends.open" {
+        let id = n(p, "account")?;
+        let f = Friends::open(acct(reg, p)?, p["store"].as_str());
+        let version = f.version();
+        reg.friends.insert(id, f);
+        return Ok(json!({ "state_version": version }));
+    }
+    let (f, a) = friends(reg, p)?;
+    match method {
+        "friends.save" => Ok(json!({"store": f.save(a)?})),
+        "friends.wake" => {
+            f.wake(p["reason"].as_str().unwrap_or(""));
+            Ok(json!({}))
+        }
+        "friends.next" => {
+            let now = now?;
+            let request = f.next(a, now)?;
+            let wait = request.is_none().then(|| f.wait_ms(now)).flatten();
+            Ok(outcome(f, json!({"request": request, "wait_ms": wait})))
+        }
+        "friends.done" => {
+            let status = u16::try_from(n(p, "status")?).map_err(|_| Error::Malformed("status"))?;
+            let body = unb64(p["body"].as_str().unwrap_or(""))?;
+            f.done(a, n(p, "id")?, status, &body, now?)?;
+            Ok(outcome(f, json!({})))
+        }
+        "friends.failed" => {
+            f.failed(n(p, "id")?);
+            Ok(json!({}))
+        }
+        "friends.state" => Ok(f.state(a, now?)),
+        "friends.act" => {
+            let answer = f.act(a, p, now?)?;
+            Ok(outcome(f, answer))
+        }
+        "friends.apply" => {
+            f.apply(a, &changes_from(&p["changes"])?, now?)?;
+            Ok(outcome(f, json!({})))
+        }
+        "friends.apply_snapshot" => {
+            f.apply_snapshot(a, &bytes(p, "body")?, now?)?;
+            Ok(outcome(f, json!({})))
+        }
+        "friends.snapshot" => Ok(json!({"body": b64(&f.snapshot())})),
+        _ => Err(Error::Malformed("unknown method")),
+    }
+}
+
 fn recovering<'a>(reg: &'a mut Registry, p: &Value) -> Result<&'a mut Recovering> {
     reg.recoveries
         .get_mut(&n(p, "recovery")?)
@@ -252,7 +349,9 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
             Ok(json!({ "account": id }))
         }
         "account.close" => {
-            reg.accounts.remove(&n(p, "account")?);
+            let id = n(p, "account")?;
+            reg.friends.remove(&id);
+            reg.accounts.remove(&id);
             Ok(json!({}))
         }
         "account.files" => {
@@ -850,8 +949,18 @@ fn dispatch(reg: &mut Registry, method: &str, p: &Value) -> Result<Value> {
         "live.read" => {
             let now = ms(p)?;
             let frame = bytes(p, "frame")?;
+            if let Frame::Group { group_id, message } = live::read_frame(&frame)? {
+                // Without friends open, nobody is here to read it.
+                let Ok((f, a)) = friends(reg, p) else {
+                    return Ok(json!({"type": "unknown", "frame_type": 5}));
+                };
+                f.frame(a, &group_id, &message, now)?;
+                let more = f.waiting();
+                return Ok(outcome(f, json!({"type": "friends", "more": more})));
+            }
             read_live(acct(reg, p)?, &frame, now)
         }
+        m if m.starts_with("friends.") => friends_call(reg, m, p),
         _ => Err(Error::Malformed("unknown method")),
     }
 }
@@ -896,6 +1005,9 @@ fn read_live(a: &mut Account, frame: &[u8], now: i64) -> Result<Value> {
             code,
             retry_after_ms,
         } => json!({"type": "error", "code": code, "retry_after_ms": retry_after_ms}),
+        Frame::MailHint => json!({"type": "mail_hint"}),
+        Frame::FriendsHint => json!({"type": "friends_hint"}),
+        Frame::Group { .. } => json!({"type": "unknown", "frame_type": 5}),
         Frame::Bye(reason) => json!({"type": "bye", "reason": reason}),
         Frame::Unknown(t) => json!({"type": "unknown", "frame_type": t}),
     })

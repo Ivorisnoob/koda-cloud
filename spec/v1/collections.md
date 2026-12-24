@@ -164,6 +164,10 @@ What a device sends to another of the account's devices that is not connected (l
 - An item with an `action` or `kind` the device cannot read, or a `to` that is not a device id, is left alone ([Encoding](#encoding)).
 - A snapshot of `inbox` may leave out removed keys and items sent more than 30 days before: a key is written once and then only removed, so nothing brings a left-out key back.
 
+## `friends`
+
+What an account keeps about its friends, written and read by the shared client only: friends.md, "The `friends` collection".
+
 ## Snapshots
 
 A snapshot's `body` (data.md, "Snapshots") is the collection's state, in one form for every collection: each key's newest change with its clock, so that restoring a snapshot is applying changes, whatever the merge.

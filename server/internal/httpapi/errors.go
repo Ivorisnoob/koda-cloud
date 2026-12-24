@@ -34,6 +34,22 @@ func toAPI(err error) *apierr.Error {
 		return apierr.New(apierr.DeviceRemoved, "store")
 	case errors.Is(err, store.ErrSessionGone):
 		return apierr.New(apierr.SessionExpired, "store")
+	case errors.Is(err, store.ErrUsernameTaken):
+		return apierr.New(apierr.UsernameTaken, "store")
+	case errors.Is(err, store.ErrAlreadyFriends):
+		return apierr.New(apierr.AlreadyFriends, "store")
+	case errors.Is(err, store.ErrNotAMember):
+		return apierr.New(apierr.NotAMember, "store")
+	case errors.Is(err, store.ErrEpochConflict):
+		return apierr.New(apierr.EpochConflict, "store")
+	case errors.Is(err, store.ErrCannotAdd):
+		return apierr.New(apierr.Malformed, "device cannot be added")
+	case errors.Is(err, store.ErrIDInUse):
+		return apierr.New(apierr.Malformed, "id in use")
+	}
+	var limit *store.LimitError
+	if errors.As(err, &limit) {
+		return apierr.Limited(limit.Limit)
 	}
 	return &apierr.Error{Code: apierr.Internal}
 }

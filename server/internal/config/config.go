@@ -143,7 +143,7 @@ func (p *Plans) UnmarshalYAML(n *yaml.Node) error {
 		if _, dup := out.ByName[k.Value]; dup {
 			return fmt.Errorf("line %d: plan %q defined twice", k.Line, k.Value)
 		}
-		plan, err := decodeStrict[limits.Plan](v, limits.PlanFields)
+		plan, err := decodeStrict(v, limits.PlanFields, limits.NewPlan())
 		if err != nil {
 			return fmt.Errorf("plans.%s: %w", k.Value, err)
 		}
@@ -163,11 +163,10 @@ func (p Plans) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// decodeStrict decodes a mapping node into T after checking its keys: a
+// decodeStrict decodes a mapping node over v after checking its keys: a
 // custom unmarshaler's Node.Decode does not inherit the decoder's
 // KnownFields setting, so plans check their own.
-func decodeStrict[T any](n *yaml.Node, known []string) (T, error) {
-	var v T
+func decodeStrict[T any](n *yaml.Node, known []string, v T) (T, error) {
 	if n.Kind != yaml.MappingNode {
 		return v, fmt.Errorf("line %d: must be a mapping", n.Line)
 	}
@@ -399,7 +398,10 @@ func (c *Config) envPlan(rest, val string) error {
 		}
 		c.Plans.ByName = m
 	}
-	p := c.Plans.ByName[name]
+	p, ok := c.Plans.ByName[name]
+	if !ok {
+		p = limits.NewPlan()
+	}
 	if field == "server_smart_features" {
 		b, err := strconv.ParseBool(val)
 		if err != nil {
@@ -426,6 +428,10 @@ func (c *Config) envPlan(rest, val string) error {
 			p.OpenRooms = v
 		case "upload_alerts_channels":
 			p.UploadAlertsChannels = v
+		case "friends":
+			p.Friends = v
+		case "shared_playlists":
+			p.SharedPlaylists = v
 		}
 	}
 	c.Plans.ByName[name] = p

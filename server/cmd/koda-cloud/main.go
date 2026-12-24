@@ -184,6 +184,10 @@ func serve(cfg *config.Config) error {
 
 	syncLog := syncstore.New(db, cfg.Plans.Plans)
 	hub := live.New(authn, lim, time.Now)
+	db.Watch(hub.Changed)
+	if err := hub.UseGroups(ctx, db); err != nil {
+		return fmt.Errorf("rooms: %w", err)
+	}
 	handler := httpapi.New(httpapi.Deps{
 		DB: db, Auth: authn, Limits: lim, Plans: cfg.Plans.Plans, Status: status, Sync: syncLog,
 		TrustedProxies: cfg.Proxies, Registration: cfg.Registration, HSTS: cfg.BehindTLS(),
@@ -246,8 +250,9 @@ func serve(cfg *config.Config) error {
 }
 
 // janitor drops idle rate-limit buckets every sweepInterval, and every
-// interval deletes expired sessions, spent challenges, pairing mailboxes
-// and recovery grants and compacts the sync log.
+// interval deletes expired sessions, spent challenges, pairing mailboxes,
+// recovery grants, and what is old among friends, mail and groups, and
+// compacts the sync log.
 //
 // The database work is skipped while no request has come in since it last
 // succeeded, so an idle server leaves its database asleep. That is safe
@@ -316,12 +321,18 @@ func cleanDatabase(ctx context.Context, db *store.DB, syncLog *syncstore.Service
 	if err == nil {
 		g, err = db.DeleteExpiredRecoveryGrants(cctx, now.UnixMilli())
 	}
+	var f store.FriendsCleanup
+	if err == nil {
+		f, err = db.CleanFriends(cctx, now.UnixMilli())
+	}
 	cancel()
 	if err != nil {
 		slog.Warn("janitor", "error", err.Error())
 		return false
 	}
-	slog.Debug("janitor", "sessions", s, "challenges", c, "mailboxes", m, "recovery_grants", g)
+	slog.Debug("janitor", "sessions", s, "challenges", c, "mailboxes", m, "recovery_grants", g,
+		"invites", f.Invites, "usernames", f.Usernames, "requests", f.Requests, "letters", f.Letters,
+		"key_packages", f.KeyPackages, "bodies", f.Bodies, "queues", f.Queues, "groups", f.Groups)
 	// Compaction takes as long as it takes, under its own deadline.
 	cctx, cancel = context.WithTimeout(ctx, compaction)
 	comp, err := syncLog.CompactAll(cctx, now)

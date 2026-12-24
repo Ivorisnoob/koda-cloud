@@ -181,9 +181,10 @@ func TestAccountDataCascades(t *testing.T) {
 		"accounts": true, "server_secrets": true, "schema_migrations": true,
 		"used_challenges": true, "registration_codes": true,
 		"pairing_mailboxes": true, "pairing_messages": true,
-		// An MLS group is shared by its members' accounts and holds no one
-		// account's data; its commits and messages cascade from devices.
-		"mls_groups": true,
+		// A deleted account's names stay held for a while, naming no account.
+		"usernames": true,
+		// A body goes with the last mail that names it.
+		"mail_bodies": true,
 	}
 	for name, body := range tables {
 		if exempt[name] {

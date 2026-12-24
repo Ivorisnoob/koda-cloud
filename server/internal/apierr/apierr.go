@@ -32,6 +32,8 @@ const (
 	MethodNotAllowed   Code = "method_not_allowed"
 	RegistrationClosed Code = "registration_closed"
 	AccountExists      Code = "account_exists"
+	UsernameTaken      Code = "username_taken"
+	AlreadyFriends     Code = "already_friends"
 	Internal           Code = "internal"
 )
 
@@ -50,7 +52,7 @@ func (c Code) Status() int {
 		return http.StatusNotFound
 	case MethodNotAllowed:
 		return http.StatusMethodNotAllowed
-	case SequenceConflict, ChainConflict, EpochConflict, AccountExists:
+	case SequenceConflict, ChainConflict, EpochConflict, AccountExists, UsernameTaken, AlreadyFriends:
 		return http.StatusConflict
 	case RateLimited:
 		return http.StatusTooManyRequests

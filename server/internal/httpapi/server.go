@@ -31,7 +31,7 @@ import (
 const ProtobufType = "application/x-protobuf"
 
 // Body limits per route (protocol.md section 7: 1 MB at most, smaller where
-// the message is small).
+// the message is small; a letter with a copy for each device is larger).
 const (
 	maxBodyDefault = 1 << 20
 	maxBodyAccount = 80 << 10 // wrapped bundle (64 KB) + genesis (8 KB) + framing
@@ -134,6 +134,34 @@ func New(d Deps) http.Handler {
 	route("GET", "/v1/sync/snapshots", a.gate(a.authed(a.handle(0, a.listSnapshots))))
 	route("PUT", "/v1/sync/snapshots/{id}/parts/{n}", a.gate(a.authed(a.limitAccount(limits.AccountPush, a.handle(maxBodyPart, a.putSnapshotPart)))))
 	route("GET", "/v1/sync/snapshots/{id}/parts/{n}", a.gate(a.authed(a.handle(0, a.getSnapshotPart))))
+
+	// Friends (spec/v1/friends.md).
+	route("PUT", "/v1/card", a.gate(a.authed(a.handle(maxBodyAuth, a.putCard))))
+	route("PUT", "/v1/username", a.gate(a.authed(a.limitAccount(limits.AccountUsernameChange, a.handle(maxBodyAuth, a.setUsername)))))
+	route("DELETE", "/v1/username", a.gate(a.authed(a.handle(0, a.deleteUsername))))
+	route("POST", "/v1/usernames/lookup", a.gate(a.authed(a.limitIP(limits.IPUsernameLookup, a.limitAccount(limits.AccountUsernameLookup, a.handle(maxBodyAuth, a.lookupUsername))))))
+	route("POST", "/v1/invites", a.gate(a.authed(a.limitAccount(limits.AccountInvite, a.handle(maxBodyAuth, a.createInvite)))))
+	route("GET", "/v1/invites/{id}", a.gate(a.authed(a.limitIP(limits.IPInviteLookup, a.handle(0, a.getInvite)))))
+	route("DELETE", "/v1/invites/{id}", a.gate(a.authed(a.handle(0, a.deleteInvite))))
+	route("POST", "/v1/friend-requests", a.gate(a.authed(a.limitAccount(limits.AccountFriendRequest, a.handle(maxBodySealed, a.requestFriend)))))
+	route("POST", "/v1/friend-requests/{id}/accept", a.gate(a.authed(a.handle(maxBodySealed, a.acceptFriend))))
+	route("DELETE", "/v1/friend-requests/{id}", a.gate(a.authed(a.handle(0, a.dropFriendRequest))))
+	route("GET", "/v1/friends", a.gate(a.authed(a.handle(0, a.getFriends))))
+	route("DELETE", "/v1/friends/{account_id}", a.gate(a.authed(a.handle(0, a.deleteFriend))))
+	route("PUT", "/v1/friends/{account_id}/hello", a.gate(a.authed(a.handle(maxBodySealed, a.putHello))))
+	route("GET", "/v1/friends/{account_id}/chain", a.gate(a.authed(a.handle(0, a.getFriendChain))))
+	route("DELETE", "/v1/blocks/{account_id}", a.gate(a.authed(a.handle(0, a.deleteBlock))))
+	route("POST", "/v1/letters", a.gate(a.authed(a.limitAccount(limits.AccountLetter, a.handle(maxBodyLetter, a.sendLetter)))))
+	route("GET", "/v1/mail", a.gate(a.authed(a.handle(0, a.getMail))))
+	route("POST", "/v1/mail/ack", a.gate(a.authed(a.handle(maxBodyAuth, a.ackMail))))
+	route("POST", "/v1/mls/key-packages", a.gate(a.authed(a.handle(maxBodyKeyPackages, a.putKeyPackages))))
+	route("POST", "/v1/mls/key-packages/claim", a.gate(a.authed(a.handle(maxBodyClaim, a.claimKeyPackages))))
+	route("POST", "/v1/mls/groups", a.gate(a.authed(a.handle(maxBodyAuth, a.createGroup))))
+	route("DELETE", "/v1/mls/groups/{id}", a.gate(a.authed(a.handle(0, a.endGroup))))
+	route("POST", "/v1/mls/groups/{id}/commit", a.gate(a.authed(a.handle(maxBodyCommit, a.commitGroup))))
+	route("POST", "/v1/mls/groups/{id}/messages", a.gate(a.authed(a.handle(maxBodyGroupMessage, a.sendGroupMessage))))
+	route("PUT", "/v1/mls/groups/{id}/owner", a.gate(a.authed(a.handle(maxBodyAuth, a.setGroupOwner))))
+	route("DELETE", "/v1/mls/groups/{id}/members/me", a.gate(a.authed(a.handle(0, a.leaveGroup))))
 
 	// Pairing has no session: the new device has no account yet. Each
 	// mailbox call carries its participant token instead.

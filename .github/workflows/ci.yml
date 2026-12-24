@@ -94,6 +94,21 @@ jobs:
   # client's own calls (create an account, pair a second device, sync both ways).
   client:
     runs-on: ubuntu-latest
+    # The end-to-end runs use it as well as SQLite.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: koda
+          POSTGRES_PASSWORD: koda
+          POSTGRES_DB: koda_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U koda -d koda_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
 
@@ -112,15 +127,32 @@ jobs:
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
 
+      # On SQLite, then on PostgreSQL. Every device of both runs comes from one address, which
+      # is more than the defaults allow, and the room has three people in it.
       - name: End to end against the server
+        env:
+          KODA_CLOUD_PLANS_FREE_ROOM_SIZE: "4"
+          KODA_CLOUD_RATE_LIMITS_IP_ACCOUNT_CREATE_BURST: "100"
+          KODA_CLOUD_RATE_LIMITS_IP_PAIRING_BURST: "1000"
+          KODA_CLOUD_RATE_LIMITS_IP_PAIRING_JOIN_BURST: "100"
+          KODA_CLOUD_RATE_LIMITS_IP_REQUEST_BURST: "10000"
         run: |
           set -euo pipefail
           (cd server && CGO_ENABLED=0 go build -o bin/koda-cloud ./cmd/koda-cloud)
           mkdir -p e2e
-          KODA_CLOUD_LISTEN=127.0.0.1:8090 KODA_CLOUD_PUBLIC_URL=http://localhost:8090 \
-            KODA_CLOUD_DATA_DIR=e2e/data server/bin/koda-cloud > e2e/server.log 2>&1 &
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8090/ping && break; sleep 1; done
-          (cd client && cargo run --locked --example e2e -- http://localhost:8090)
+          run() {
+            KODA_CLOUD_LISTEN=127.0.0.1:$1 KODA_CLOUD_PUBLIC_URL=http://localhost:$1 \
+              KODA_CLOUD_DATA_DIR=e2e/data$1 KODA_CLOUD_DATABASE_URL="$2" \
+              server/bin/koda-cloud > e2e/server$1.log 2>&1 &
+            for i in $(seq 1 30); do curl -sf http://127.0.0.1:$1/ping && break; sleep 1; done
+            for example in e2e friends; do
+              (cd client && cargo run --locked --example $example -- http://localhost:$1) \
+                || { cat e2e/server$1.log; return 1; }
+            done
+          }
+          run 8090 ""
+          # A throwaway database in the job's own container, not a secret.
+          run 8091 "postgres://koda:koda@localhost:5432/koda_e2e?sslmode=disable"
 
       - name: Check for known vulnerabilities
         working-directory: client

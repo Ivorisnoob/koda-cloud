@@ -191,6 +191,66 @@ pub fn read_pair_link(link: &str) -> Result<(String, [u8; 16])> {
     Ok((origin, id))
 }
 
+/// The link a friend is invited with, also shown as a QR code
+/// (friends.md, "Invites"): the secret and the fingerprint sit after the
+/// `#`, which nothing sends to a server.
+pub fn invite_link(origin: &str, invite: &[u8], secret: &[u8], fingerprint: &[u8]) -> String {
+    format!(
+        "koda-cloud://invite?v=1&s={}&i={}#{}.{}",
+        percent_encode(origin),
+        b32(invite),
+        b64url(secret),
+        b32(fingerprint)
+    )
+}
+
+/// What an invite link carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteLink {
+    /// The server both accounts must be on.
+    pub origin: String,
+    /// The invite.
+    pub invite_id: [u8; 16],
+    /// Its secret.
+    pub secret: [u8; 32],
+    /// The inviter's fingerprint.
+    pub fingerprint: [u8; 20],
+}
+
+/// Reads an invite link: exactly `v`, `s` and `i`, once each, `v` 1, then
+/// the secret and fingerprint.
+pub fn read_invite_link(link: &str) -> Result<InviteLink> {
+    let bad = Error::Malformed("not an invite link");
+    let rest = link
+        .trim()
+        .strip_prefix("koda-cloud://invite?")
+        .ok_or(bad.clone())?;
+    let (query, private) = rest.split_once('#').ok_or(bad.clone())?;
+    let (mut v, mut s, mut i) = (None, None, None);
+    for part in query.split('&') {
+        let (k, val) = part.split_once('=').ok_or(bad.clone())?;
+        let slot = match k {
+            "v" => &mut v,
+            "s" => &mut s,
+            "i" => &mut i,
+            _ => return Err(bad),
+        };
+        if slot.replace(val).is_some() {
+            return Err(bad);
+        }
+    }
+    if v != Some("1") {
+        return Err(Error::Malformed("invite link version"));
+    }
+    let (secret, fingerprint) = private.split_once('.').ok_or(bad.clone())?;
+    Ok(InviteLink {
+        origin: percent_decode(s.ok_or(bad.clone())?)?,
+        invite_id: array(&unb32(i.ok_or(bad)?)?, "invite id")?,
+        secret: array(&unb64url(secret)?, "invite secret")?,
+        fingerprint: array(&unb32(fingerprint)?, "fingerprint")?,
+    })
+}
+
 /// Lowercase hex.
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -348,6 +408,26 @@ mod tests {
             "https://pair?v=1&s=x&m=aa",
         ] {
             assert!(read_pair_link(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn invite_links_round_trip_strictly() {
+        let link = invite_link("https://cloud.example.org", &[1; 16], &[2; 32], &[3; 20]);
+        let read = read_invite_link(&link).unwrap();
+        assert_eq!(
+            (read.invite_id, read.secret, read.fingerprint),
+            ([1; 16], [2; 32], [3; 20])
+        );
+        assert_eq!(read.origin, "https://cloud.example.org");
+        for bad in [
+            link.replace("v=1", "v=2"),
+            link.replace("&i=", "&x="),
+            link.replace('#', "&"),
+            link.replace('.', ","),
+            format!("{link}a"),
+        ] {
+            assert!(read_invite_link(&bad).is_err(), "{bad}");
         }
     }
 

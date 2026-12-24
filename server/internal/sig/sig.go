@@ -41,6 +41,8 @@ const (
 	ContextRecoverySession = "koda-cloud/v1/recovery-session"
 	ContextRecoveryReplace = "koda-cloud/v1/recovery-replace"
 	ContextAccountDelete   = "koda-cloud/v1/account-delete"
+	// An account's card (spec/v1/friends.md), signed by the AIK in force.
+	ContextAccountCard = "koda-cloud/v1/account-card"
 )
 
 // Sizes.

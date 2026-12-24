@@ -22,7 +22,7 @@ Cryptographic details - keys, envelopes, pairing, the device chain - are in [sec
 | 403 | `not_a_member`, `limit_reached`, `registration_closed` |
 | 404 | `not_found` (also for anything the caller may not know exists) |
 | 405 | `method_not_allowed` |
-| 409 | `sequence_conflict`, `chain_conflict`, `epoch_conflict`, `account_exists` |
+| 409 | `sequence_conflict`, `chain_conflict`, `epoch_conflict`, `account_exists`, `username_taken`, `already_friends` |
 | 413 | `too_large` |
 | 429 | `rate_limited`, with `retry_after_ms` |
 | 500 | `internal` |
@@ -93,26 +93,49 @@ No session, by design, because the new device has no account yet; each participa
 ### Friends
 | Method and path | Purpose |
 |---|---|
+| `PUT /v1/card` | Store the account's card: its ids and public keys, signed by the AIK in force. Others reach the account through it; a device removal retires it, and the account puts a new one |
+| `PUT /v1/username`, `DELETE /v1/username` | Set, change or give up the account's username (`username_taken` when another has it, holds it, or it is reserved; `not_found` without a card) |
+| `POST /v1/usernames/lookup` | The card of the account with exactly that name, with the hand-overs that lead from its first key to the one in force |
 | `POST /v1/invites` | Create an invite: the secret's hash, expiry, uses |
-| `GET /v1/invites/{id}` | The inviter's public AIK, so the link's fingerprint can be checked |
-| `POST /v1/invites/{id}/accept` | `{secret, sealed exchange}` |
-| `GET /v1/friends` | The account's friends: account ids and public keys |
-| `DELETE /v1/friends/{account_id}` | Unfriend. `?block=true` also refuses future invites from them. |
+| `GET /v1/invites/{id}` | The inviter's card, so the link's fingerprint can be checked |
+| `DELETE /v1/invites/{id}` | Withdraw an invite |
+| `POST /v1/friend-requests` | Ask an account to be friends, by invite or username, with a hello sealed to it. An invite, or a request crossing one from the other side, makes the friendship at once (`already_friends` when there is one) |
+| `POST /v1/friend-requests/{id}/accept` | Accept a request, with this account's own hello |
+| `DELETE /v1/friend-requests/{id}` | Decline a request, or withdraw one. The asker is not told of a decline |
+| `GET /v1/friends` | The account's username, friends with their hellos and chain heads, requests both ways, blocks and open invites; and for this device, its key packages left and its groups |
+| `PUT /v1/friends/{account_id}/hello` | The hello an inviter answers a new friend with |
+| `GET /v1/friends/{account_id}/chain?after=<seq>` | The device chain of a friend, or of an account in a group with this one, paged as `GET /v1/chain` |
+| `DELETE /v1/friends/{account_id}` | Unfriend: each one's devices leave the other's groups, and letters still waiting between them are dropped. `?block=true` also keeps that account from reaching this one; it works on an account that is not a friend too |
+| `DELETE /v1/blocks/{account_id}` | Unblock |
+
+A `DELETE` here and below answers `204` whether or not there was anything to delete. Rules: [spec/v1/friends.md](../spec/v1/friends.md).
+
+### Letters and mail
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/letters` | A message to a friend that has to arrive: one copy sealed to each of their devices, and to the sender's others. An identical letter id changes nothing |
+| `GET /v1/mail?after=<n>` | What waits for this device, in the order the server took it: letters, Welcomes, commits, kept group messages, and notices that a group ended, a member left or its owner changed. Paged (200 items, about 1 MB) |
+| `POST /v1/mail/ack` | Everything up to `n` is handled and may be deleted |
 
 ### MLS delivery
 | Method and path | Purpose |
 |---|---|
 | `POST /v1/mls/key-packages` | Upload one-time key packages and a last-resort one, per device |
-| `POST /v1/mls/key-packages/claim` | Claim one key package for each device of an account (a friend) |
-| `POST /v1/mls/groups/{id}/commit` | Submit a commit for the next epoch; the first wins, the rest get `epoch_conflict` |
-| `POST /v1/mls/groups/{id}/messages` | Application messages and proposals, fanned out to members |
-| `POST /v1/mls/welcome` | Deliver a Welcome to the devices being added |
+| `POST /v1/mls/key-packages/claim` | Claim one key package for each device of a friend, or of this account but the caller, optionally only for some devices |
+| `POST /v1/mls/groups` | Start a group (activity, room or shared playlist) with this device as its one member; its account owns it |
+| `POST /v1/mls/groups/{id}/commit` | A commit of one of the owner's member devices for the current epoch, with the devices it adds and their Welcome, and those it removes. The first for an epoch wins, the rest get `epoch_conflict`; an identical retry of the winner succeeds. The server mails the Welcome to those added and the commit to those that stay |
+| `POST /v1/mls/groups/{id}/messages` | An application message for the current epoch (`epoch_conflict`), mailed to every other member device. With a `slot`, it replaces the sender's earlier one where that has not been fetched |
+| `PUT /v1/mls/groups/{id}/owner` | Hand a room or shared playlist to another member account, within that account's limits |
+| `DELETE /v1/mls/groups/{id}/members/me` | This device leaves; the owner's devices are told and commit the removal. A room or activity group its owner has no device left in ends |
+| `DELETE /v1/mls/groups/{id}` | End the group (owner only) |
+
+The server is the delivery service of RFC 9750: it orders commits and routes messages, and reads none of them. Only members send (`not_a_member`), and only active devices of the owner or the owner's friends can be added (`malformed`, so that `not_found` always means the group is gone). A room whose owner has had no device connected for 2 minutes ends.
 
 ---
 
 ## 3. Live connection
 
-`GET /v1/live` upgrades to a WebSocket; the session token is sent in the first frame, never in the URL. One connection per device; the server keeps none of its contents after delivery, except MLS messages queued for offline members. The exact rules are [spec/v1/live.md](../spec/v1/live.md).
+`GET /v1/live` upgrades to a WebSocket; the session token is sent in the first frame, never in the URL. One connection per device; the server keeps nothing it carries. What has to reach a device that is not connected goes over HTTP and waits as mail. The exact rules are [spec/v1/live.md](../spec/v1/live.md).
 
 ### Frames
 Every frame is a protobuf `LiveFrame` with a type and a body. Bodies the server routes are ciphertext.
@@ -125,14 +148,16 @@ Every frame is a protobuf `LiveFrame` with a type and a body. Bodies the server 
 | `clock` | both | NTP-style exchange (section 6) |
 | `sync_hint` | server to device | "New ops are waiting"; the device then pulls over HTTP |
 | `self` | device to devices | Sealed with `PK(e)`, to the account's other online devices: presence, commands, handoff |
-| `mls` | both | MLS messages for friend presence and rooms (the MLS milestone; refused until then) |
+| `mls` | both | A group id and an MLS message: what a friend is playing, and rooms. The server hands it to the group's other connected member devices with the sending device's id, and keeps nothing. A sender that is not a member gets `error{not_a_member}` and stays connected |
+| `mail_hint` | server to device | Something was added to this device's mail |
+| `friends_hint` | server to device | The account's friends, requests, invites or blocks changed, or a friend's chain, card or username; the device then reads `GET /v1/friends`. Not sent to the device that made the change |
 | `chain_hint` | server to device | "The device chain changed"; the device fetches and verifies it |
 | `error` | server to device | A frame was refused, with an error code as in section 1 |
 | `bye` | server to device | Why the connection is closing (`superseded`, `session_expired`, `device_removed`, `maintenance`) |
 
 - **Heartbeat**: WebSocket pings every 25 s; three unanswered pings close the connection.
 - **Reconnect** with jittered exponential backoff from 1 s to 60 s, resetting after a minute connected; not on its own after `superseded`.
-- **Size**: 64 KB per frame, 48 KB per sealed self message; clock and self frames rate limited per device (`live_frame`).
+- **Size**: 64 KB per frame, 48 KB per sealed self message and per MLS message; clock, self and mls frames rate limited per device (`live_frame`).
 
 ---
 
@@ -227,7 +252,7 @@ Members who may control the room send `room_command` messages; only the controll
 
 | Thing | Limit |
 |---|---|
-| Request body | 1 MB, except blob uploads; smaller per route (authentication 1 KB, pairing open and join 1 KB, chain append 640 KB, account creation 80 KB, pairing message 68 KB) |
+| Request body | 1 MB, except blob uploads and letters (6.3 MB); smaller per route (authentication 1 KB, pairing open and join 1 KB, chain append 640 KB, account creation 80 KB, pairing message 68 KB, commit 805 KB, key packages 407 KB, sealed hello or group message 65 KB) |
 | Chain link | 8 KB signed payload; 10,000 links per chain, not counting removals |
 | Wrapped recovery bundle | 64 KB |
 | Key updates | 512 bytes each, one per active device; 1000 active devices per account whatever the plan |
@@ -236,6 +261,13 @@ Members who may control the room send `room_command` messages; only the controll
 | Blob | Server limit, 5 MB default |
 | Live frame | 64 KB |
 | Pairing mailbox | 10 min, 2 participants, 16 messages, 68 KB per message and 72 KB in all (the sealed account bundle is as large as a wrapped recovery bundle) |
-| Invite | 7 days and 1 use by default, at most 30 days and 20 uses |
+| Invite | 7 days and 1 use by default, at most 30 days and 20 uses; 20 open per account |
+| Username | 3 to 20 of `a-z`, `0-9` and `_`, starting with a letter; held for 30 days once given up |
+| Friend request | 30 days; 50 sent and waiting per account; the newest 100 received are listed |
+| Sealed hello, sealed letter copy | 64 KB; 100 copies per letter. `GET /v1/friends` carries at most 4 MB of friends' hellos and 4 MB of requests, the newest first |
+| Mail | 2000 items and 32 MB per device, 30 days; past that the oldest goes |
+| Key packages | 4 KB each; 100 one-time ones per device, the newest kept, and one last-resort; handed out for 80 days |
+| Commit, Welcome | 256 KB, 512 KB; 1000 devices added and 1000 removed at once; 2000 in a group |
+| Group message | 64 KB kept, 48 KB live; slots 1 to 15 |
 
-Account-level limits (devices, blob and sync storage, room size, restore days) come from the server's configuration and are reported by `GET /v1/account`.
+Account-level limits (devices, blob and sync storage, restore days, friends, room size, open rooms, shared playlists) come from the server's configuration and are reported by `GET /v1/account`.

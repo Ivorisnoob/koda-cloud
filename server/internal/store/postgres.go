@@ -94,6 +94,20 @@ func pgNotFound(err error) error {
 
 func pgInt8(v int64) pgtype.Int8 { return pgtype.Int8{Int64: v, Valid: true} }
 
+func pgInt8Ptr(v *int64) pgtype.Int8 {
+	if v == nil {
+		return pgtype.Int8{}
+	}
+	return pgInt8(*v)
+}
+
+func pgIntPtr(v pgtype.Int8) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Int64
+}
+
 // migrationLockKey is a fixed advisory-lock key so two servers starting
 // against one database migrate one at a time.
 var migrationLockKey = int64(crc32.ChecksumIEEE([]byte("koda-cloud/migrations")))

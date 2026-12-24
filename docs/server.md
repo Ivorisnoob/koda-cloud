@@ -25,11 +25,11 @@ server/
   internal/syncstore/    feeds, ops, cursors, acknowledgements, snapshots, compaction
   internal/blobs/        content-addressed blob storage (database or filesystem)
   internal/pairing/      pairing mailboxes: codes, participant tokens, waiting reads
-  internal/invites/      invites and friendships
-  internal/mls/          MLS delivery: key packages, per-group epoch ordering, fan-out, offline queue
-  internal/live/         the live connection's hub: who is online, hints, routing sealed self frames, clock answers
+  internal/friends/      what the server checks of friends on its own: account cards, hand-overs, usernames
+  internal/live/         the live connection's hub: who is online, hints, routing sealed self and mls frames, clock answers
   internal/limits/       plans, quotas and rate limits
-  internal/store/        database access (generated with sqlc), migrations
+  internal/store/        database access (generated with sqlc), migrations; friendships, mail and MLS delivery (key
+                         packages, per-group epoch ordering, fan-out) are transactions here
   internal/health/       /ping and /v1/status
   internal/apierr/       the stable error codes
   internal/ids/          128-bit ids and their base32 form
@@ -40,7 +40,7 @@ server/
 tools/                   a separate Go module pinning the build tools (sqlc, buf, protoc-gen-go, govulncheck)
 ```
 
-`internal/blobs`, `invites` and `mls` arrive with their milestones; their tables are already in the first migration. Pairing replaced its placeholder tables in migration 3, snapshots theirs in migration 5.
+`internal/blobs` arrives with its milestone; its table is already in the first migration. Pairing replaced its placeholder tables in migration 3, snapshots theirs in migration 5, friends and MLS theirs in migration 8.
 
 **Dependencies, each justified:**
 
@@ -63,11 +63,12 @@ Build-time tools are pinned in `tools/go.mod` and run with `go tool`, so they ne
 ## 3. Storage
 
 - **SQLite** (WAL mode with `synchronous=FULL`, so a committed revocation survives a power loss; foreign keys on for every connection; every write transaction `BEGIN IMMEDIATE`) for a single server; **PostgreSQL** when `database_url` is set. SQL differs slightly between the two, so each has its own migration directory and query file with the same numbers, tables, columns, constraints and query names, and sqlc generates code for each. The transactional logic is written once over both; a parity test checks the two stay in step, and the store tests run against both (PostgreSQL when `KODA_CLOUD_TEST_DATABASE_URL` is set).
-- **Locking.** Every transaction that changes an account's chain, devices or sessions takes the account's lock first (`SELECT ... FOR UPDATE` on PostgreSQL; the database write lock on SQLite), so appends, removals and logins on one account are serialized.
-- **What is stored:** accounts (id, created, plan, the wrapped recovery bundle and recovery public key), every AIK public key each account has had, the device chain links, device public keys, when each device last opened a session, session token hashes, spent challenge hashes until they expire, one-time registration code hashes, recovery grant hashes (valid for 10 minutes), pairing mailboxes (code and participant token hashes, opaque message bodies; open for 10 minutes at most), key updates (sealed to one device each, kept while that device is active), feeds and ops (ciphertext), snapshots (ciphertext), blobs (ciphertext, or a path to it), invites (secret hashes), friendships, MLS key packages, MLS group epochs, commits and queued messages, usage counters, and the server's challenge MAC key.
-- **What is never stored:** plaintext of anything a device sent, session tokens, invite secrets, registration codes, IP addresses, user agents.
-- Ownership is enforced by the schema: sessions, feeds, snapshots, acknowledgements, key updates and key packages reference `(account_id, device_id)` together, so a row can never pair a device with another account. Removed devices keep their row for the account's lifetime, so a device id or key is never reused.
-- **Compaction** runs with the janitor, and for one account after it acknowledges or completes a snapshot: ops covered by the newest snapshot of their collection that every other active device has acknowledged, unfinished snapshots past their hour, restore points past the account's restore days, and, while an account is over its sync storage, its oldest restore points (spec/v1/sync.md). Also expired sessions, challenges, mailboxes, recovery grants and invites, and MLS messages older than 30 days.
+- **Locking.** Every transaction that changes an account's chain, devices or sessions takes the account's lock first (`SELECT ... FOR UPDATE` on PostgreSQL; the database write lock on SQLite), so appends, removals and logins on one account are serialized. What touches more than one account (friends, letters, groups) takes its locks in one order, so transactions cannot deadlock: accounts in id order, then a username, then groups in id order, then the mail queues of devices in id order (`internal/store/change.go`).
+- **What is stored:** accounts (id, created, plan, the wrapped recovery bundle and recovery public key), every AIK public key each account has had, the device chain links, device public keys, when each device last opened a session, session token hashes, spent challenge hashes until they expire, one-time registration code hashes, recovery grant hashes (valid for 10 minutes), pairing mailboxes (code and participant token hashes, opaque message bodies; open for 10 minutes at most), key updates (sealed to one device each, kept while that device is active), feeds and ops (ciphertext), snapshots (ciphertext), blobs (ciphertext, or a path to it), account cards (public keys, signed), usernames and the names held after a change, invites (secret hashes), friend requests and who declined them, friendships, blocks, the hellos friends sealed to each other, MLS key packages, MLS groups (kind, owner, epoch and member devices, and a hash of the last commit), each device's mail (sealed letters, and MLS Welcomes, commits and messages, until the device has them or 30 days pass), usage counters, and the server's challenge MAC key.
+- **What that tells the server:** which accounts are friends, who is in a group with whom, and when they write to each other, but nothing of what they say, play or are called beside the username ([security.md](security.md)).
+- **What is never stored:** plaintext of anything a device sent but a username, session tokens, invite secrets, registration codes, IP addresses, user agents.
+- Ownership is enforced by the schema: sessions, feeds, snapshots, acknowledgements, key updates, key packages and group members reference `(account_id, device_id)` together, so a row can never pair a device with another account. Removed devices keep their row for the account's lifetime, so a device id or key is never reused. Removing a device deletes its mail, its key packages and its places in groups in the same transaction. Deleting an account deletes everything of it, what waits for others included; only its username stays, held for 30 days by a row that names nobody.
+- **Compaction** runs with the janitor, and for one account after it acknowledges or completes a snapshot: ops covered by the newest snapshot of their collection that every other active device has acknowledged, unfinished snapshots past their hour, restore points past the account's restore days, and, while an account is over its sync storage, its oldest restore points (spec/v1/sync.md). Also expired sessions, challenges, mailboxes, recovery grants and invites; username holds, friend requests and mail past 30 days; key packages past 80 days; and groups nobody used: a room after 7 days, an activity group after 90, a shared playlist after 3 years.
 - **The janitor** runs every `janitor_interval` (10 minutes by default, section 4). It deletes expired rows, then compacts every account for half the interval at most and never more than 5 minutes; an unfinished pass carries on at the next run. It skips its database work when no request (other than `/ping`) has come in since its last successful run, so an idle server does not touch its database at all; rows that expired meanwhile go at the first run after traffic resumes. Nothing relies on the deletion: every read of a session, challenge, mailbox or recovery grant checks its expiry itself, so an expired row is refused whether or not it is still there. Idle rate-limit buckets, held in memory, are dropped every 10 minutes whatever the interval.
 - **Blobs** live in the database by default, or in a directory (`blob_dir`) for larger servers. An S3-compatible store can be added behind the same interface.
 - **Backups** of the database contain only ciphertext and public keys; an operator can back it up like any other database.
@@ -117,6 +118,8 @@ plans:
     open_rooms: 1
     server_smart_features: false
     upload_alerts_channels: 0
+    friends: 200                          # optional, 200 when absent; at most 5000
+    shared_playlists: 20                  # optional, 20 when absent; at most 1000
   pro:
     devices: 10
     restore_days: 365
@@ -126,6 +129,8 @@ plans:
     open_rooms: 5
     server_smart_features: true
     upload_alerts_channels: 500
+    friends: 200
+    shared_playlists: 20
 ```
 
 `sync_mb` is the encrypted library: ops and snapshots, with their restore points. It is small next to media. Every op is padded to at least 256 bytes, so a heavy listener's history grows by about 25 KB a day, and compaction keeps only recent ops; a snapshot holds about 100 bytes per play, so a few MB for a year of heavy listening, and playlists, likes and settings stay under 1 MB. Restore points are the bulk: a copy of each changed snapshot for every week or so kept. The defaults leave years of room for typical use: 50 MB with 7 restore days, 500 MB with 365. Over the limit, new ops wait while compaction drops the oldest restore points first (spec/v1/sync.md).
@@ -134,7 +139,7 @@ plans:
 
 ### Running it
 
-The binary needs nothing beside its configuration and `data_dir`. Either run it directly (`go build -o bin/koda-cloud ./cmd/koda-cloud`, then `bin/koda-cloud --config koda-cloud.yaml`) or as the container `server/Dockerfile` builds, whose data lives in the `/data` volume. Either way it sits behind a TLS proxy that serves `public_url` and forwards to it (`trusted_proxies` names the proxy), or terminates TLS itself with `tls`. The public URL is part of every account's identity on the server (auth.md), so it must not change once devices have signed in. If devices were set up with another address of the same server, list it in `public_url_aliases` rather than changing `public_url`.
+The binary needs nothing beside its configuration and `data_dir`. Either run it directly (`go build -o bin/koda-cloud ./cmd/koda-cloud`, then `bin/koda-cloud --config koda-cloud.yaml`) or as the container `server/Dockerfile` builds, whose data lives in the `/data` volume. Either way it sits behind a TLS proxy that serves `public_url` and forwards to it (`trusted_proxies` names the proxy), or terminates TLS itself with `tls`. The proxy must pass WebSocket upgrades (`/v1/live`) and request bodies of up to 7 MB: a letter carries a sealed copy for each of a friend's devices. The public URL is part of every account's identity on the server (auth.md), so it must not change once devices have signed in. If devices were set up with another address of the same server, list it in `public_url_aliases` rather than changing `public_url`.
 
 An account whose plan the configuration no longer defines gets the default plan, never fewer rights to its data. With `registration: invite`, `koda-cloud registration-code [--valid 168h]` prints a one-time code; the server keeps only its hash.
 
@@ -145,16 +150,24 @@ A self-hosted server can set `default` to a plan with every limit raised. Plans 
 ## 5. Limits
 
 ### Account limits
-From the account's plan, checked on every write that would cross one, answered with `403 limit_reached` and the limit's name. A plan's `devices` is 1 to 1000, and no account has more than 1000 active devices even through recovery, so a removal's key updates always fit one request (spec/v1/keys.md). Going over a limit after a plan ends never deletes data: extra devices become read-only (they can pull, not push), and writes that would grow storage are refused until usage is back under.
+From the account's plan, checked on every write that would cross one, answered with `403 limit_reached` and the limit's name. A plan's `devices` is 1 to 1000, and no account has more than 1000 active devices even through recovery, so a removal's key updates always fit one request (spec/v1/keys.md). Going over a limit after a plan ends never deletes data: extra devices become read-only (they can pull, not push), and writes that would grow storage are refused until usage is back under. Friends, rooms and shared playlists past a new limit stay; only new ones are refused.
+
+| Limit | Checked when |
+|---|---|
+| `friends` | A request, and its acceptance, of both accounts |
+| `open_rooms`, `shared_playlists` | An account starts a room or a shared playlist, or is handed one |
+| `room_size` | A commit adds a device to a room, or a room is handed over (the new owner's plan counts); member devices are counted |
+
+Some bounds are the same for every plan, and answered the same way: 20 open invites (`invites`), 50 friend requests waiting (`friend_requests`), 5000 blocks (`blocks`), 10 activity groups (`activity_groups`; the devices of an account settle on one) and 2000 devices in a group (`group_devices`). A device's mail is not refused when it is full: past 2000 items or 32 MB the oldest goes.
 
 ### Rate limits
 Token buckets, in memory, per key:
 
 | Key | Applies to |
 |---|---|
-| IP address | Account creation, challenges, pairing (and, tighter, pairing joins), invite lookups, `/v1/status`, and every request carrying a session token, counted before the token is looked up |
-| Device | Every authenticated request and live connection hello (`device`); clock and self frames on the live connection (`live_frame`) |
-| Account | Pushes, blob uploads, invites created |
+| IP address | Account creation, challenges, pairing (and, tighter, pairing joins), invite and username lookups, `/v1/status`, and every request carrying a session token, counted before the token is looked up |
+| Device | Every authenticated request and live connection hello (`device`); clock, self and mls frames on the live connection (`live_frame`) |
+| Account | Pushes, blob uploads, invites created, username lookups (`account_username_lookup`) and changes (`account_username_change`), friend requests (`account_friend_request`), letters (`account_letter`) |
 | Mailbox | Messages posted to one pairing mailbox |
 
 A limited request gets `429 rate_limited` with `retry_after_ms`; a limited live frame is dropped and answered with an `error` frame carrying the same. The server holds at most 10,000 live connections; past that an upgrade gets `503 rate_limited`. The hub that tracks them is in one process's memory, so a server runs as one instance (spec/v1/live.md). Limits are generous for real use and tight for scripts; the numbers live in code (`internal/limits/ratelimit.go`) with a comment on each, and can be overridden in configuration under `rate_limits`. IPv6 addresses are keyed by their /64. Server-wide buckets also cap login signature checks (`server_auth`) and new pairing mailboxes (`server_pairing_open`), so a flood from many addresses cannot become unbounded work or rows. Each limiter holds a bounded number of keys; when full it drops buckets that have refilled and, if that is not enough, refuses new keys rather than growing.
@@ -162,7 +175,9 @@ A limited request gets `429 rate_limited` with `retry_after_ms`; a limited live 
 ### Abuse
 - Pairing codes (40 bits, 10 minutes) and invite ids are long enough that guessing one is hopeless within their life and the rate limits; joins have their own tighter per-IP limit (`ip_pairing_join`). A code guessed or seen anyway only gives a place in the mailbox: pairing in place of a device still needs the digits the person compares to match (spec/v1/pairing.md).
 - `registration: invite` makes account creation need a server invite code, for a server run for a household or a group of friends.
-- There are no public profiles, no search for people, and nothing a stranger can read.
+- There are no public profiles and no search for people: no list, no prefix match, no suggestions. A stranger who knows an exact username, or holds an invite link, can read that account's card, which is public keys and the hand-overs between them, and send one sealed request. Everything else, the device chain included, is for friends and for members of a group in common.
+- Usernames are optional. Guessing them is held back per account and per address. A name given up is held for 30 days, so nobody takes it over at once, and names that could pass for the people who run a server are reserved (`internal/friends/username.go`).
+- Declining a request or blocking someone is never told to them: the request looks sent until its 30 days are over, and a username or invite of someone who blocked them is `not_found`.
 
 ---
 
@@ -171,7 +186,7 @@ A limited request gets `429 rate_limited` with `retry_after_ms`; a limited live 
 | Endpoint | Behaviour |
 |---|---|
 | `GET /ping` | `200 text/plain "pong"`. Touches no storage and no locks, is never logged, and is exempt from authentication. It is what uptime monitors and keep-alive pings call. |
-| `GET /v1/status` | `200 application/json` with `status` (`ok`, `degraded`, `maintenance`), `version`, `commit`, `protocols`, `collections` (the sync collections it accepts; an app writes `inbox`, `own_playlists` and `keep_offline` only to a server that lists them), `started_at` (ms), the default plan's limits (`limits`, named as in `GET /v1/account`), the optional features (`features.registration`), and per-check results (`checks.database.status`, `checks.blob_store.status`: `ok` or `fail`). `degraded` when a check fails, still with status 200 so a status page can show which part is down; `maintenance` when configured or while shutting down. Check results are reused for 5 s. Rate limited per IP. |
+| `GET /v1/status` | `200 application/json` with `status` (`ok`, `degraded`, `maintenance`), `version`, `commit`, `protocols`, `collections` (the sync collections it accepts; an app writes `inbox`, `own_playlists`, `keep_offline` and `friends` only to a server that lists them), `started_at` (ms), the default plan's limits (`limits`, named as in `GET /v1/account`), the optional features (`features.registration`, and `features.friends`, true on a server with everything of [spec/v1/friends.md](../spec/v1/friends.md)), and per-check results (`checks.database.status`, `checks.blob_store.status`: `ok` or `fail`). `degraded` when a check fails, still with status 200 so a status page can show which part is down; `maintenance` when configured or while shutting down. Check results are reused for 5 s. Rate limited per IP. |
 | Metrics | Off by default. When `metrics.listen` is set, Prometheus metrics on that separate address, behind `metrics.token`: request counts and latencies by route, open connections, queue depths. No per-account labels. |
 
 A future status page reads `/v1/status` on a schedule and records the history itself; the server keeps no uptime history.

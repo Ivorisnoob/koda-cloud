@@ -410,3 +410,83 @@ fn self_messages_never_panic() {
         let _ = live::receive_self(&acct, &acct, &rcv, &[1u8; 16], &ct);
     }
 }
+
+/// Hellos, letters and cards that someone who holds every key got wrong: the
+/// mutated body is signed and sealed again, so it reaches the decoder behind
+/// the encryption and the signature.
+#[test]
+fn friends_messages_never_panic() {
+    use hpke::{
+        Deserializable, Kem, OpModeS, Serializable, aead::ChaCha20Poly1305, kdf::HkdfSha256, kem::X25519HkdfSha256,
+    };
+    use koda_core::friends::card;
+    use koda_core::friends::seal::{Envelope, open_hello, open_letter};
+    use koda_core::pb::Enc;
+    use koda_core::sig;
+    use x25519_dalek::StaticSecret;
+
+    let v = vectors("friends.json");
+    let a16 = |v: &Value| <[u8; 16]>::try_from(hx(v)).unwrap();
+    let a32 = |v: &Value| <[u8; 32]>::try_from(hx(v)).unwrap();
+    let seal = |to: &[u8; 32], info: &str, aad: &[u8], signed: &[u8]| {
+        let mut plain = (signed.len() as u32).to_be_bytes().to_vec();
+        plain.extend_from_slice(signed);
+        plain.resize(if plain.len() <= 1024 { 1024 } else { 4096 }, 0);
+        let pk = <X25519HkdfSha256 as Kem>::PublicKey::from_bytes(to).unwrap();
+        let (enc, ct) = hpke::single_shot_seal::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
+            &OpModeS::Base,
+            &pk,
+            info.as_bytes(),
+            &plain,
+            aad,
+        )
+        .unwrap();
+        [enc.to_bytes().to_vec(), ct].concat()
+    };
+    let signed = |key: &ed25519_dalek::SigningKey, context: &str, body: &[u8]| {
+        Enc::new()
+            .bytes(1, body)
+            .bytes(2, &sig::sign(key, context, body))
+            .finish()
+    };
+
+    let (from, to) = (&v["from"], &v["to"]);
+    let (a, b) = (a16(&from["account_id"]), a16(&to["account_id"]));
+    let (hello_context, letter_context) = ("koda-cloud/v1/friend-hello", "koda-cloud/v1/letter");
+    let aik = sig::signing_key(&a32(&from["aik_seed"]));
+    let axk = StaticSecret::from(a32(&to["axk_private"]));
+    let dsk = sig::signing_key(&a32(&from["device"]["dsk_seed"]));
+    let dxk = StaticSecret::from(a32(&to["device"]["dxk_private"]));
+    let envelope = Envelope {
+        letter_id: a16(&v["letter"]["letter_id"]),
+        from_account_id: a,
+        from_device_id: a16(&from["device"]["device_id"]),
+        to_account_id: b,
+        to_device_id: a16(&to["device"]["device_id"]),
+    };
+    let (hello_aad, letter_aad) = (hx(&v["hello"]["hpke_aad"]), hx(&v["letter"]["hpke_aad"]));
+    let (hello, letter) = (hx(&v["hello"]["hello"]), hx(&v["letter"]["payload"]));
+    let signed_card = hx(&v["card"]["signed_card"]);
+    let handover = hx(&v["card"]["handovers"][0]);
+
+    let mut r = Rng(0x6672_6e64);
+    for i in 0..ROUNDS / 4 {
+        let body = signed(&aik, hello_context, &mutate(&mut r, &hello));
+        let sealed = seal(&a32(&to["axk_public"]), hello_context, &hello_aad, &body);
+        let _ = open_hello(&axk, &a, &b, &sealed);
+        let _ = open_hello(&axk, &a, &b, &mutate(&mut r, &sealed));
+
+        let body = signed(&dsk, letter_context, &mutate(&mut r, &letter));
+        let sealed = seal(&a32(&to["device"]["dxk_public"]), letter_context, &letter_aad, &body);
+        if let Ok(o) = open_letter(&dxk, &envelope, &sealed) {
+            let _ = o.verify(&dsk.verifying_key().to_bytes());
+        }
+
+        let (c, h) = (mutate(&mut r, &signed_card), mutate(&mut r, &handover));
+        let _ = card::read(&c, &[&handover]);
+        let _ = card::read(&signed_card, &[&h]);
+        // A card of random bytes, of every short length.
+        let junk: Vec<u8> = (0..i % 300).map(|_| r.next() as u8).collect();
+        let _ = card::read(&junk, &[&junk]);
+    }
+}

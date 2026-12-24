@@ -118,7 +118,8 @@ func (d *DB) RecoveryGrant(ctx context.Context, tokenHash []byte, nowMs int64) (
 // the grant lasts.
 func (d *DB) AppendLinkByGrant(ctx context.Context, accountID ids.ID, tokenHash []byte, nowMs int64, verify VerifyFunc) (*chain.Result, error) {
 	var res *chain.Result
-	err := d.b.writeTx(ctx, func(q queries) error {
+	err := d.changeTx(ctx, ids.ID{}, nowMs, func(t *txn) error {
+		q := t.q
 		ar, err := q.getAccount(ctx, accountID[:], true)
 		if err != nil {
 			return err
@@ -152,7 +153,7 @@ func (d *DB) AppendLinkByGrant(ctx context.Context, accountID ids.ID, tokenHash 
 		if res.Link.Kind != chain.KindAddDevice {
 			return ErrConflict
 		}
-		if err := d.storeLink(ctx, q, accountID, acct, res.Link, nowMs, nil, nil); err != nil {
+		if err := t.storeLink(ctx, accountID, acct, res.Link, nil, nil); err != nil {
 			return err
 		}
 		_, err = q.deleteRecoveryGrant(ctx, tokenHash)
@@ -209,25 +210,30 @@ func (d *DB) ReplaceRecovery(ctx context.Context, accountID, deviceID ids.ID, se
 // DeleteAccount deletes an account and everything it holds, on behalf of one
 // of its devices, spending the signed challenge in the same transaction.
 func (d *DB) DeleteAccount(ctx context.Context, accountID, deviceID ids.ID, sessionHash []byte, nowMs int64, c SpendChallenge) error {
-	return d.b.writeTx(ctx, func(q queries) error {
-		if _, err := q.getAccount(ctx, accountID[:], true); err != nil {
+	by := Actor{Account: accountID, Device: deviceID, SessionHash: sessionHash, NowMs: nowMs}
+	return d.actorTx(ctx, by, nil, func(t *txn, _ map[ids.ID]Account) error {
+		if err := c.spend(ctx, t.q); err != nil {
 			return err
 		}
-		if err := checkSubmitter(ctx, q, accountID, deviceID, sessionHash, nowMs); err != nil {
-			return err
-		}
-		if err := c.spend(ctx, q); err != nil {
-			return err
-		}
-		n, err := q.deleteAccount(ctx, accountID[:])
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return ErrConflict
-		}
-		return nil
+		return t.deleteAccount(ctx, accountID)
 	})
+}
+
+// deleteAccount deletes a locked account. Its usernames stay held, naming no
+// account, and the groups and mail it shares with others are settled first;
+// everything else goes by cascade.
+func (t *txn) deleteAccount(ctx context.Context, account ids.ID) error {
+	if err := t.leave(ctx, account); err != nil {
+		return err
+	}
+	n, err := t.q.deleteAccount(ctx, account[:])
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	return nil
 }
 
 // DeleteExpiredRecoveryGrants removes grants past their life.

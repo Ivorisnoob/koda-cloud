@@ -23,6 +23,7 @@ import (
 	"github.com/Ivorisnoob/koda-cloud/server/internal/chain/chaintest"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/config"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/health"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/ids"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/limits"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/sig"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
@@ -666,6 +667,11 @@ func FuzzRequests(f *testing.F) {
 	grantTok := rec.Token
 	var snap cloudv1.CreateSnapshotResponse
 	want(f, e.call("POST", "/v1/sync/snapshots", tok, &cloudv1.CreateSnapshotRequest{Collection: "likes", Size: 64, Parts: 1}, &snap), 201, "")
+	friend, me := e.person("fuzz-friend"), &person{e: e, acct: acct, dev: first, tok: tok, genesis: acct.AIKPublic()}
+	befriend(friend, me)
+	groupID := ids.New().Bytes()
+	group := at("/v1/mls/groups/{}", groupID)
+	want(f, me.call("POST", "/v1/mls/groups", &cloudv1.CreateGroupRequest{GroupId: groupID, Kind: cloudv1.GroupKind_GROUP_KIND_PLAYLIST}, nil), 204, "")
 	routes := []struct {
 		method, path string
 		token        string
@@ -688,7 +694,38 @@ func FuzzRequests(f *testing.F) {
 		{"PUT", "/v1/recovery/bundle", tok},
 		{"POST", "/v1/recovery/device", grantTok},
 		{"DELETE", "/v1/account", tok},
+		{"PUT", "/v1/card", tok},
+		{"PUT", "/v1/username", tok},
+		{"POST", "/v1/usernames/lookup", tok},
+		{"POST", "/v1/invites", tok},
+		{"POST", "/v1/friend-requests", tok},
+		{"POST", at("/v1/friend-requests/{}/accept", friend.id()), tok},
+		{"PUT", at("/v1/friends/{}/hello", friend.id()), tok},
+		{"POST", "/v1/letters", tok},
+		{"POST", "/v1/mail/ack", tok},
+		{"POST", "/v1/mls/key-packages", tok},
+		{"POST", "/v1/mls/key-packages/claim", tok},
+		{"POST", "/v1/mls/groups", tok},
+		{"POST", group + "/commit", tok},
+		{"POST", group + "/messages", tok},
+		{"PUT", group + "/owner", tok},
 	}
+	add := func(path string, m proto.Message) {
+		for i, rt := range routes {
+			if rt.path == path {
+				b, _ := proto.Marshal(m)
+				f.Add(uint8(i), b)
+			}
+		}
+	}
+	add("/v1/card", signCard(me.card(), acct.AIK))
+	add("/v1/friend-requests", byName(friend, "friend"))
+	add("/v1/letters", &cloudv1.SendLetterRequest{LetterId: ids.New().Bytes(), ToAccountId: friend.id(),
+		Copies: []*cloudv1.LetterCopy{{ToDeviceId: friend.dev.ID.Bytes(), Sealed: []byte("x")}}})
+	add("/v1/mls/key-packages", &cloudv1.PutKeyPackagesRequest{OneTime: [][]byte{[]byte("x")}, LastResort: []byte("y")})
+	add("/v1/mls/groups", &cloudv1.CreateGroupRequest{GroupId: ids.New().Bytes(), Kind: cloudv1.GroupKind_GROUP_KIND_PLAYLIST})
+	add(group+"/commit", &cloudv1.CommitRequest{Commit: []byte("c"), AddedDeviceIds: [][]byte{friend.dev.ID.Bytes()}, Welcome: []byte("w")})
+	add(group+"/messages", &cloudv1.GroupMessageRequest{Message: []byte("m"), Slot: 1})
 	seed, _ := proto.Marshal(&cloudv1.AppendChainRequest{Link: acct.Rotate()})
 	f.Add(uint8(3), seed)
 	g1, _ := proto.Marshal(createReq(chaintest.NewAccount("fuzz-seed", chaintest.NewDevice("fuzz-seed"))))

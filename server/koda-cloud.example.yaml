@@ -30,6 +30,8 @@ plans:
     open_rooms: 1
     server_smart_features: false
     upload_alerts_channels: 0
+    friends: 200
+    shared_playlists: 20
   pro:
     devices: 10
     restore_days: 365
@@ -39,3 +41,5 @@ plans:
     open_rooms: 5
     server_smart_features: true
     upload_alerts_channels: 500
+    friends: 200
+    shared_playlists: 20

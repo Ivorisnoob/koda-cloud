@@ -443,6 +443,9 @@ func FuzzFrames(f *testing.F) {
 	self, _ := proto.Marshal(&cloudv1.SelfFrame{Ciphertext: []byte("x"), ToDeviceIds: [][]byte{ids.New().Bytes()}})
 	frameBytes, _ := proto.Marshal(&cloudv1.LiveFrame{Type: cloudv1.FrameType_FRAME_TYPE_SELF, Body: self})
 	f.Add(frameBytes)
+	group, _ := proto.Marshal(&cloudv1.GroupFrame{GroupId: ids.New().Bytes(), Message: []byte("x")})
+	groupBytes, _ := proto.Marshal(&cloudv1.LiveFrame{Type: cloudv1.FrameType_FRAME_TYPE_MLS, Body: group})
+	f.Add(groupBytes)
 	f.Add([]byte{})
 	sender := ids.New()
 	f.Fuzz(func(t *testing.T, b []byte) {
@@ -454,6 +457,12 @@ func FuzzFrames(f *testing.F) {
 		if decode(fr.GetBody(), &m) && validSelf(&m, sender) {
 			if len(m.GetCiphertext()) == 0 || len(m.GetCiphertext()) > MaxSelfCiphertext || len(m.GetToDeviceIds()) > MaxRecipients {
 				t.Fatal("an unbounded self frame passed")
+			}
+		}
+		var g cloudv1.GroupFrame
+		if decode(fr.GetBody(), &g) && validGroup(&g) {
+			if _, err := ids.FromBytes(g.GetGroupId()); err != nil || len(g.GetMessage()) > MaxGroupMessage {
+				t.Fatal("a malformed group frame passed")
 			}
 		}
 		decode(fr.GetBody(), &cloudv1.Hello{})
