@@ -434,6 +434,33 @@ func (q *Queries) AdminSetPlan(ctx context.Context, arg AdminSetPlanParams) (int
 	return result.RowsAffected(), nil
 }
 
+const advanceGroup = `-- name: AdvanceGroup :execrows
+UPDATE mls_groups SET epoch = epoch + 1, active_ms = $1, commit_hash = $2, commit_device_id = $3
+WHERE group_id = $4 AND epoch = $5
+`
+
+type AdvanceGroupParams struct {
+	ActiveMs       int64
+	CommitHash     []byte
+	CommitDeviceID []byte
+	GroupID        []byte
+	OldEpoch       int64
+}
+
+func (q *Queries) AdvanceGroup(ctx context.Context, arg AdvanceGroupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, advanceGroup,
+		arg.ActiveMs,
+		arg.CommitHash,
+		arg.CommitDeviceID,
+		arg.GroupID,
+		arg.OldEpoch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const advanceSnapshot = `-- name: AdvanceSnapshot :execrows
 UPDATE snapshots SET parts_done = parts_done + 1, bytes_done = bytes_done + $1, completed_ms = $2
 WHERE id = $3 AND parts_done = $4 AND completed_ms IS NULL
@@ -475,6 +502,22 @@ func (q *Queries) CountAccountKeysWithAIK(ctx context.Context, arg CountAccountK
 	return count, err
 }
 
+const countBlock = `-- name: CountBlock :one
+SELECT COUNT(*) FROM blocks WHERE blocker_account_id = $1 AND blocked_account_id = $2
+`
+
+type CountBlockParams struct {
+	BlockerAccountID []byte
+	BlockedAccountID []byte
+}
+
+func (q *Queries) CountBlock(ctx context.Context, arg CountBlockParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countBlock, arg.BlockerAccountID, arg.BlockedAccountID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countDevicesWithDSK = `-- name: CountDevicesWithDSK :one
 SELECT COUNT(*) FROM devices WHERE dsk_public = $1
 `
@@ -497,6 +540,51 @@ func (q *Queries) CountDevicesWithDXK(ctx context.Context, dxkPublic []byte) (in
 	return count, err
 }
 
+const countFriends = `-- name: CountFriends :one
+SELECT COUNT(*) FROM friendships WHERE account_id = $1
+`
+
+func (q *Queries) CountFriends(ctx context.Context, accountID []byte) (int64, error) {
+	row := q.db.QueryRow(ctx, countFriends, accountID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countKeyPackages = `-- name: CountKeyPackages :one
+SELECT COUNT(*) FROM mls_key_packages
+WHERE device_id = $1 AND last_resort = $2 AND taken_ms IS NULL AND created_ms > $3
+`
+
+type CountKeyPackagesParams struct {
+	DeviceID   []byte
+	LastResort int64
+	SinceMs    int64
+}
+
+func (q *Queries) CountKeyPackages(ctx context.Context, arg CountKeyPackagesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countKeyPackages, arg.DeviceID, arg.LastResort, arg.SinceMs)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOwnedGroups = `-- name: CountOwnedGroups :one
+SELECT COUNT(*) FROM mls_groups WHERE owner_account_id = $1 AND kind = $2
+`
+
+type CountOwnedGroupsParams struct {
+	OwnerAccountID []byte
+	Kind           int64
+}
+
+func (q *Queries) CountOwnedGroups(ctx context.Context, arg CountOwnedGroupsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOwnedGroups, arg.OwnerAccountID, arg.Kind)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countSenderMessages = `-- name: CountSenderMessages :one
 SELECT COUNT(*) FROM pairing_messages WHERE mailbox_id = $1 AND sender = $2
 `
@@ -513,6 +601,37 @@ func (q *Queries) CountSenderMessages(ctx context.Context, arg CountSenderMessag
 	return count, err
 }
 
+const countSharedGroups = `-- name: CountSharedGroups :one
+SELECT COUNT(*) FROM mls_group_members a JOIN mls_group_members b ON b.group_id = a.group_id
+WHERE a.account_id = $1 AND b.account_id = $2
+`
+
+type CountSharedGroupsParams struct {
+	AccountID      []byte
+	OtherAccountID []byte
+}
+
+func (q *Queries) CountSharedGroups(ctx context.Context, arg CountSharedGroupsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countSharedGroups, arg.AccountID, arg.OtherAccountID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const declineFriendRequest = `-- name: DeclineFriendRequest :exec
+UPDATE friend_requests SET declined_ms = $1 WHERE id = $2 AND declined_ms IS NULL
+`
+
+type DeclineFriendRequestParams struct {
+	DeclinedMs pgtype.Int8
+	ID         []byte
+}
+
+func (q *Queries) DeclineFriendRequest(ctx context.Context, arg DeclineFriendRequestParams) error {
+	_, err := q.db.Exec(ctx, declineFriendRequest, arg.DeclinedMs, arg.ID)
+	return err
+}
+
 const deleteAccount = `-- name: DeleteAccount :execrows
 DELETE FROM accounts WHERE id = $1
 `
@@ -525,6 +644,32 @@ func (q *Queries) DeleteAccount(ctx context.Context, id []byte) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteBlock = `-- name: DeleteBlock :execrows
+DELETE FROM blocks WHERE blocker_account_id = $1 AND blocked_account_id = $2
+`
+
+type DeleteBlockParams struct {
+	BlockerAccountID []byte
+	BlockedAccountID []byte
+}
+
+func (q *Queries) DeleteBlock(ctx context.Context, arg DeleteBlockParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteBlock, arg.BlockerAccountID, arg.BlockedAccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteDeviceKeyPackages = `-- name: DeleteDeviceKeyPackages :exec
+DELETE FROM mls_key_packages WHERE device_id = $1
+`
+
+func (q *Queries) DeleteDeviceKeyPackages(ctx context.Context, deviceID []byte) error {
+	_, err := q.db.Exec(ctx, deleteDeviceKeyPackages, deviceID)
+	return err
 }
 
 const deleteDeviceKeyUpdates = `-- name: DeleteDeviceKeyUpdates :exec
@@ -556,6 +701,24 @@ DELETE FROM used_challenges WHERE expires_ms <= $1
 
 func (q *Queries) DeleteExpiredChallenges(ctx context.Context, nowMs int64) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredChallenges, nowMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredInvites = `-- name: DeleteExpiredInvites :execrows
+
+DELETE FROM invites WHERE id IN (
+    SELECT x.id FROM invites x
+    WHERE x.expires_ms <= $1
+    FOR UPDATE SKIP LOCKED)
+`
+
+// The janitor's deletions skip rows a request holds, so the janitor never
+// waits and cannot be part of a deadlock.
+func (q *Queries) DeleteExpiredInvites(ctx context.Context, nowMs int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredInvites, nowMs)
 	if err != nil {
 		return 0, err
 	}
@@ -598,12 +761,306 @@ func (q *Queries) DeleteExpiredSessions(ctx context.Context, nowMs int64) (int64
 	return result.RowsAffected(), nil
 }
 
+const deleteExpiredUsernames = `-- name: DeleteExpiredUsernames :execrows
+DELETE FROM usernames WHERE username IN (
+    SELECT x.username FROM usernames x
+    WHERE x.held_until_ms <= $1
+    FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) DeleteExpiredUsernames(ctx context.Context, nowMs pgtype.Int8) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredUsernames, nowMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteFriendRequest = `-- name: DeleteFriendRequest :exec
+DELETE FROM friend_requests WHERE id = $1
+`
+
+func (q *Queries) DeleteFriendRequest(ctx context.Context, id []byte) error {
+	_, err := q.db.Exec(ctx, deleteFriendRequest, id)
+	return err
+}
+
+const deleteFriendship = `-- name: DeleteFriendship :execrows
+DELETE FROM friendships
+WHERE account_id = $1 AND friend_account_id = $2
+`
+
+type DeleteFriendshipParams struct {
+	AccountID       []byte
+	FriendAccountID []byte
+}
+
+func (q *Queries) DeleteFriendship(ctx context.Context, arg DeleteFriendshipParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteFriendship, arg.AccountID, arg.FriendAccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteGroup = `-- name: DeleteGroup :exec
+DELETE FROM mls_groups WHERE group_id = $1
+`
+
+func (q *Queries) DeleteGroup(ctx context.Context, groupID []byte) error {
+	_, err := q.db.Exec(ctx, deleteGroup, groupID)
+	return err
+}
+
+const deleteGroupMember = `-- name: DeleteGroupMember :execrows
+DELETE FROM mls_group_members WHERE group_id = $1 AND device_id = $2
+`
+
+type DeleteGroupMemberParams struct {
+	GroupID  []byte
+	DeviceID []byte
+}
+
+func (q *Queries) DeleteGroupMember(ctx context.Context, arg DeleteGroupMemberParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteGroupMember, arg.GroupID, arg.DeviceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteInvite = `-- name: DeleteInvite :execrows
+DELETE FROM invites WHERE id = $1 AND inviter_account_id = $2
+`
+
+type DeleteInviteParams struct {
+	ID               []byte
+	InviterAccountID []byte
+}
+
+func (q *Queries) DeleteInvite(ctx context.Context, arg DeleteInviteParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteInvite, arg.ID, arg.InviterAccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteLastResort = `-- name: DeleteLastResort :exec
+DELETE FROM mls_key_packages WHERE device_id = $1 AND last_resort = 1 AND hash <> $2
+`
+
+type DeleteLastResortParams struct {
+	DeviceID []byte
+	KeepHash []byte
+}
+
+func (q *Queries) DeleteLastResort(ctx context.Context, arg DeleteLastResortParams) error {
+	_, err := q.db.Exec(ctx, deleteLastResort, arg.DeviceID, arg.KeepHash)
+	return err
+}
+
+const deleteLettersFrom = `-- name: DeleteLettersFrom :many
+DELETE FROM mail
+WHERE device_id = $1 AND from_account_id = $2 AND kind = 1
+RETURNING body_id
+`
+
+type DeleteLettersFromParams struct {
+	DeviceID      []byte
+	FromAccountID []byte
+}
+
+func (q *Queries) DeleteLettersFrom(ctx context.Context, arg DeleteLettersFromParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, deleteLettersFrom, arg.DeviceID, arg.FromAccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var body_id []byte
+		if err := rows.Scan(&body_id); err != nil {
+			return nil, err
+		}
+		items = append(items, body_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteMailBodiesUpTo = `-- name: DeleteMailBodiesUpTo :exec
+DELETE FROM mail_bodies
+WHERE id IN (SELECT m.body_id FROM mail m WHERE m.device_id = $1 AND m.n <= $2)
+  AND NOT EXISTS (SELECT 1 FROM mail o WHERE o.body_id = mail_bodies.id AND (o.device_id <> $1 OR o.n > $2))
+`
+
+type DeleteMailBodiesUpToParams struct {
+	DeviceID []byte
+	ToN      int64
+}
+
+// Deletes the bodies no mail but the device's up to n uses, and by cascade
+// that mail. DeleteMailUpTo deletes the rest of it.
+func (q *Queries) DeleteMailBodiesUpTo(ctx context.Context, arg DeleteMailBodiesUpToParams) error {
+	_, err := q.db.Exec(ctx, deleteMailBodiesUpTo, arg.DeviceID, arg.ToN)
+	return err
+}
+
+const deleteMailFrom = `-- name: DeleteMailFrom :many
+DELETE FROM mail WHERE device_id = $1 AND from_account_id = $2
+RETURNING body_id
+`
+
+type DeleteMailFromParams struct {
+	DeviceID      []byte
+	FromAccountID []byte
+}
+
+func (q *Queries) DeleteMailFrom(ctx context.Context, arg DeleteMailFromParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, deleteMailFrom, arg.DeviceID, arg.FromAccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var body_id []byte
+		if err := rows.Scan(&body_id); err != nil {
+			return nil, err
+		}
+		items = append(items, body_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteMailQueue = `-- name: DeleteMailQueue :exec
+DELETE FROM mail_queues WHERE device_id = $1
+`
+
+// Its mail goes by cascade.
+func (q *Queries) DeleteMailQueue(ctx context.Context, deviceID []byte) error {
+	_, err := q.db.Exec(ctx, deleteMailQueue, deviceID)
+	return err
+}
+
+const deleteMailSlot = `-- name: DeleteMailSlot :many
+DELETE FROM mail
+WHERE device_id = $1 AND group_id = $2 AND from_device_id = $3
+  AND slot = $4 AND slot > 0
+RETURNING body_id
+`
+
+type DeleteMailSlotParams struct {
+	DeviceID     []byte
+	GroupID      []byte
+	FromDeviceID []byte
+	Slot         int64
+}
+
+func (q *Queries) DeleteMailSlot(ctx context.Context, arg DeleteMailSlotParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, deleteMailSlot,
+		arg.DeviceID,
+		arg.GroupID,
+		arg.FromDeviceID,
+		arg.Slot,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var body_id []byte
+		if err := rows.Scan(&body_id); err != nil {
+			return nil, err
+		}
+		items = append(items, body_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteMailUpTo = `-- name: DeleteMailUpTo :exec
+DELETE FROM mail WHERE device_id = $1 AND n <= $2
+`
+
+type DeleteMailUpToParams struct {
+	DeviceID []byte
+	ToN      int64
+}
+
+func (q *Queries) DeleteMailUpTo(ctx context.Context, arg DeleteMailUpToParams) error {
+	_, err := q.db.Exec(ctx, deleteMailUpTo, arg.DeviceID, arg.ToN)
+	return err
+}
+
 const deleteMailbox = `-- name: DeleteMailbox :execrows
 DELETE FROM pairing_mailboxes WHERE id = $1
 `
 
 func (q *Queries) DeleteMailbox(ctx context.Context, id []byte) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteMailbox, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteOldFriendRequests = `-- name: DeleteOldFriendRequests :execrows
+DELETE FROM friend_requests
+WHERE id IN (
+    SELECT x.id FROM friend_requests x
+    WHERE (x.withdrawn = 1 OR x.created_ms <= $1) AND (x.declined_ms IS NULL OR x.declined_ms <= $1)
+    FOR UPDATE SKIP LOCKED)
+`
+
+// Requests past their life, unless declined later than that.
+func (q *Queries) DeleteOldFriendRequests(ctx context.Context, cutoffMs int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldFriendRequests, cutoffMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteOldKeyPackages = `-- name: DeleteOldKeyPackages :execrows
+DELETE FROM mls_key_packages
+WHERE (device_id, hash) IN (
+    SELECT x.device_id, x.hash FROM mls_key_packages x
+    WHERE x.created_ms <= $1 OR x.taken_ms <= $2
+    FOR UPDATE SKIP LOCKED)
+`
+
+type DeleteOldKeyPackagesParams struct {
+	CreatedMs int64
+	TakenMs   pgtype.Int8
+}
+
+func (q *Queries) DeleteOldKeyPackages(ctx context.Context, arg DeleteOldKeyPackagesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldKeyPackages, arg.CreatedMs, arg.TakenMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteOldSentLetters = `-- name: DeleteOldSentLetters :execrows
+DELETE FROM sent_letters WHERE (account_id, letter_id) IN (
+    SELECT x.account_id, x.letter_id FROM sent_letters x
+    WHERE x.created_ms <= $1
+    FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) DeleteOldSentLetters(ctx context.Context, cutoffMs int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldSentLetters, cutoffMs)
 	if err != nil {
 		return 0, err
 	}
@@ -668,6 +1125,60 @@ func (q *Queries) DeleteSnapshot(ctx context.Context, id []byte) (int64, error) 
 	return result.RowsAffected(), nil
 }
 
+const deleteUnusedMailBodies = `-- name: DeleteUnusedMailBodies :execrows
+DELETE FROM mail_bodies
+WHERE id IN (
+    SELECT x.id FROM mail_bodies x
+    WHERE x.created_ms <= $1 AND NOT EXISTS (SELECT 1 FROM mail m WHERE m.body_id = x.id)
+    FOR UPDATE SKIP LOCKED)
+`
+
+// Bodies whose last mail went in two transactions at once, each still seeing
+// the other's.
+func (q *Queries) DeleteUnusedMailBodies(ctx context.Context, cutoffMs int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnusedMailBodies, cutoffMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteUnusedMailBody = `-- name: DeleteUnusedMailBody :exec
+DELETE FROM mail_bodies WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM mail m WHERE m.body_id = mail_bodies.id)
+`
+
+func (q *Queries) DeleteUnusedMailBody(ctx context.Context, id []byte) error {
+	_, err := q.db.Exec(ctx, deleteUnusedMailBody, id)
+	return err
+}
+
+const disownUsernames = `-- name: DisownUsernames :exec
+UPDATE usernames SET account_id = NULL WHERE account_id = $1
+`
+
+func (q *Queries) DisownUsernames(ctx context.Context, accountID []byte) error {
+	_, err := q.db.Exec(ctx, disownUsernames, accountID)
+	return err
+}
+
+const getAcceptedRequest = `-- name: GetAcceptedRequest :one
+SELECT account_id FROM friendships
+WHERE friend_account_id = $1 AND request_id = $2
+`
+
+type GetAcceptedRequestParams struct {
+	FriendAccountID []byte
+	RequestID       []byte
+}
+
+// Finds the friend whose request, since accepted, had this id.
+func (q *Queries) GetAcceptedRequest(ctx context.Context, arg GetAcceptedRequestParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getAcceptedRequest, arg.FriendAccountID, arg.RequestID)
+	var account_id []byte
+	err := row.Scan(&account_id)
+	return account_id, err
+}
+
 const getAccount = `-- name: GetAccount :one
 SELECT id, created_ms, plan, aik_public, chain_seq, chain_head_hash, epoch, blob_bytes, sync_bytes
 FROM accounts WHERE id = $1
@@ -713,6 +1224,26 @@ func (q *Queries) GetAccountIDByRecoveryPublic(ctx context.Context, recoveryPubl
 	var id []byte
 	err := row.Scan(&id)
 	return id, err
+}
+
+const getCard = `-- name: GetCard :one
+SELECT c.card, c.signature, c.aik_public FROM account_cards c
+JOIN accounts a ON a.id = c.account_id AND a.aik_public = c.aik_public
+WHERE c.account_id = $1
+`
+
+type GetCardRow struct {
+	Card      []byte
+	Signature []byte
+	AikPublic []byte
+}
+
+// Only a card signed by the AIK in force.
+func (q *Queries) GetCard(ctx context.Context, accountID []byte) (GetCardRow, error) {
+	row := q.db.QueryRow(ctx, getCard, accountID)
+	var i GetCardRow
+	err := row.Scan(&i.Card, &i.Signature, &i.AikPublic)
+	return i, err
 }
 
 const getDevice = `-- name: GetDevice :one
@@ -761,6 +1292,110 @@ func (q *Queries) GetFeedHead(ctx context.Context, arg GetFeedHeadParams) (int64
 	return head_seq, err
 }
 
+const getFriendRequest = `-- name: GetFriendRequest :one
+SELECT id, from_account_id, to_account_id, sealed, created_ms, declined_ms, withdrawn FROM friend_requests WHERE id = $1
+`
+
+type GetFriendRequestRow struct {
+	ID            []byte
+	FromAccountID []byte
+	ToAccountID   []byte
+	Sealed        []byte
+	CreatedMs     int64
+	DeclinedMs    pgtype.Int8
+	Withdrawn     int64
+}
+
+func (q *Queries) GetFriendRequest(ctx context.Context, id []byte) (GetFriendRequestRow, error) {
+	row := q.db.QueryRow(ctx, getFriendRequest, id)
+	var i GetFriendRequestRow
+	err := row.Scan(
+		&i.ID,
+		&i.FromAccountID,
+		&i.ToAccountID,
+		&i.Sealed,
+		&i.CreatedMs,
+		&i.DeclinedMs,
+		&i.Withdrawn,
+	)
+	return i, err
+}
+
+const getFriendRequestBetween = `-- name: GetFriendRequestBetween :one
+SELECT id, from_account_id, to_account_id, sealed, created_ms, declined_ms, withdrawn FROM friend_requests
+WHERE from_account_id = $1 AND to_account_id = $2
+`
+
+type GetFriendRequestBetweenParams struct {
+	FromAccountID []byte
+	ToAccountID   []byte
+}
+
+type GetFriendRequestBetweenRow struct {
+	ID            []byte
+	FromAccountID []byte
+	ToAccountID   []byte
+	Sealed        []byte
+	CreatedMs     int64
+	DeclinedMs    pgtype.Int8
+	Withdrawn     int64
+}
+
+func (q *Queries) GetFriendRequestBetween(ctx context.Context, arg GetFriendRequestBetweenParams) (GetFriendRequestBetweenRow, error) {
+	row := q.db.QueryRow(ctx, getFriendRequestBetween, arg.FromAccountID, arg.ToAccountID)
+	var i GetFriendRequestBetweenRow
+	err := row.Scan(
+		&i.ID,
+		&i.FromAccountID,
+		&i.ToAccountID,
+		&i.Sealed,
+		&i.CreatedMs,
+		&i.DeclinedMs,
+		&i.Withdrawn,
+	)
+	return i, err
+}
+
+const getFriendship = `-- name: GetFriendship :one
+SELECT created_ms, request_id FROM friendships
+WHERE account_id = $1 AND friend_account_id = $2
+`
+
+type GetFriendshipParams struct {
+	AccountID       []byte
+	FriendAccountID []byte
+}
+
+type GetFriendshipRow struct {
+	CreatedMs int64
+	RequestID []byte
+}
+
+func (q *Queries) GetFriendship(ctx context.Context, arg GetFriendshipParams) (GetFriendshipRow, error) {
+	row := q.db.QueryRow(ctx, getFriendship, arg.AccountID, arg.FriendAccountID)
+	var i GetFriendshipRow
+	err := row.Scan(&i.CreatedMs, &i.RequestID)
+	return i, err
+}
+
+const getInvite = `-- name: GetInvite :one
+SELECT id, inviter_account_id, secret_hash, created_ms, expires_ms, uses_left FROM invites WHERE id = $1
+`
+
+func (q *Queries) GetInvite(ctx context.Context, id []byte) (Invite, error) {
+	row := q.db.QueryRow(ctx, getInvite, id)
+	var i Invite
+	err := row.Scan(
+		&i.ID,
+		&i.InviterAccountID,
+		&i.SecretHash,
+		&i.CreatedMs,
+		&i.ExpiresMs,
+		&i.UsesLeft,
+	)
+	return i, err
+}
+
 const getLinkHash = `-- name: GetLinkHash :one
 SELECT link_hash FROM chain_links WHERE account_id = $1 AND seq = $2
 `
@@ -775,6 +1410,25 @@ func (q *Queries) GetLinkHash(ctx context.Context, arg GetLinkHashParams) ([]byt
 	var link_hash []byte
 	err := row.Scan(&link_hash)
 	return link_hash, err
+}
+
+const getMailQueue = `-- name: GetMailQueue :one
+SELECT last_n, items, bytes FROM mail_queues WHERE device_id = $1
+FOR UPDATE
+`
+
+type GetMailQueueRow struct {
+	LastN int64
+	Items int64
+	Bytes int64
+}
+
+// The same lock on a queue that is there already.
+func (q *Queries) GetMailQueue(ctx context.Context, deviceID []byte) (GetMailQueueRow, error) {
+	row := q.db.QueryRow(ctx, getMailQueue, deviceID)
+	var i GetMailQueueRow
+	err := row.Scan(&i.LastN, &i.Items, &i.Bytes)
+	return i, err
 }
 
 const getMailbox = `-- name: GetMailbox :one
@@ -1064,6 +1718,46 @@ func (q *Queries) GetSnapshotPart(ctx context.Context, arg GetSnapshotPartParams
 	return data, err
 }
 
+const getUsernameAccount = `-- name: GetUsernameAccount :one
+SELECT account_id FROM usernames WHERE username = $1 AND held_until_ms IS NULL
+`
+
+func (q *Queries) GetUsernameAccount(ctx context.Context, username string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getUsernameAccount, username)
+	var account_id []byte
+	err := row.Scan(&account_id)
+	return account_id, err
+}
+
+const getUsernameOf = `-- name: GetUsernameOf :one
+SELECT username FROM usernames WHERE account_id = $1 AND held_until_ms IS NULL
+`
+
+func (q *Queries) GetUsernameOf(ctx context.Context, accountID []byte) (string, error) {
+	row := q.db.QueryRow(ctx, getUsernameOf, accountID)
+	var username string
+	err := row.Scan(&username)
+	return username, err
+}
+
+const holdUsername = `-- name: HoldUsername :execrows
+UPDATE usernames SET held_until_ms = $1
+WHERE account_id = $2 AND held_until_ms IS NULL
+`
+
+type HoldUsernameParams struct {
+	HeldUntilMs pgtype.Int8
+	AccountID   []byte
+}
+
+func (q *Queries) HoldUsername(ctx context.Context, arg HoldUsernameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, holdUsername, arg.HeldUntilMs, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertAccount = `-- name: InsertAccount :exec
 INSERT INTO accounts (id, created_ms, plan, aik_public, recovery_public, recovery_bundle, chain_seq, chain_head_hash, epoch)
 VALUES ($1, $2, NULL, $3, $4, $5, 0, $6, 0)
@@ -1103,6 +1797,23 @@ type InsertAccountKeyParams struct {
 
 func (q *Queries) InsertAccountKey(ctx context.Context, arg InsertAccountKeyParams) error {
 	_, err := q.db.Exec(ctx, insertAccountKey, arg.AccountID, arg.FromSeq, arg.AikPublic)
+	return err
+}
+
+const insertBlock = `-- name: InsertBlock :exec
+INSERT INTO blocks (blocker_account_id, blocked_account_id, created_ms)
+VALUES ($1, $2, $3)
+ON CONFLICT (blocker_account_id, blocked_account_id) DO NOTHING
+`
+
+type InsertBlockParams struct {
+	BlockerAccountID []byte
+	BlockedAccountID []byte
+	CreatedMs        int64
+}
+
+func (q *Queries) InsertBlock(ctx context.Context, arg InsertBlockParams) error {
+	_, err := q.db.Exec(ctx, insertBlock, arg.BlockerAccountID, arg.BlockedAccountID, arg.CreatedMs)
 	return err
 }
 
@@ -1158,6 +1869,153 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) erro
 	return err
 }
 
+const insertFriendRequest = `-- name: InsertFriendRequest :exec
+INSERT INTO friend_requests (id, from_account_id, to_account_id, to_username, sealed, created_ms, declined_ms, withdrawn)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 0)
+`
+
+type InsertFriendRequestParams struct {
+	ID            []byte
+	FromAccountID []byte
+	ToAccountID   []byte
+	ToUsername    string
+	Sealed        []byte
+	CreatedMs     int64
+	DeclinedMs    pgtype.Int8
+}
+
+func (q *Queries) InsertFriendRequest(ctx context.Context, arg InsertFriendRequestParams) error {
+	_, err := q.db.Exec(ctx, insertFriendRequest,
+		arg.ID,
+		arg.FromAccountID,
+		arg.ToAccountID,
+		arg.ToUsername,
+		arg.Sealed,
+		arg.CreatedMs,
+		arg.DeclinedMs,
+	)
+	return err
+}
+
+const insertFriendship = `-- name: InsertFriendship :exec
+INSERT INTO friendships (account_id, friend_account_id, created_ms, request_id, hello)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertFriendshipParams struct {
+	AccountID       []byte
+	FriendAccountID []byte
+	CreatedMs       int64
+	RequestID       []byte
+	Hello           []byte
+}
+
+func (q *Queries) InsertFriendship(ctx context.Context, arg InsertFriendshipParams) error {
+	_, err := q.db.Exec(ctx, insertFriendship,
+		arg.AccountID,
+		arg.FriendAccountID,
+		arg.CreatedMs,
+		arg.RequestID,
+		arg.Hello,
+	)
+	return err
+}
+
+const insertGroup = `-- name: InsertGroup :exec
+
+INSERT INTO mls_groups (group_id, kind, owner_account_id, epoch, created_ms, active_ms)
+VALUES ($1, $2, $3, 0, $4, $4)
+`
+
+type InsertGroupParams struct {
+	GroupID        []byte
+	Kind           int64
+	OwnerAccountID []byte
+	CreatedMs      int64
+}
+
+// MLS groups. A group's row lock comes after the accounts' and before the
+// mail queues'; a transaction with several groups locks them in id order.
+func (q *Queries) InsertGroup(ctx context.Context, arg InsertGroupParams) error {
+	_, err := q.db.Exec(ctx, insertGroup,
+		arg.GroupID,
+		arg.Kind,
+		arg.OwnerAccountID,
+		arg.CreatedMs,
+	)
+	return err
+}
+
+const insertGroupMember = `-- name: InsertGroupMember :exec
+INSERT INTO mls_group_members (group_id, device_id, account_id) VALUES ($1, $2, $3)
+`
+
+type InsertGroupMemberParams struct {
+	GroupID   []byte
+	DeviceID  []byte
+	AccountID []byte
+}
+
+func (q *Queries) InsertGroupMember(ctx context.Context, arg InsertGroupMemberParams) error {
+	_, err := q.db.Exec(ctx, insertGroupMember, arg.GroupID, arg.DeviceID, arg.AccountID)
+	return err
+}
+
+const insertInvite = `-- name: InsertInvite :exec
+INSERT INTO invites (id, inviter_account_id, secret_hash, created_ms, expires_ms, uses_left)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertInviteParams struct {
+	ID               []byte
+	InviterAccountID []byte
+	SecretHash       []byte
+	CreatedMs        int64
+	ExpiresMs        int64
+	UsesLeft         int64
+}
+
+func (q *Queries) InsertInvite(ctx context.Context, arg InsertInviteParams) error {
+	_, err := q.db.Exec(ctx, insertInvite,
+		arg.ID,
+		arg.InviterAccountID,
+		arg.SecretHash,
+		arg.CreatedMs,
+		arg.ExpiresMs,
+		arg.UsesLeft,
+	)
+	return err
+}
+
+const insertKeyPackage = `-- name: InsertKeyPackage :exec
+
+INSERT INTO mls_key_packages (device_id, hash, account_id, key_package, last_resort, created_ms)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (device_id, hash) DO NOTHING
+`
+
+type InsertKeyPackageParams struct {
+	DeviceID   []byte
+	Hash       []byte
+	AccountID  []byte
+	KeyPackage []byte
+	LastResort int64
+	CreatedMs  int64
+}
+
+// MLS key packages. Uploads and claims hold the owning account's lock.
+func (q *Queries) InsertKeyPackage(ctx context.Context, arg InsertKeyPackageParams) error {
+	_, err := q.db.Exec(ctx, insertKeyPackage,
+		arg.DeviceID,
+		arg.Hash,
+		arg.AccountID,
+		arg.KeyPackage,
+		arg.LastResort,
+		arg.CreatedMs,
+	)
+	return err
+}
+
 const insertKeyUpdate = `-- name: InsertKeyUpdate :exec
 
 INSERT INTO key_updates (account_id, seq, device_id, sealed)
@@ -1179,6 +2037,62 @@ func (q *Queries) InsertKeyUpdate(ctx context.Context, arg InsertKeyUpdateParams
 		arg.DeviceID,
 		arg.Sealed,
 	)
+	return err
+}
+
+const insertMail = `-- name: InsertMail :exec
+INSERT INTO mail (device_id, n, kind, from_account_id, from_device_id, letter_id, group_id, group_kind, epoch, slot, body_id, size, received_ms)
+VALUES ($1, $2, $3, $4, $5, $6,
+    $7, $8, $9, $10, $11, $12, $13)
+`
+
+type InsertMailParams struct {
+	DeviceID      []byte
+	N             int64
+	Kind          int64
+	FromAccountID []byte
+	FromDeviceID  []byte
+	LetterID      []byte
+	GroupID       []byte
+	GroupKind     int64
+	Epoch         int64
+	Slot          int64
+	BodyID        []byte
+	Size          int64
+	ReceivedMs    int64
+}
+
+func (q *Queries) InsertMail(ctx context.Context, arg InsertMailParams) error {
+	_, err := q.db.Exec(ctx, insertMail,
+		arg.DeviceID,
+		arg.N,
+		arg.Kind,
+		arg.FromAccountID,
+		arg.FromDeviceID,
+		arg.LetterID,
+		arg.GroupID,
+		arg.GroupKind,
+		arg.Epoch,
+		arg.Slot,
+		arg.BodyID,
+		arg.Size,
+		arg.ReceivedMs,
+	)
+	return err
+}
+
+const insertMailBody = `-- name: InsertMailBody :exec
+INSERT INTO mail_bodies (id, body, created_ms) VALUES ($1, $2, $3)
+`
+
+type InsertMailBodyParams struct {
+	ID        []byte
+	Body      []byte
+	CreatedMs int64
+}
+
+func (q *Queries) InsertMailBody(ctx context.Context, arg InsertMailBodyParams) error {
+	_, err := q.db.Exec(ctx, insertMailBody, arg.ID, arg.Body, arg.CreatedMs)
 	return err
 }
 
@@ -1317,6 +2231,25 @@ func (q *Queries) InsertSecretIfAbsent(ctx context.Context, arg InsertSecretIfAb
 	return err
 }
 
+const insertSentLetter = `-- name: InsertSentLetter :execrows
+INSERT INTO sent_letters (account_id, letter_id, created_ms) VALUES ($1, $2, $3)
+ON CONFLICT (account_id, letter_id) DO NOTHING
+`
+
+type InsertSentLetterParams struct {
+	AccountID []byte
+	LetterID  []byte
+	CreatedMs int64
+}
+
+func (q *Queries) InsertSentLetter(ctx context.Context, arg InsertSentLetterParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertSentLetter, arg.AccountID, arg.LetterID, arg.CreatedMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertSession = `-- name: InsertSession :exec
 INSERT INTO sessions (token_hash, account_id, device_id, created_ms, expires_ms)
 VALUES ($1, $2, $3, $4, $5)
@@ -1423,6 +2356,20 @@ func (q *Queries) InsertUsedChallenge(ctx context.Context, arg InsertUsedChallen
 	return result.RowsAffected(), nil
 }
 
+const insertUsername = `-- name: InsertUsername :exec
+INSERT INTO usernames (username, account_id) VALUES ($1, $2)
+`
+
+type InsertUsernameParams struct {
+	Username  string
+	AccountID []byte
+}
+
+func (q *Queries) InsertUsername(ctx context.Context, arg InsertUsernameParams) error {
+	_, err := q.db.Exec(ctx, insertUsername, arg.Username, arg.AccountID)
+	return err
+}
+
 const listAccountAcks = `-- name: ListAccountAcks :many
 SELECT device_id, feed_device_id, collection, seq FROM sync_acks WHERE account_id = $1
 `
@@ -1452,6 +2399,33 @@ func (q *Queries) ListAccountAcks(ctx context.Context, accountID []byte) ([]List
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccountGroupIDs = `-- name: ListAccountGroupIDs :many
+SELECT g.group_id FROM mls_groups g
+WHERE g.owner_account_id = $1
+   OR g.group_id IN (SELECT m.group_id FROM mls_group_members m WHERE m.account_id = $1)
+ORDER BY g.group_id
+`
+
+func (q *Queries) ListAccountGroupIDs(ctx context.Context, accountID []byte) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listAccountGroupIDs, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var group_id []byte
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1583,6 +2557,30 @@ func (q *Queries) ListActiveDevices(ctx context.Context, accountID []byte) ([][]
 	return items, nil
 }
 
+const listBlocks = `-- name: ListBlocks :many
+SELECT blocked_account_id FROM blocks WHERE blocker_account_id = $1 ORDER BY created_ms, blocked_account_id
+`
+
+func (q *Queries) ListBlocks(ctx context.Context, blockerAccountID []byte) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listBlocks, blockerAccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var blocked_account_id []byte
+		if err := rows.Scan(&blocked_account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, blocked_account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChainLinks = `-- name: ListChainLinks :many
 SELECT seq, signed_payload, signature FROM chain_links
 WHERE account_id = $1 AND seq >= $2 AND seq <= $3
@@ -1628,6 +2626,54 @@ func (q *Queries) ListChainLinks(ctx context.Context, arg ListChainLinksParams) 
 	return items, nil
 }
 
+const listDeviceGroupIDs = `-- name: ListDeviceGroupIDs :many
+SELECT group_id FROM mls_group_members WHERE device_id = $1 ORDER BY group_id
+`
+
+func (q *Queries) ListDeviceGroupIDs(ctx context.Context, deviceID []byte) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listDeviceGroupIDs, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var group_id []byte
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDevicesWithMailFrom = `-- name: ListDevicesWithMailFrom :many
+SELECT DISTINCT device_id FROM mail WHERE from_account_id = $1 ORDER BY device_id
+`
+
+func (q *Queries) ListDevicesWithMailFrom(ctx context.Context, fromAccountID []byte) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listDevicesWithMailFrom, fromAccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var device_id []byte
+		if err := rows.Scan(&device_id); err != nil {
+			return nil, err
+		}
+		items = append(items, device_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFeeds = `-- name: ListFeeds :many
 SELECT device_id, collection, head_seq FROM feeds WHERE account_id = $1 ORDER BY device_id, collection
 `
@@ -1648,6 +2694,332 @@ func (q *Queries) ListFeeds(ctx context.Context, accountID []byte) ([]ListFeedsR
 	for rows.Next() {
 		var i ListFeedsRow
 		if err := rows.Scan(&i.DeviceID, &i.Collection, &i.HeadSeq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFriendHellos = `-- name: ListFriendHellos :many
+SELECT friend_account_id, hello FROM friendships
+WHERE account_id = $1 AND hello IS NOT NULL
+ORDER BY created_ms DESC, friend_account_id
+LIMIT $3 OFFSET $2
+`
+
+type ListFriendHellosParams struct {
+	AccountID []byte
+	Skip      int32
+	MaxRows   int32
+}
+
+type ListFriendHellosRow struct {
+	FriendAccountID []byte
+	Hello           []byte
+}
+
+// In the order of ListFriends.
+func (q *Queries) ListFriendHellos(ctx context.Context, arg ListFriendHellosParams) ([]ListFriendHellosRow, error) {
+	rows, err := q.db.Query(ctx, listFriendHellos, arg.AccountID, arg.Skip, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFriendHellosRow
+	for rows.Next() {
+		var i ListFriendHellosRow
+		if err := rows.Scan(&i.FriendAccountID, &i.Hello); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFriendIDs = `-- name: ListFriendIDs :many
+SELECT friend_account_id FROM friendships WHERE account_id = $1 ORDER BY friend_account_id
+`
+
+func (q *Queries) ListFriendIDs(ctx context.Context, accountID []byte) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listFriendIDs, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var friend_account_id []byte
+		if err := rows.Scan(&friend_account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, friend_account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFriends = `-- name: ListFriends :many
+SELECT f.friend_account_id, f.created_ms, a.chain_seq, u.username FROM friendships f
+JOIN accounts a ON a.id = f.friend_account_id
+LEFT JOIN usernames u ON u.account_id = f.friend_account_id AND u.held_until_ms IS NULL
+WHERE f.account_id = $1
+ORDER BY f.created_ms DESC, f.friend_account_id
+`
+
+type ListFriendsRow struct {
+	FriendAccountID []byte
+	CreatedMs       int64
+	ChainSeq        int64
+	Username        pgtype.Text
+}
+
+func (q *Queries) ListFriends(ctx context.Context, accountID []byte) ([]ListFriendsRow, error) {
+	rows, err := q.db.Query(ctx, listFriends, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFriendsRow
+	for rows.Next() {
+		var i ListFriendsRow
+		if err := rows.Scan(
+			&i.FriendAccountID,
+			&i.CreatedMs,
+			&i.ChainSeq,
+			&i.Username,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupIDsBetween = `-- name: ListGroupIDsBetween :many
+SELECT g.group_id FROM mls_groups g
+WHERE (g.owner_account_id = $1 AND g.group_id IN (SELECT m.group_id FROM mls_group_members m WHERE m.account_id = $2))
+   OR (g.owner_account_id = $2 AND g.group_id IN (SELECT o.group_id FROM mls_group_members o WHERE o.account_id = $1))
+ORDER BY g.group_id
+`
+
+type ListGroupIDsBetweenParams struct {
+	AccountID      []byte
+	OtherAccountID []byte
+}
+
+// Groups one of two accounts owns and the other has a device in.
+func (q *Queries) ListGroupIDsBetween(ctx context.Context, arg ListGroupIDsBetweenParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listGroupIDsBetween, arg.AccountID, arg.OtherAccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var group_id []byte
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupMembers = `-- name: ListGroupMembers :many
+SELECT device_id, account_id, message_hash FROM mls_group_members WHERE group_id = $1 ORDER BY device_id
+`
+
+type ListGroupMembersRow struct {
+	DeviceID    []byte
+	AccountID   []byte
+	MessageHash []byte
+}
+
+func (q *Queries) ListGroupMembers(ctx context.Context, groupID []byte) ([]ListGroupMembersRow, error) {
+	rows, err := q.db.Query(ctx, listGroupMembers, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGroupMembersRow
+	for rows.Next() {
+		var i ListGroupMembersRow
+		if err := rows.Scan(&i.DeviceID, &i.AccountID, &i.MessageHash); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupsWith = `-- name: ListGroupsWith :many
+SELECT g.group_id, g.kind, g.owner_account_id, g.epoch, g.created_ms, g.active_ms, g.commit_hash, g.commit_device_id FROM mls_groups g
+WHERE g.group_id IN (SELECT m.group_id FROM mls_group_members m WHERE m.device_id = $1)
+ORDER BY g.created_ms, g.group_id
+`
+
+func (q *Queries) ListGroupsWith(ctx context.Context, deviceID []byte) ([]MlsGroup, error) {
+	rows, err := q.db.Query(ctx, listGroupsWith, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MlsGroup
+	for rows.Next() {
+		var i MlsGroup
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.Kind,
+			&i.OwnerAccountID,
+			&i.Epoch,
+			&i.CreatedMs,
+			&i.ActiveMs,
+			&i.CommitHash,
+			&i.CommitDeviceID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listHandoverLinks = `-- name: ListHandoverLinks :many
+SELECT l.seq, l.signed_payload FROM account_keys k
+JOIN chain_links l ON l.account_id = k.account_id AND l.seq = k.from_seq - 1
+WHERE k.account_id = $1 AND k.from_seq > 0
+ORDER BY l.seq
+LIMIT $2
+`
+
+type ListHandoverLinksParams struct {
+	AccountID []byte
+	MaxRows   int32
+}
+
+type ListHandoverLinksRow struct {
+	Seq           int64
+	SignedPayload []byte
+}
+
+// The removals that handed the account over to each AIK after the first.
+func (q *Queries) ListHandoverLinks(ctx context.Context, arg ListHandoverLinksParams) ([]ListHandoverLinksRow, error) {
+	rows, err := q.db.Query(ctx, listHandoverLinks, arg.AccountID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListHandoverLinksRow
+	for rows.Next() {
+		var i ListHandoverLinksRow
+		if err := rows.Scan(&i.Seq, &i.SignedPayload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIdleGroupIDs = `-- name: ListIdleGroupIDs :many
+SELECT group_id FROM mls_groups WHERE kind = $1 AND active_ms <= $2
+ORDER BY group_id
+LIMIT $3
+`
+
+type ListIdleGroupIDsParams struct {
+	Kind     int64
+	ActiveMs int64
+	MaxRows  int32
+}
+
+func (q *Queries) ListIdleGroupIDs(ctx context.Context, arg ListIdleGroupIDsParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listIdleGroupIDs, arg.Kind, arg.ActiveMs, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var group_id []byte
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIncomingRequests = `-- name: ListIncomingRequests :many
+SELECT r.id, r.from_account_id, r.sealed, r.created_ms, u.username FROM friend_requests r
+LEFT JOIN usernames u ON u.account_id = r.from_account_id AND u.held_until_ms IS NULL
+WHERE r.to_account_id = $1 AND r.declined_ms IS NULL AND r.created_ms > $2
+ORDER BY r.created_ms DESC, r.id
+LIMIT $4 OFFSET $3
+`
+
+type ListIncomingRequestsParams struct {
+	ToAccountID []byte
+	SinceMs     int64
+	Skip        int32
+	MaxRows     int32
+}
+
+type ListIncomingRequestsRow struct {
+	ID            []byte
+	FromAccountID []byte
+	Sealed        []byte
+	CreatedMs     int64
+	Username      pgtype.Text
+}
+
+func (q *Queries) ListIncomingRequests(ctx context.Context, arg ListIncomingRequestsParams) ([]ListIncomingRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listIncomingRequests,
+		arg.ToAccountID,
+		arg.SinceMs,
+		arg.Skip,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListIncomingRequestsRow
+	for rows.Next() {
+		var i ListIncomingRequestsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FromAccountID,
+			&i.Sealed,
+			&i.CreatedMs,
+			&i.Username,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1692,6 +3064,209 @@ func (q *Queries) ListKeyUpdates(ctx context.Context, arg ListKeyUpdatesParams) 
 	for rows.Next() {
 		var i ListKeyUpdatesRow
 		if err := rows.Scan(&i.Seq, &i.Sealed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMail = `-- name: ListMail :many
+SELECT m.n, m.kind, m.from_account_id, m.from_device_id, m.letter_id, m.group_id, m.group_kind, m.epoch, m.received_ms, b.body
+FROM mail m LEFT JOIN mail_bodies b ON b.id = m.body_id
+WHERE m.device_id = $1 AND m.n > $2 AND m.n <= $3
+ORDER BY m.n
+`
+
+type ListMailParams struct {
+	DeviceID []byte
+	AfterN   int64
+	ToN      int64
+}
+
+type ListMailRow struct {
+	N             int64
+	Kind          int64
+	FromAccountID []byte
+	FromDeviceID  []byte
+	LetterID      []byte
+	GroupID       []byte
+	GroupKind     int64
+	Epoch         int64
+	ReceivedMs    int64
+	Body          []byte
+}
+
+func (q *Queries) ListMail(ctx context.Context, arg ListMailParams) ([]ListMailRow, error) {
+	rows, err := q.db.Query(ctx, listMail, arg.DeviceID, arg.AfterN, arg.ToN)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMailRow
+	for rows.Next() {
+		var i ListMailRow
+		if err := rows.Scan(
+			&i.N,
+			&i.Kind,
+			&i.FromAccountID,
+			&i.FromDeviceID,
+			&i.LetterID,
+			&i.GroupID,
+			&i.GroupKind,
+			&i.Epoch,
+			&i.ReceivedMs,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMailSizes = `-- name: ListMailSizes :many
+SELECT n, size FROM mail
+WHERE device_id = $1 AND n > $2
+ORDER BY n
+LIMIT $3
+`
+
+type ListMailSizesParams struct {
+	DeviceID []byte
+	AfterN   int64
+	MaxRows  int32
+}
+
+type ListMailSizesRow struct {
+	N    int64
+	Size int64
+}
+
+func (q *Queries) ListMailSizes(ctx context.Context, arg ListMailSizesParams) ([]ListMailSizesRow, error) {
+	rows, err := q.db.Query(ctx, listMailSizes, arg.DeviceID, arg.AfterN, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMailSizesRow
+	for rows.Next() {
+		var i ListMailSizesRow
+		if err := rows.Scan(&i.N, &i.Size); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMembersWith = `-- name: ListMembersWith :many
+SELECT x.group_id, x.device_id FROM mls_group_members x
+WHERE x.group_id IN (SELECT m.group_id FROM mls_group_members m WHERE m.device_id = $1)
+ORDER BY x.group_id, x.device_id
+`
+
+type ListMembersWithRow struct {
+	GroupID  []byte
+	DeviceID []byte
+}
+
+func (q *Queries) ListMembersWith(ctx context.Context, deviceID []byte) ([]ListMembersWithRow, error) {
+	rows, err := q.db.Query(ctx, listMembersWith, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMembersWithRow
+	for rows.Next() {
+		var i ListMembersWithRow
+		if err := rows.Scan(&i.GroupID, &i.DeviceID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOldMail = `-- name: ListOldMail :many
+SELECT device_id, CAST(MAX(n) AS BIGINT) AS to_n FROM mail
+WHERE received_ms <= $1
+GROUP BY device_id
+ORDER BY device_id
+LIMIT $2
+`
+
+type ListOldMailParams struct {
+	ReceivedMs int64
+	MaxRows    int32
+}
+
+type ListOldMailRow struct {
+	DeviceID []byte
+	ToN      int64
+}
+
+// The last number of each device's mail received by a time.
+func (q *Queries) ListOldMail(ctx context.Context, arg ListOldMailParams) ([]ListOldMailRow, error) {
+	rows, err := q.db.Query(ctx, listOldMail, arg.ReceivedMs, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOldMailRow
+	for rows.Next() {
+		var i ListOldMailRow
+		if err := rows.Scan(&i.DeviceID, &i.ToN); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenInvites = `-- name: ListOpenInvites :many
+SELECT id, inviter_account_id, secret_hash, created_ms, expires_ms, uses_left FROM invites
+WHERE inviter_account_id = $1 AND expires_ms > $2 AND uses_left > 0
+ORDER BY created_ms, id
+`
+
+type ListOpenInvitesParams struct {
+	InviterAccountID []byte
+	NowMs            int64
+}
+
+func (q *Queries) ListOpenInvites(ctx context.Context, arg ListOpenInvitesParams) ([]Invite, error) {
+	rows, err := q.db.Query(ctx, listOpenInvites, arg.InviterAccountID, arg.NowMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Invite
+	for rows.Next() {
+		var i Invite
+		if err := rows.Scan(
+			&i.ID,
+			&i.InviterAccountID,
+			&i.SecretHash,
+			&i.CreatedMs,
+			&i.ExpiresMs,
+			&i.UsesLeft,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1763,6 +3338,49 @@ func (q *Queries) ListOpsAfter(ctx context.Context, arg ListOpsAfterParams) ([]L
 	return items, nil
 }
 
+const listOutgoingRequests = `-- name: ListOutgoingRequests :many
+SELECT id, to_account_id, to_username, created_ms FROM friend_requests
+WHERE from_account_id = $1 AND withdrawn = 0 AND created_ms > $2
+ORDER BY created_ms, id
+`
+
+type ListOutgoingRequestsParams struct {
+	FromAccountID []byte
+	SinceMs       int64
+}
+
+type ListOutgoingRequestsRow struct {
+	ID          []byte
+	ToAccountID []byte
+	ToUsername  string
+	CreatedMs   int64
+}
+
+func (q *Queries) ListOutgoingRequests(ctx context.Context, arg ListOutgoingRequestsParams) ([]ListOutgoingRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listOutgoingRequests, arg.FromAccountID, arg.SinceMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOutgoingRequestsRow
+	for rows.Next() {
+		var i ListOutgoingRequestsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ToAccountID,
+			&i.ToUsername,
+			&i.CreatedMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPeerMessages = `-- name: ListPeerMessages :many
 SELECT n, body FROM pairing_messages
 WHERE mailbox_id = $1 AND sender = $2 AND n > $3
@@ -1794,6 +3412,54 @@ func (q *Queries) ListPeerMessages(ctx context.Context, arg ListPeerMessagesPara
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRoomIDs = `-- name: ListRoomIDs :many
+SELECT group_id FROM mls_groups WHERE owner_account_id = $1 AND kind = 2 ORDER BY group_id
+`
+
+func (q *Queries) ListRoomIDs(ctx context.Context, ownerAccountID []byte) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listRoomIDs, ownerAccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var group_id []byte
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRoomOwners = `-- name: ListRoomOwners :many
+SELECT DISTINCT owner_account_id FROM mls_groups WHERE kind = 2 ORDER BY owner_account_id
+`
+
+func (q *Queries) ListRoomOwners(ctx context.Context) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, listRoomOwners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var owner_account_id []byte
+		if err := rows.Scan(&owner_account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, owner_account_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1920,6 +3586,50 @@ func (q *Queries) LockAccount(ctx context.Context, id []byte) (LockAccountRow, e
 	return i, err
 }
 
+const lockGroup = `-- name: LockGroup :one
+SELECT group_id, kind, owner_account_id, epoch, created_ms, active_ms, commit_hash, commit_device_id FROM mls_groups
+WHERE group_id = $1
+FOR UPDATE
+`
+
+func (q *Queries) LockGroup(ctx context.Context, groupID []byte) (MlsGroup, error) {
+	row := q.db.QueryRow(ctx, lockGroup, groupID)
+	var i MlsGroup
+	err := row.Scan(
+		&i.GroupID,
+		&i.Kind,
+		&i.OwnerAccountID,
+		&i.Epoch,
+		&i.CreatedMs,
+		&i.ActiveMs,
+		&i.CommitHash,
+		&i.CommitDeviceID,
+	)
+	return i, err
+}
+
+const lockMailQueue = `-- name: LockMailQueue :one
+
+INSERT INTO mail_queues (device_id, last_n, items, bytes) VALUES ($1, 0, 0, 0)
+ON CONFLICT (device_id) DO UPDATE SET items = mail_queues.items
+RETURNING last_n, items, bytes
+`
+
+type LockMailQueueRow struct {
+	LastN int64
+	Items int64
+	Bytes int64
+}
+
+// Mail. Everything that adds or deletes a device's mail holds the lock of
+// its queue; a transaction takes those last and in device id order.
+func (q *Queries) LockMailQueue(ctx context.Context, deviceID []byte) (LockMailQueueRow, error) {
+	row := q.db.QueryRow(ctx, lockMailQueue, deviceID)
+	var i LockMailQueueRow
+	err := row.Scan(&i.LastN, &i.Items, &i.Bytes)
+	return i, err
+}
+
 const lockMailbox = `-- name: LockMailbox :one
 SELECT id, token1_hash, token2_hash, messages, bytes_used, expires_ms
 FROM pairing_mailboxes WHERE id = $1 AND expires_ms > $2
@@ -1955,6 +3665,23 @@ func (q *Queries) LockMailbox(ctx context.Context, arg LockMailboxParams) (LockM
 	return i, err
 }
 
+const lockUsername = `-- name: LockUsername :one
+SELECT account_id, held_until_ms FROM usernames WHERE username = $1
+FOR UPDATE
+`
+
+type LockUsernameRow struct {
+	AccountID   []byte
+	HeldUntilMs pgtype.Int8
+}
+
+func (q *Queries) LockUsername(ctx context.Context, username string) (LockUsernameRow, error) {
+	row := q.db.QueryRow(ctx, lockUsername, username)
+	var i LockUsernameRow
+	err := row.Scan(&i.AccountID, &i.HeldUntilMs)
+	return i, err
+}
+
 const markDeviceRemoved = `-- name: MarkDeviceRemoved :execrows
 UPDATE devices SET removed_seq = $1, removed_ms = $2
 WHERE device_id = $3 AND account_id = $4 AND removed_seq IS NULL
@@ -1980,6 +3707,22 @@ func (q *Queries) MarkDeviceRemoved(ctx context.Context, arg MarkDeviceRemovedPa
 	return result.RowsAffected(), nil
 }
 
+const measureMail = `-- name: MeasureMail :one
+SELECT COUNT(*) AS items, CAST(COALESCE(SUM(size), 0) AS BIGINT) AS bytes FROM mail WHERE device_id = $1
+`
+
+type MeasureMailRow struct {
+	Items int64
+	Bytes int64
+}
+
+func (q *Queries) MeasureMail(ctx context.Context, deviceID []byte) (MeasureMailRow, error) {
+	row := q.db.QueryRow(ctx, measureMail, deviceID)
+	var i MeasureMailRow
+	err := row.Scan(&i.Items, &i.Bytes)
+	return i, err
+}
+
 const migrationLock = `-- name: MigrationLock :exec
 
 SELECT pg_advisory_xact_lock($1::bigint)
@@ -1991,6 +3734,61 @@ SELECT pg_advisory_xact_lock($1::bigint)
 // migrators.
 func (q *Queries) MigrationLock(ctx context.Context, lockKey int64) error {
 	_, err := q.db.Exec(ctx, migrationLock, lockKey)
+	return err
+}
+
+const nextKeyPackage = `-- name: NextKeyPackage :one
+SELECT hash, key_package, last_resort FROM mls_key_packages
+WHERE device_id = $1 AND taken_ms IS NULL AND created_ms > $2
+ORDER BY last_resort, created_ms, hash
+LIMIT 1
+`
+
+type NextKeyPackageParams struct {
+	DeviceID []byte
+	SinceMs  int64
+}
+
+type NextKeyPackageRow struct {
+	Hash       []byte
+	KeyPackage []byte
+	LastResort int64
+}
+
+// A one-time package when there is one, the oldest first.
+func (q *Queries) NextKeyPackage(ctx context.Context, arg NextKeyPackageParams) (NextKeyPackageRow, error) {
+	row := q.db.QueryRow(ctx, nextKeyPackage, arg.DeviceID, arg.SinceMs)
+	var i NextKeyPackageRow
+	err := row.Scan(&i.Hash, &i.KeyPackage, &i.LastResort)
+	return i, err
+}
+
+const putCard = `-- name: PutCard :exec
+
+INSERT INTO account_cards (account_id, card, signature, aik_public, updated_ms)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (account_id) DO UPDATE SET card = excluded.card, signature = excluded.signature,
+    aik_public = excluded.aik_public, updated_ms = excluded.updated_ms
+`
+
+type PutCardParams struct {
+	AccountID []byte
+	Card      []byte
+	Signature []byte
+	AikPublic []byte
+	UpdatedMs int64
+}
+
+// Friends (spec/v1/friends.md). Whatever joins or parts two accounts runs
+// under both accounts' locks, taken in id order.
+func (q *Queries) PutCard(ctx context.Context, arg PutCardParams) error {
+	_, err := q.db.Exec(ctx, putCard,
+		arg.AccountID,
+		arg.Card,
+		arg.Signature,
+		arg.AikPublic,
+		arg.UpdatedMs,
+	)
 	return err
 }
 
@@ -2068,6 +3866,61 @@ func (q *Queries) SetFeedHead(ctx context.Context, arg SetFeedHeadParams) error 
 	return err
 }
 
+const setFriendHello = `-- name: SetFriendHello :execrows
+UPDATE friendships SET hello = $1
+WHERE account_id = $2 AND friend_account_id = $3
+`
+
+type SetFriendHelloParams struct {
+	Hello           []byte
+	AccountID       []byte
+	FriendAccountID []byte
+}
+
+func (q *Queries) SetFriendHello(ctx context.Context, arg SetFriendHelloParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setFriendHello, arg.Hello, arg.AccountID, arg.FriendAccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setGroupOwner = `-- name: SetGroupOwner :exec
+UPDATE mls_groups SET owner_account_id = $1 WHERE group_id = $2
+`
+
+type SetGroupOwnerParams struct {
+	OwnerAccountID []byte
+	GroupID        []byte
+}
+
+func (q *Queries) SetGroupOwner(ctx context.Context, arg SetGroupOwnerParams) error {
+	_, err := q.db.Exec(ctx, setGroupOwner, arg.OwnerAccountID, arg.GroupID)
+	return err
+}
+
+const setMailQueue = `-- name: SetMailQueue :exec
+UPDATE mail_queues SET last_n = $1, items = $2, bytes = $3
+WHERE device_id = $4
+`
+
+type SetMailQueueParams struct {
+	LastN    int64
+	Items    int64
+	Bytes    int64
+	DeviceID []byte
+}
+
+func (q *Queries) SetMailQueue(ctx context.Context, arg SetMailQueueParams) error {
+	_, err := q.db.Exec(ctx, setMailQueue,
+		arg.LastN,
+		arg.Items,
+		arg.Bytes,
+		arg.DeviceID,
+	)
+	return err
+}
+
 const setMailboxPeer = `-- name: SetMailboxPeer :execrows
 UPDATE pairing_mailboxes SET token2_hash = $1
 WHERE id = $2 AND token2_hash IS NULL AND expires_ms > $3
@@ -2085,6 +3938,21 @@ func (q *Queries) SetMailboxPeer(ctx context.Context, arg SetMailboxPeerParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setMemberMessage = `-- name: SetMemberMessage :exec
+UPDATE mls_group_members SET message_hash = $1 WHERE group_id = $2 AND device_id = $3
+`
+
+type SetMemberMessageParams struct {
+	MessageHash []byte
+	GroupID     []byte
+	DeviceID    []byte
+}
+
+func (q *Queries) SetMemberMessage(ctx context.Context, arg SetMemberMessageParams) error {
+	_, err := q.db.Exec(ctx, setMemberMessage, arg.MessageHash, arg.GroupID, arg.DeviceID)
+	return err
 }
 
 const setOpPos = `-- name: SetOpPos :execrows
@@ -2129,6 +3997,48 @@ func (q *Queries) SumOpBytesUpTo(ctx context.Context, arg SumOpBytesUpToParams) 
 	return bytes, err
 }
 
+const takeKeyPackage = `-- name: TakeKeyPackage :execrows
+UPDATE mls_key_packages SET taken_ms = $1, key_package = $2
+WHERE device_id = $3 AND hash = $4 AND taken_ms IS NULL
+`
+
+type TakeKeyPackageParams struct {
+	TakenMs  pgtype.Int8
+	NoBytes  []byte
+	DeviceID []byte
+	Hash     []byte
+}
+
+func (q *Queries) TakeKeyPackage(ctx context.Context, arg TakeKeyPackageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeKeyPackage,
+		arg.TakenMs,
+		arg.NoBytes,
+		arg.DeviceID,
+		arg.Hash,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const takeUsername = `-- name: TakeUsername :execrows
+UPDATE usernames SET account_id = $1, held_until_ms = NULL WHERE username = $2
+`
+
+type TakeUsernameParams struct {
+	AccountID []byte
+	Username  string
+}
+
+func (q *Queries) TakeUsername(ctx context.Context, arg TakeUsernameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeUsername, arg.AccountID, arg.Username)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const touchDevice = `-- name: TouchDevice :exec
 UPDATE devices SET last_seen_ms = $1 WHERE device_id = $2
 `
@@ -2140,6 +4050,41 @@ type TouchDeviceParams struct {
 
 func (q *Queries) TouchDevice(ctx context.Context, arg TouchDeviceParams) error {
 	_, err := q.db.Exec(ctx, touchDevice, arg.LastSeenMs, arg.DeviceID)
+	return err
+}
+
+const touchGroup = `-- name: TouchGroup :exec
+UPDATE mls_groups SET active_ms = $1 WHERE group_id = $2
+`
+
+type TouchGroupParams struct {
+	ActiveMs int64
+	GroupID  []byte
+}
+
+func (q *Queries) TouchGroup(ctx context.Context, arg TouchGroupParams) error {
+	_, err := q.db.Exec(ctx, touchGroup, arg.ActiveMs, arg.GroupID)
+	return err
+}
+
+const trimKeyPackages = `-- name: TrimKeyPackages :exec
+DELETE FROM mls_key_packages
+WHERE mls_key_packages.device_id = $1 AND mls_key_packages.last_resort = 0
+  AND mls_key_packages.taken_ms IS NULL AND mls_key_packages.hash NOT IN (
+    SELECT k.hash FROM mls_key_packages k
+    WHERE k.device_id = $1 AND k.last_resort = 0 AND k.taken_ms IS NULL
+    ORDER BY k.created_ms DESC, k.hash
+    LIMIT $2)
+`
+
+type TrimKeyPackagesParams struct {
+	DeviceID []byte
+	Keep     int32
+}
+
+// Keeps the newest one-time packages.
+func (q *Queries) TrimKeyPackages(ctx context.Context, arg TrimKeyPackagesParams) error {
+	_, err := q.db.Exec(ctx, trimKeyPackages, arg.DeviceID, arg.Keep)
 	return err
 }
 
@@ -2221,6 +4166,24 @@ func (q *Queries) UpsertAck(ctx context.Context, arg UpsertAckParams) error {
 	return err
 }
 
+const useInvite = `-- name: UseInvite :execrows
+UPDATE invites SET uses_left = uses_left - 1
+WHERE id = $1 AND uses_left > 0 AND expires_ms > $2
+`
+
+type UseInviteParams struct {
+	ID    []byte
+	NowMs int64
+}
+
+func (q *Queries) UseInvite(ctx context.Context, arg UseInviteParams) (int64, error) {
+	result, err := q.db.Exec(ctx, useInvite, arg.ID, arg.NowMs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const useRegistrationCode = `-- name: UseRegistrationCode :execrows
 UPDATE registration_codes SET used_ms = $1
 WHERE code_hash = $2 AND used_ms IS NULL AND expires_ms > $1
@@ -2237,4 +4200,13 @@ func (q *Queries) UseRegistrationCode(ctx context.Context, arg UseRegistrationCo
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const withdrawFriendRequest = `-- name: WithdrawFriendRequest :exec
+UPDATE friend_requests SET withdrawn = 1 WHERE id = $1 AND declined_ms IS NOT NULL
+`
+
+func (q *Queries) WithdrawFriendRequest(ctx context.Context, id []byte) error {
+	_, err := q.db.Exec(ctx, withdrawFriendRequest, id)
+	return err
 }

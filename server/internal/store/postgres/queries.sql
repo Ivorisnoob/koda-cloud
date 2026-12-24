@@ -412,3 +412,406 @@ SELECT account_id, last_seen_ms FROM devices
 WHERE removed_seq IS NULL
 ORDER BY account_id, added_ms, device_id
 LIMIT sqlc.arg(max_rows);
+
+-- Friends (spec/v1/friends.md). Whatever joins or parts two accounts runs
+-- under both accounts' locks, taken in id order.
+
+-- name: PutCard :exec
+INSERT INTO account_cards (account_id, card, signature, aik_public, updated_ms)
+VALUES (sqlc.arg(account_id), sqlc.arg(card), sqlc.arg(signature), sqlc.arg(aik_public), sqlc.arg(updated_ms))
+ON CONFLICT (account_id) DO UPDATE SET card = excluded.card, signature = excluded.signature,
+    aik_public = excluded.aik_public, updated_ms = excluded.updated_ms;
+
+-- Only a card signed by the AIK in force.
+-- name: GetCard :one
+SELECT c.card, c.signature, c.aik_public FROM account_cards c
+JOIN accounts a ON a.id = c.account_id AND a.aik_public = c.aik_public
+WHERE c.account_id = sqlc.arg(account_id);
+
+-- The removals that handed the account over to each AIK after the first.
+-- name: ListHandoverLinks :many
+SELECT l.seq, l.signed_payload FROM account_keys k
+JOIN chain_links l ON l.account_id = k.account_id AND l.seq = k.from_seq - 1
+WHERE k.account_id = sqlc.arg(account_id) AND k.from_seq > 0
+ORDER BY l.seq
+LIMIT sqlc.arg(max_rows);
+
+-- name: GetUsernameOf :one
+SELECT username FROM usernames WHERE account_id = sqlc.arg(account_id) AND held_until_ms IS NULL;
+
+-- name: GetUsernameAccount :one
+SELECT account_id FROM usernames WHERE username = sqlc.arg(username) AND held_until_ms IS NULL;
+
+-- name: LockUsername :one
+SELECT account_id, held_until_ms FROM usernames WHERE username = sqlc.arg(username)
+FOR UPDATE;
+
+-- name: InsertUsername :exec
+INSERT INTO usernames (username, account_id) VALUES (sqlc.arg(username), sqlc.arg(account_id));
+
+-- name: TakeUsername :execrows
+UPDATE usernames SET account_id = sqlc.arg(account_id), held_until_ms = NULL WHERE username = sqlc.arg(username);
+
+-- name: HoldUsername :execrows
+UPDATE usernames SET held_until_ms = sqlc.arg(held_until_ms)
+WHERE account_id = sqlc.arg(account_id) AND held_until_ms IS NULL;
+
+-- name: DisownUsernames :exec
+UPDATE usernames SET account_id = NULL WHERE account_id = sqlc.arg(account_id);
+
+-- name: InsertInvite :exec
+INSERT INTO invites (id, inviter_account_id, secret_hash, created_ms, expires_ms, uses_left)
+VALUES (sqlc.arg(id), sqlc.arg(inviter_account_id), sqlc.arg(secret_hash), sqlc.arg(created_ms), sqlc.arg(expires_ms), sqlc.arg(uses_left));
+
+-- name: GetInvite :one
+SELECT id, inviter_account_id, secret_hash, created_ms, expires_ms, uses_left FROM invites WHERE id = sqlc.arg(id);
+
+-- name: ListOpenInvites :many
+SELECT id, inviter_account_id, secret_hash, created_ms, expires_ms, uses_left FROM invites
+WHERE inviter_account_id = sqlc.arg(inviter_account_id) AND expires_ms > sqlc.arg(now_ms) AND uses_left > 0
+ORDER BY created_ms, id;
+
+-- name: UseInvite :execrows
+UPDATE invites SET uses_left = uses_left - 1
+WHERE id = sqlc.arg(id) AND uses_left > 0 AND expires_ms > sqlc.arg(now_ms);
+
+-- name: DeleteInvite :execrows
+DELETE FROM invites WHERE id = sqlc.arg(id) AND inviter_account_id = sqlc.arg(inviter_account_id);
+
+-- name: InsertFriendRequest :exec
+INSERT INTO friend_requests (id, from_account_id, to_account_id, to_username, sealed, created_ms, declined_ms, withdrawn)
+VALUES (sqlc.arg(id), sqlc.arg(from_account_id), sqlc.arg(to_account_id), sqlc.arg(to_username), sqlc.arg(sealed), sqlc.arg(created_ms), sqlc.narg(declined_ms), 0);
+
+-- name: GetFriendRequest :one
+SELECT id, from_account_id, to_account_id, sealed, created_ms, declined_ms, withdrawn FROM friend_requests WHERE id = sqlc.arg(id);
+
+-- name: GetFriendRequestBetween :one
+SELECT id, from_account_id, to_account_id, sealed, created_ms, declined_ms, withdrawn FROM friend_requests
+WHERE from_account_id = sqlc.arg(from_account_id) AND to_account_id = sqlc.arg(to_account_id);
+
+-- name: DeleteFriendRequest :exec
+DELETE FROM friend_requests WHERE id = sqlc.arg(id);
+
+-- name: DeclineFriendRequest :exec
+UPDATE friend_requests SET declined_ms = sqlc.arg(declined_ms) WHERE id = sqlc.arg(id) AND declined_ms IS NULL;
+
+-- name: WithdrawFriendRequest :exec
+UPDATE friend_requests SET withdrawn = 1 WHERE id = sqlc.arg(id) AND declined_ms IS NOT NULL;
+
+-- name: ListOutgoingRequests :many
+SELECT id, to_account_id, to_username, created_ms FROM friend_requests
+WHERE from_account_id = sqlc.arg(from_account_id) AND withdrawn = 0 AND created_ms > sqlc.arg(since_ms)
+ORDER BY created_ms, id;
+
+-- name: ListIncomingRequests :many
+SELECT r.id, r.from_account_id, r.sealed, r.created_ms, u.username FROM friend_requests r
+LEFT JOIN usernames u ON u.account_id = r.from_account_id AND u.held_until_ms IS NULL
+WHERE r.to_account_id = sqlc.arg(to_account_id) AND r.declined_ms IS NULL AND r.created_ms > sqlc.arg(since_ms)
+ORDER BY r.created_ms DESC, r.id
+LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip);
+
+-- name: InsertFriendship :exec
+INSERT INTO friendships (account_id, friend_account_id, created_ms, request_id, hello)
+VALUES (sqlc.arg(account_id), sqlc.arg(friend_account_id), sqlc.arg(created_ms), sqlc.narg(request_id), sqlc.narg(hello));
+
+-- name: GetFriendship :one
+SELECT created_ms, request_id FROM friendships
+WHERE account_id = sqlc.arg(account_id) AND friend_account_id = sqlc.arg(friend_account_id);
+
+-- Finds the friend whose request, since accepted, had this id.
+-- name: GetAcceptedRequest :one
+SELECT account_id FROM friendships
+WHERE friend_account_id = sqlc.arg(friend_account_id) AND request_id = sqlc.arg(request_id);
+
+-- name: DeleteFriendship :execrows
+DELETE FROM friendships
+WHERE account_id = sqlc.arg(account_id) AND friend_account_id = sqlc.arg(friend_account_id);
+
+-- name: SetFriendHello :execrows
+UPDATE friendships SET hello = sqlc.arg(hello)
+WHERE account_id = sqlc.arg(account_id) AND friend_account_id = sqlc.arg(friend_account_id);
+
+-- name: CountFriends :one
+SELECT COUNT(*) FROM friendships WHERE account_id = sqlc.arg(account_id);
+
+-- name: ListFriendIDs :many
+SELECT friend_account_id FROM friendships WHERE account_id = sqlc.arg(account_id) ORDER BY friend_account_id;
+
+-- name: ListFriends :many
+SELECT f.friend_account_id, f.created_ms, a.chain_seq, u.username FROM friendships f
+JOIN accounts a ON a.id = f.friend_account_id
+LEFT JOIN usernames u ON u.account_id = f.friend_account_id AND u.held_until_ms IS NULL
+WHERE f.account_id = sqlc.arg(account_id)
+ORDER BY f.created_ms DESC, f.friend_account_id;
+
+-- In the order of ListFriends.
+-- name: ListFriendHellos :many
+SELECT friend_account_id, hello FROM friendships
+WHERE account_id = sqlc.arg(account_id) AND hello IS NOT NULL
+ORDER BY created_ms DESC, friend_account_id
+LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip);
+
+-- name: InsertBlock :exec
+INSERT INTO blocks (blocker_account_id, blocked_account_id, created_ms)
+VALUES (sqlc.arg(blocker_account_id), sqlc.arg(blocked_account_id), sqlc.arg(created_ms))
+ON CONFLICT (blocker_account_id, blocked_account_id) DO NOTHING;
+
+-- name: DeleteBlock :execrows
+DELETE FROM blocks WHERE blocker_account_id = sqlc.arg(blocker_account_id) AND blocked_account_id = sqlc.arg(blocked_account_id);
+
+-- name: CountBlock :one
+SELECT COUNT(*) FROM blocks WHERE blocker_account_id = sqlc.arg(blocker_account_id) AND blocked_account_id = sqlc.arg(blocked_account_id);
+
+-- name: ListBlocks :many
+SELECT blocked_account_id FROM blocks WHERE blocker_account_id = sqlc.arg(blocker_account_id) ORDER BY created_ms, blocked_account_id;
+
+-- Mail. Everything that adds or deletes a device's mail holds the lock of
+-- its queue; a transaction takes those last and in device id order.
+
+-- name: LockMailQueue :one
+INSERT INTO mail_queues (device_id, last_n, items, bytes) VALUES (sqlc.arg(device_id), 0, 0, 0)
+ON CONFLICT (device_id) DO UPDATE SET items = mail_queues.items
+RETURNING last_n, items, bytes;
+
+-- The same lock on a queue that is there already.
+-- name: GetMailQueue :one
+SELECT last_n, items, bytes FROM mail_queues WHERE device_id = sqlc.arg(device_id)
+FOR UPDATE;
+
+-- Its mail goes by cascade.
+-- name: DeleteMailQueue :exec
+DELETE FROM mail_queues WHERE device_id = sqlc.arg(device_id);
+
+-- name: SetMailQueue :exec
+UPDATE mail_queues SET last_n = sqlc.arg(last_n), items = sqlc.arg(items), bytes = sqlc.arg(bytes)
+WHERE device_id = sqlc.arg(device_id);
+
+-- name: InsertMailBody :exec
+INSERT INTO mail_bodies (id, body, created_ms) VALUES (sqlc.arg(id), sqlc.arg(body), sqlc.arg(created_ms));
+
+-- name: InsertMail :exec
+INSERT INTO mail (device_id, n, kind, from_account_id, from_device_id, letter_id, group_id, group_kind, epoch, slot, body_id, size, received_ms)
+VALUES (sqlc.arg(device_id), sqlc.arg(n), sqlc.arg(kind), sqlc.narg(from_account_id), sqlc.narg(from_device_id), sqlc.narg(letter_id),
+    sqlc.narg(group_id), sqlc.arg(group_kind), sqlc.arg(epoch), sqlc.arg(slot), sqlc.narg(body_id), sqlc.arg(size), sqlc.arg(received_ms));
+
+-- name: MeasureMail :one
+SELECT COUNT(*) AS items, CAST(COALESCE(SUM(size), 0) AS BIGINT) AS bytes FROM mail WHERE device_id = sqlc.arg(device_id);
+
+-- name: ListMailSizes :many
+SELECT n, size FROM mail
+WHERE device_id = sqlc.arg(device_id) AND n > sqlc.arg(after_n)
+ORDER BY n
+LIMIT sqlc.arg(max_rows);
+
+-- name: ListMail :many
+SELECT m.n, m.kind, m.from_account_id, m.from_device_id, m.letter_id, m.group_id, m.group_kind, m.epoch, m.received_ms, b.body
+FROM mail m LEFT JOIN mail_bodies b ON b.id = m.body_id
+WHERE m.device_id = sqlc.arg(device_id) AND m.n > sqlc.arg(after_n) AND m.n <= sqlc.arg(to_n)
+ORDER BY m.n;
+
+-- Deletes the bodies no mail but the device's up to n uses, and by cascade
+-- that mail. DeleteMailUpTo deletes the rest of it.
+-- name: DeleteMailBodiesUpTo :exec
+DELETE FROM mail_bodies
+WHERE id IN (SELECT m.body_id FROM mail m WHERE m.device_id = sqlc.arg(device_id) AND m.n <= sqlc.arg(to_n))
+  AND NOT EXISTS (SELECT 1 FROM mail o WHERE o.body_id = mail_bodies.id AND (o.device_id <> sqlc.arg(device_id) OR o.n > sqlc.arg(to_n)));
+
+-- name: DeleteMailUpTo :exec
+DELETE FROM mail WHERE device_id = sqlc.arg(device_id) AND n <= sqlc.arg(to_n);
+
+-- name: DeleteMailSlot :many
+DELETE FROM mail
+WHERE device_id = sqlc.arg(device_id) AND group_id = sqlc.arg(group_id) AND from_device_id = sqlc.arg(from_device_id)
+  AND slot = sqlc.arg(slot) AND slot > 0
+RETURNING body_id;
+
+-- name: DeleteLettersFrom :many
+DELETE FROM mail
+WHERE device_id = sqlc.arg(device_id) AND from_account_id = sqlc.arg(from_account_id) AND kind = 1
+RETURNING body_id;
+
+-- name: DeleteMailFrom :many
+DELETE FROM mail WHERE device_id = sqlc.arg(device_id) AND from_account_id = sqlc.arg(from_account_id)
+RETURNING body_id;
+
+-- name: DeleteUnusedMailBody :exec
+DELETE FROM mail_bodies WHERE id = sqlc.arg(id) AND NOT EXISTS (SELECT 1 FROM mail m WHERE m.body_id = mail_bodies.id);
+
+-- name: ListDevicesWithMailFrom :many
+SELECT DISTINCT device_id FROM mail WHERE from_account_id = sqlc.arg(from_account_id) ORDER BY device_id;
+
+-- The last number of each device's mail received by a time.
+-- name: ListOldMail :many
+SELECT device_id, CAST(MAX(n) AS BIGINT) AS to_n FROM mail
+WHERE received_ms <= sqlc.arg(received_ms)
+GROUP BY device_id
+ORDER BY device_id
+LIMIT sqlc.arg(max_rows);
+
+-- name: InsertSentLetter :execrows
+INSERT INTO sent_letters (account_id, letter_id, created_ms) VALUES (sqlc.arg(account_id), sqlc.arg(letter_id), sqlc.arg(created_ms))
+ON CONFLICT (account_id, letter_id) DO NOTHING;
+
+-- MLS key packages. Uploads and claims hold the owning account's lock.
+
+-- name: InsertKeyPackage :exec
+INSERT INTO mls_key_packages (device_id, hash, account_id, key_package, last_resort, created_ms)
+VALUES (sqlc.arg(device_id), sqlc.arg(hash), sqlc.arg(account_id), sqlc.arg(key_package), sqlc.arg(last_resort), sqlc.arg(created_ms))
+ON CONFLICT (device_id, hash) DO NOTHING;
+
+-- name: DeleteLastResort :exec
+DELETE FROM mls_key_packages WHERE device_id = sqlc.arg(device_id) AND last_resort = 1 AND hash <> sqlc.arg(keep_hash);
+
+-- name: CountKeyPackages :one
+SELECT COUNT(*) FROM mls_key_packages
+WHERE device_id = sqlc.arg(device_id) AND last_resort = sqlc.arg(last_resort) AND taken_ms IS NULL AND created_ms > sqlc.arg(since_ms);
+
+-- A one-time package when there is one, the oldest first.
+-- name: NextKeyPackage :one
+SELECT hash, key_package, last_resort FROM mls_key_packages
+WHERE device_id = sqlc.arg(device_id) AND taken_ms IS NULL AND created_ms > sqlc.arg(since_ms)
+ORDER BY last_resort, created_ms, hash
+LIMIT 1;
+
+-- name: TakeKeyPackage :execrows
+UPDATE mls_key_packages SET taken_ms = sqlc.arg(taken_ms), key_package = sqlc.arg(no_bytes)
+WHERE device_id = sqlc.arg(device_id) AND hash = sqlc.arg(hash) AND taken_ms IS NULL;
+
+-- Keeps the newest one-time packages.
+-- name: TrimKeyPackages :exec
+DELETE FROM mls_key_packages
+WHERE mls_key_packages.device_id = sqlc.arg(device_id) AND mls_key_packages.last_resort = 0
+  AND mls_key_packages.taken_ms IS NULL AND mls_key_packages.hash NOT IN (
+    SELECT k.hash FROM mls_key_packages k
+    WHERE k.device_id = sqlc.arg(device_id) AND k.last_resort = 0 AND k.taken_ms IS NULL
+    ORDER BY k.created_ms DESC, k.hash
+    LIMIT sqlc.arg(keep));
+
+-- name: DeleteDeviceKeyPackages :exec
+DELETE FROM mls_key_packages WHERE device_id = sqlc.arg(device_id);
+
+-- MLS groups. A group's row lock comes after the accounts' and before the
+-- mail queues'; a transaction with several groups locks them in id order.
+
+-- name: InsertGroup :exec
+INSERT INTO mls_groups (group_id, kind, owner_account_id, epoch, created_ms, active_ms)
+VALUES (sqlc.arg(group_id), sqlc.arg(kind), sqlc.arg(owner_account_id), 0, sqlc.arg(created_ms), sqlc.arg(created_ms));
+
+-- name: LockGroup :one
+SELECT group_id, kind, owner_account_id, epoch, created_ms, active_ms, commit_hash, commit_device_id FROM mls_groups
+WHERE group_id = sqlc.arg(group_id)
+FOR UPDATE;
+
+-- name: AdvanceGroup :execrows
+UPDATE mls_groups SET epoch = epoch + 1, active_ms = sqlc.arg(active_ms), commit_hash = sqlc.arg(commit_hash), commit_device_id = sqlc.arg(commit_device_id)
+WHERE group_id = sqlc.arg(group_id) AND epoch = sqlc.arg(old_epoch);
+
+-- name: TouchGroup :exec
+UPDATE mls_groups SET active_ms = sqlc.arg(active_ms) WHERE group_id = sqlc.arg(group_id);
+
+-- name: SetGroupOwner :exec
+UPDATE mls_groups SET owner_account_id = sqlc.arg(owner_account_id) WHERE group_id = sqlc.arg(group_id);
+
+-- name: DeleteGroup :exec
+DELETE FROM mls_groups WHERE group_id = sqlc.arg(group_id);
+
+-- name: CountOwnedGroups :one
+SELECT COUNT(*) FROM mls_groups WHERE owner_account_id = sqlc.arg(owner_account_id) AND kind = sqlc.arg(kind);
+
+-- name: InsertGroupMember :exec
+INSERT INTO mls_group_members (group_id, device_id, account_id) VALUES (sqlc.arg(group_id), sqlc.arg(device_id), sqlc.arg(account_id));
+
+-- name: DeleteGroupMember :execrows
+DELETE FROM mls_group_members WHERE group_id = sqlc.arg(group_id) AND device_id = sqlc.arg(device_id);
+
+-- name: ListGroupMembers :many
+SELECT device_id, account_id, message_hash FROM mls_group_members WHERE group_id = sqlc.arg(group_id) ORDER BY device_id;
+
+-- name: SetMemberMessage :exec
+UPDATE mls_group_members SET message_hash = sqlc.arg(message_hash) WHERE group_id = sqlc.arg(group_id) AND device_id = sqlc.arg(device_id);
+
+-- name: CountSharedGroups :one
+SELECT COUNT(*) FROM mls_group_members a JOIN mls_group_members b ON b.group_id = a.group_id
+WHERE a.account_id = sqlc.arg(account_id) AND b.account_id = sqlc.arg(other_account_id);
+
+-- name: ListDeviceGroupIDs :many
+SELECT group_id FROM mls_group_members WHERE device_id = sqlc.arg(device_id) ORDER BY group_id;
+
+-- name: ListAccountGroupIDs :many
+SELECT g.group_id FROM mls_groups g
+WHERE g.owner_account_id = sqlc.arg(account_id)
+   OR g.group_id IN (SELECT m.group_id FROM mls_group_members m WHERE m.account_id = sqlc.arg(account_id))
+ORDER BY g.group_id;
+
+-- Groups one of two accounts owns and the other has a device in.
+-- name: ListGroupIDsBetween :many
+SELECT g.group_id FROM mls_groups g
+WHERE (g.owner_account_id = sqlc.arg(account_id) AND g.group_id IN (SELECT m.group_id FROM mls_group_members m WHERE m.account_id = sqlc.arg(other_account_id)))
+   OR (g.owner_account_id = sqlc.arg(other_account_id) AND g.group_id IN (SELECT o.group_id FROM mls_group_members o WHERE o.account_id = sqlc.arg(account_id)))
+ORDER BY g.group_id;
+
+-- name: ListGroupsWith :many
+SELECT g.group_id, g.kind, g.owner_account_id, g.epoch, g.created_ms, g.active_ms, g.commit_hash, g.commit_device_id FROM mls_groups g
+WHERE g.group_id IN (SELECT m.group_id FROM mls_group_members m WHERE m.device_id = sqlc.arg(device_id))
+ORDER BY g.created_ms, g.group_id;
+
+-- name: ListMembersWith :many
+SELECT x.group_id, x.device_id FROM mls_group_members x
+WHERE x.group_id IN (SELECT m.group_id FROM mls_group_members m WHERE m.device_id = sqlc.arg(device_id))
+ORDER BY x.group_id, x.device_id;
+
+-- name: ListRoomOwners :many
+SELECT DISTINCT owner_account_id FROM mls_groups WHERE kind = 2 ORDER BY owner_account_id;
+
+-- name: ListRoomIDs :many
+SELECT group_id FROM mls_groups WHERE owner_account_id = sqlc.arg(owner_account_id) AND kind = 2 ORDER BY group_id;
+
+-- name: ListIdleGroupIDs :many
+SELECT group_id FROM mls_groups WHERE kind = sqlc.arg(kind) AND active_ms <= sqlc.arg(active_ms)
+ORDER BY group_id
+LIMIT sqlc.arg(max_rows);
+
+-- The janitor's deletions skip rows a request holds, so the janitor never
+-- waits and cannot be part of a deadlock.
+
+-- name: DeleteExpiredInvites :execrows
+DELETE FROM invites WHERE id IN (
+    SELECT x.id FROM invites x
+    WHERE x.expires_ms <= sqlc.arg(now_ms)
+    FOR UPDATE SKIP LOCKED);
+
+-- name: DeleteExpiredUsernames :execrows
+DELETE FROM usernames WHERE username IN (
+    SELECT x.username FROM usernames x
+    WHERE x.held_until_ms <= sqlc.arg(now_ms)
+    FOR UPDATE SKIP LOCKED);
+
+-- Requests past their life, unless declined later than that.
+-- name: DeleteOldFriendRequests :execrows
+DELETE FROM friend_requests
+WHERE id IN (
+    SELECT x.id FROM friend_requests x
+    WHERE (x.withdrawn = 1 OR x.created_ms <= sqlc.arg(cutoff_ms)) AND (x.declined_ms IS NULL OR x.declined_ms <= sqlc.arg(cutoff_ms))
+    FOR UPDATE SKIP LOCKED);
+
+-- name: DeleteOldSentLetters :execrows
+DELETE FROM sent_letters WHERE (account_id, letter_id) IN (
+    SELECT x.account_id, x.letter_id FROM sent_letters x
+    WHERE x.created_ms <= sqlc.arg(cutoff_ms)
+    FOR UPDATE SKIP LOCKED);
+
+-- name: DeleteOldKeyPackages :execrows
+DELETE FROM mls_key_packages
+WHERE (device_id, hash) IN (
+    SELECT x.device_id, x.hash FROM mls_key_packages x
+    WHERE x.created_ms <= sqlc.arg(created_ms) OR x.taken_ms <= sqlc.arg(taken_ms)
+    FOR UPDATE SKIP LOCKED);
+
+-- Bodies whose last mail went in two transactions at once, each still seeing
+-- the other's.
+-- name: DeleteUnusedMailBodies :execrows
+DELETE FROM mail_bodies
+WHERE id IN (
+    SELECT x.id FROM mail_bodies x
+    WHERE x.created_ms <= sqlc.arg(cutoff_ms) AND NOT EXISTS (SELECT 1 FROM mail m WHERE m.body_id = x.id)
+    FOR UPDATE SKIP LOCKED);

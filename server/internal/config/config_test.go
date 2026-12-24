@@ -73,7 +73,8 @@ plans:
 	if len(c.Proxies) != 2 || c.Proxies[1].Bits() != 32 {
 		t.Fatalf("proxies %v", c.Proxies)
 	}
-	if _, plan := c.Plans.For(""); plan.Devices != 50 {
+	// This file is older than friends and shared_playlists.
+	if _, plan := c.Plans.For(""); plan.Devices != 50 || plan.Friends != 200 || plan.SharedPlaylists != 20 {
 		t.Fatalf("plan %+v", plan)
 	}
 	if _, ok := c.Plans.ByName["free"]; ok {

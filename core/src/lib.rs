@@ -18,6 +18,9 @@
 //!   (data.md).
 //! - [`recovery`]: the recovery key, its words, RSK and RXK, and the
 //!   recovery bundle (recovery.md).
+//! - [`friends`]: cards, safety codes, hellos and letters between accounts,
+//!   what they carry, and the MLS groups behind activity, rooms and shared
+//!   playlists (friends.md).
 //! - [`keys`]: key updates, a new epoch's ARK and a removal's new AIK
 //!   sealed to each remaining device (keys.md).
 //! - [`label`]: device names and platforms, sealed in the chain (chain.md,
@@ -35,6 +38,7 @@ pub mod auth;
 pub mod chain;
 pub mod data;
 mod error;
+pub mod friends;
 pub mod keys;
 pub mod label;
 pub mod live;

@@ -28,6 +28,11 @@ where `context` is an ASCII string from the table. Because every context is foll
 | `koda-cloud/v1/op` | the writer's DSK | an op's `payload` (inside its ciphertext; the server never sees it) | [data.md](data.md) |
 | `koda-cloud/v1/snapshot` | the writer's DSK | a snapshot's `payload` (inside its ciphertext) | [data.md](data.md) |
 | `koda-cloud/v1/self` | the sender's DSK | a self message's `payload` (inside its ciphertext; the server never sees it) | [live.md](live.md) |
+| `koda-cloud/v1/account-card` | AIK in force | an account's card | [friends.md](friends.md) |
+| `koda-cloud/v1/friend-hello` | AIK in force | a hello to another account (inside its sealed form; the server never sees it) | [friends.md](friends.md) |
+| `koda-cloud/v1/letter` | the sender's DSK | a letter's `payload` (inside its sealed form; the server never sees it) | [friends.md](friends.md) |
+
+MLS signs its own structures with the DSK as RFC 9420 lays them out: each begins with the length-prefixed label `MLS 1.0 ...`, which no context above can produce, since a context is followed by `0x00` and an MLS message starts with a length byte and then `MLS 1.0 `.
 
 Pairing adds no signature context: the new device's binding is the `device-binding` signature above. Its tags and derivations have contexts of their own, listed in [pairing.md](pairing.md#the-exchange).
 

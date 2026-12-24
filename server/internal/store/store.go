@@ -248,6 +248,9 @@ type queries interface {
 	listKeyUpdates(ctx context.Context, accountID, deviceID []byte, afterSeq int64, maxRows int32) ([]keyUpdateRow, error)
 	deleteDeviceKeyUpdates(ctx context.Context, accountID, deviceID []byte) error
 
+	friendsQueries
+	mailQueries
+	groupsQueries
 	adminQueries
 }
 
@@ -268,6 +271,8 @@ type backend interface {
 // DB is the store.
 type DB struct {
 	b backend
+	// watch, if set, hears of every Change.
+	watch func(Change)
 }
 
 // Dialect names the database in use: "sqlite" or "postgres".
@@ -487,7 +492,8 @@ type VerifyFunc func(ctx context.Context, head chain.Head, plan string, led chai
 // A retry of a stored link ignores both.
 func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessionHash []byte, nowMs int64, recoveryBundle []byte, keyUpdates []KeyUpdate, verify VerifyFunc) (*chain.Result, error) {
 	var res *chain.Result
-	err := d.b.writeTx(ctx, func(q queries) error {
+	err := d.changeTx(ctx, submitter, nowMs, func(t *txn) error {
+		q := t.q
 		ar, err := q.getAccount(ctx, accountID[:], true)
 		if err != nil {
 			return err
@@ -507,7 +513,7 @@ func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessio
 		if res.Duplicate {
 			return nil
 		}
-		return d.storeLink(ctx, q, accountID, acct, res.Link, nowMs, recoveryBundle, keyUpdates)
+		return t.storeLink(ctx, accountID, acct, res.Link, recoveryBundle, keyUpdates)
 	})
 	if err != nil {
 		return nil, err
@@ -517,13 +523,15 @@ func (d *DB) AppendLink(ctx context.Context, accountID, submitter ids.ID, sessio
 
 // storeLink writes an accepted link and its effects, inside the transaction
 // that verified it under the account's lock: a new device, a removal with its
-// sessions and the new AIK, a replaced recovery bundle, and the new head.
+// sessions, mail and groups and the new AIK, a replaced recovery bundle, and
+// the new head.
 //
 // recoveryBundle, when not empty, replaces the account's wrapped recovery
 // bundle. Only a link that changes the secrets the bundle holds
 // (chain.ChangesSecrets) may carry one, and such a link stores its key
 // updates, which must name exactly the devices active after it.
-func (d *DB) storeLink(ctx context.Context, q queries, accountID ids.ID, acct Account, l *chain.Link, nowMs int64, recoveryBundle []byte, keyUpdates []KeyUpdate) error {
+func (t *txn) storeLink(ctx context.Context, accountID ids.ID, acct Account, l *chain.Link, recoveryBundle []byte, keyUpdates []KeyUpdate) error {
+	d, q, nowMs := t.d, t.q, t.nowMs
 	seq, err := toInt64(l.Seq)
 	if err != nil {
 		return err
@@ -562,6 +570,9 @@ func (d *DB) storeLink(ctx context.Context, q queries, accountID ids.ID, acct Ac
 		}
 		// A removed device fetches nothing more; its updates go with it.
 		if err := q.deleteDeviceKeyUpdates(ctx, accountID[:], l.TargetDevice[:]); err != nil {
+			return err
+		}
+		if err := t.dropDevice(ctx, accountID, l.TargetDevice); err != nil {
 			return err
 		}
 		// Every link after this one is signed by the new AIK. The
@@ -609,7 +620,9 @@ func (d *DB) storeLink(ctx context.Context, q queries, accountID ids.ID, acct Ac
 	if n != 1 {
 		return ErrConflict
 	}
-	return nil
+	// Friends keep the account's devices in their groups and seal letters
+	// to them, so they follow its chain.
+	return t.tellFriends(ctx, accountID)
 }
 
 // checkSubmitter runs inside a transaction that holds the account's lock. A

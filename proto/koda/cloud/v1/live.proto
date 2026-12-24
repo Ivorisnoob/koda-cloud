@@ -13,13 +13,16 @@ enum FrameType {
   FRAME_TYPE_CLOCK = 2;
   FRAME_TYPE_SYNC_HINT = 3;
   FRAME_TYPE_SELF = 4;
-  // Reserved for the MLS milestone; refused until then.
+  // A GroupFrame: an MLS message passed to a group's connected members
+  // (spec/v1/friends.md). Servers without friends refuse it.
   FRAME_TYPE_MLS = 5;
   FRAME_TYPE_CHAIN_HINT = 6;
   FRAME_TYPE_BYE = 7;
   FRAME_TYPE_ERROR = 8;
   FRAME_TYPE_WELCOME = 9;
   FRAME_TYPE_PEERS = 10;
+  FRAME_TYPE_MAIL_HINT = 11;
+  FRAME_TYPE_FRIENDS_HINT = 12;
 }
 
 // Every WebSocket message is one LiveFrame, at most 64 KB.
@@ -86,6 +89,25 @@ message SelfFrame {
   // leaves it empty.
   bytes from_device_id = 3;
 }
+
+// One MLS message for the group's members connected now; the server keeps
+// nothing of it.
+message GroupFrame {
+  // 16 bytes.
+  bytes group_id = 1;
+  // An MLS PrivateMessage, at most 48 KB; opaque to the server.
+  bytes message = 2;
+  // Set by the server on delivery to the sender's device id; a device
+  // leaves it empty.
+  bytes from_device_id = 3;
+}
+
+// Mail was added for this device; fetch it (GET /v1/mail).
+message MailHint {}
+
+// The account's friends, requests or username changed, or a friend's chain,
+// card or username did; read GET /v1/friends.
+message FriendsHint {}
 
 message ErrorFrame {
   Error error = 1;

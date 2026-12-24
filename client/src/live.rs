@@ -23,6 +23,9 @@ mod kind {
     pub const ERROR: u64 = 8;
     pub const WELCOME: u64 = 9;
     pub const PEERS: u64 = 10;
+    pub const MLS: u64 = 5;
+    pub const MAIL_HINT: u64 = 11;
+    pub const FRIENDS_HINT: u64 = 12;
 }
 
 /// The protocol version a hello names.
@@ -31,7 +34,7 @@ pub const PROTOCOL_VERSION: u64 = 1;
 /// The most recipients a self frame names.
 pub const MAX_RECIPIENTS: usize = 64;
 
-fn frame(t: u64, body: &[u8]) -> Vec<u8> {
+pub(crate) fn frame(t: u64, body: &[u8]) -> Vec<u8> {
     Enc::new().uint(1, t).bytes(2, body).finish()
 }
 
@@ -62,6 +65,14 @@ pub fn self_frame(to: &[[u8; 16]], ct: &[u8]) -> Result<Vec<u8>> {
         e = e.bytes(1, t);
     }
     Ok(frame(kind::SELF, &e.bytes(2, ct).finish()))
+}
+
+/// A group message passed to the members connected now (friends.md).
+pub fn group_frame(group: &[u8; 16], message: &[u8]) -> Vec<u8> {
+    frame(
+        kind::MLS,
+        &Enc::new().bytes(1, group).bytes(2, message).finish(),
+    )
 }
 
 /// A frame the server sent.
@@ -107,6 +118,17 @@ pub enum Frame {
         /// For rate_limited and maintenance.
         retry_after_ms: u64,
     },
+    /// Mail waits for this device.
+    MailHint,
+    /// The account's friends or requests changed.
+    FriendsHint,
+    /// A message of a group this device is in.
+    Group {
+        /// The group.
+        group_id: [u8; 16],
+        /// The MLS message.
+        message: Vec<u8>,
+    },
     /// The server is closing the connection.
     Bye(String),
     /// A type this version does not know; ignored.
@@ -148,6 +170,12 @@ pub fn read_frame(b: &[u8]) -> Result<Frame> {
                 retry_after_ms: e.u64(2),
             }
         }
+        kind::MAIL_HINT => Frame::MailHint,
+        kind::FRIENDS_HINT => Frame::FriendsHint,
+        kind::MLS => Frame::Group {
+            group_id: array(body.bytes(1), "group id")?,
+            message: body.bytes(2).to_vec(),
+        },
         kind::BYE => Frame::Bye(body.string(1)),
         t => Frame::Unknown(t),
     })
@@ -163,19 +191,19 @@ pub fn clock_offset(t0: i64, t1: i64, t2: i64, t3: i64) -> (i64, i64) {
 
 // --- Bodies as JSON
 
-fn get_str<'a>(v: &'a Value, k: &str) -> &'a str {
+pub(crate) fn get_str<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or_default()
 }
 
-fn get_i64(v: &Value, k: &str) -> i64 {
+pub(crate) fn get_i64(v: &Value, k: &str) -> i64 {
     v[k].as_i64().unwrap_or(0)
 }
 
-fn get_u32(v: &Value, k: &str) -> Result<u32> {
+pub(crate) fn get_u32(v: &Value, k: &str) -> Result<u32> {
     u32::try_from(v[k].as_u64().unwrap_or(0)).map_err(|_| Error::Malformed("a number is too large"))
 }
 
-fn get_bool(v: &Value, k: &str) -> bool {
+pub(crate) fn get_bool(v: &Value, k: &str) -> bool {
     v[k].as_bool().unwrap_or(false)
 }
 
@@ -211,7 +239,7 @@ fn item_kind_name(k: ItemKind) -> &'static str {
     }
 }
 
-const ACTIONS: [(Action, &str); 12] = [
+pub(crate) const ACTIONS: [(Action, &str); 12] = [
     (Action::Play, "play"),
     (Action::Pause, "pause"),
     (Action::Next, "next"),
@@ -238,7 +266,7 @@ const REPEATS: [(RepeatMode, &str); 3] = [
     (RepeatMode::One, "one"),
 ];
 
-fn named<T: Copy + PartialEq>(
+pub(crate) fn named<T: Copy + PartialEq>(
     table: &[(T, &'static str)],
     s: &str,
     what: &'static str,
@@ -250,7 +278,7 @@ fn named<T: Copy + PartialEq>(
         .ok_or(Error::Malformed(what))
 }
 
-fn name_of<T: Copy + PartialEq>(table: &[(T, &'static str)], t: T) -> &'static str {
+pub(crate) fn name_of<T: Copy + PartialEq>(table: &[(T, &'static str)], t: T) -> &'static str {
     table
         .iter()
         .find(|(x, _)| *x == t)
@@ -258,7 +286,7 @@ fn name_of<T: Copy + PartialEq>(table: &[(T, &'static str)], t: T) -> &'static s
         .expect("every value is named")
 }
 
-fn item_from(v: &Value) -> Result<Option<Item>> {
+pub(crate) fn item_from(v: &Value) -> Result<Option<Item>> {
     if v.is_null() {
         return Ok(None);
     }
@@ -272,7 +300,7 @@ fn item_from(v: &Value) -> Result<Option<Item>> {
     }))
 }
 
-fn item_json(i: &Option<Item>) -> Value {
+pub(crate) fn item_json(i: &Option<Item>) -> Value {
     match i {
         None => Value::Null,
         Some(i) => json!({

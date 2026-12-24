@@ -31,6 +31,10 @@ func liveServer(t *testing.T) (*env, string) {
 		hub = live.New(d.Auth, d.Limits, time.Now)
 		d.Live = hub
 	})
+	e.db.Watch(hub.Changed)
+	if err := hub.UseGroups(context.Background(), e.db); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewUnstartedServer(e.h)
 	srv.Config.ReadTimeout = time.Second
 	srv.Config.WriteTimeout = time.Second

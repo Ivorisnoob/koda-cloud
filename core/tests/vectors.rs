@@ -5,7 +5,11 @@ use std::path::PathBuf;
 
 use koda_core::chain::{Body, Chain};
 use koda_core::data::{self, ChainView, Delivered, Feeds, Keys, OpPayload, Received, SnapshotPayload};
-use koda_core::live::{self, Receiver, SelfPayload};
+use koda_core::friends::blend::{Whose, blend};
+use koda_core::friends::card;
+use koda_core::friends::seal::{Envelope, open_hello, open_letter, sign_letter};
+use koda_core::friends::social::BlendSong;
+use koda_core::live::{self, Item, ItemKind, Receiver, SelfPayload};
 use koda_core::pairing::{self, Step};
 use koda_core::{Error, auth, sig};
 use serde_json::Value;
@@ -971,6 +975,122 @@ fn live_rejects() {
         match live::receive_self(&acct, &acct.chain, &r, &a16(&rj["from"]), &hx(&rj["ciphertext"])) {
             Err(Error::Refused { step, .. }) if step == want => {}
             other => panic!("{name}: got {other:?}, want a refusal at step {want}"),
+        }
+    }
+}
+
+fn blend_sample(v: &Value) -> Vec<BlendSong> {
+    let song = |s: &Value| BlendSong {
+        item: Item {
+            kind: ItemKind::Song,
+            youtube_id: s["youtube_id"].as_str().unwrap().into(),
+            title: String::new(),
+            artist: s["artist"].as_str().unwrap().into(),
+            artwork_url: String::new(),
+            duration_ms: 0,
+        },
+        weight: s["weight"].as_u64().unwrap() as u32,
+    };
+    v.as_array().into_iter().flatten().map(song).collect()
+}
+
+#[test]
+fn friends_cards_hellos_letters_and_blends() {
+    let v = vectors("friends.json");
+    let (from, to) = (&v["from"], &v["to"]);
+    let (a, b) = (a16(&from["account_id"]), a16(&to["account_id"]));
+    let (a_aik, b_aik) = (a32(&from["genesis_aik"]), a32(&to["genesis_aik"]));
+
+    let moved: Vec<Vec<u8>> = v["card"]["handovers"].as_array().unwrap().iter().map(hx).collect();
+    let refs: Vec<&[u8]> = moved.iter().map(Vec::as_slice).collect();
+    let c = card::read(&hx(&v["card"]["signed_card"]), &refs).unwrap();
+    assert_eq!((c.account_id, c.genesis_aik, c.chain_seq), (a, a_aik, 4));
+    assert_eq!(c.axk_public, a32(&from["axk_public"]));
+    assert!(card::read(&hx(&v["card"]["signed_card"]), &[]).is_err());
+
+    assert_eq!(card::fingerprint(&a, &a_aik).to_vec(), hx(&from["fingerprint"]));
+    assert_eq!(card::fingerprint(&b, &b_aik).to_vec(), hx(&to["fingerprint"]));
+    for code in [
+        card::safety_code((&a, &a_aik), (&b, &b_aik)),
+        card::safety_code((&b, &b_aik), (&a, &a_aik)),
+    ] {
+        assert_eq!(code, v["safety_code"].as_str().unwrap());
+    }
+    let secret = a32(&v["invite"]["secret"]);
+    assert_eq!(card::invite_token(&secret).to_vec(), hx(&v["invite"]["token"]));
+    assert_eq!(card::invite_hash(&secret).to_vec(), hx(&v["invite"]["secret_hash"]));
+    let tag = hx(&v["invite"]["invite_tag"]);
+    assert!(card::check_invite_tag(&secret, &a, &a_aik, &b, &tag));
+    assert!(!card::check_invite_tag(&secret, &b, &a_aik, &a, &tag));
+
+    let axk = StaticSecret::from(a32(&to["axk_private"]));
+    let (card, hello) = open_hello(&axk, &a, &b, &hx(&v["hello"]["sealed"])).unwrap();
+    assert_eq!(card, c);
+    assert_eq!(
+        (hello.profile.name.as_str(), hello.note.as_str()),
+        ("Ada", "from the gig")
+    );
+    assert_eq!(hello.invite_tag, tag);
+
+    let envelope = Envelope {
+        letter_id: a16(&v["letter"]["letter_id"]),
+        from_account_id: a,
+        from_device_id: a16(&from["device"]["device_id"]),
+        to_account_id: b,
+        to_device_id: a16(&to["device"]["device_id"]),
+    };
+    let dxk = StaticSecret::from(a32(&to["device"]["dxk_private"]));
+    let dsk = a32(&from["device"]["dsk_public"]);
+    let letter = open_letter(&dxk, &envelope, &hx(&v["letter"]["sealed"]))
+        .and_then(|o| o.verify(&dsk))
+        .unwrap();
+    // Ed25519 is deterministic, so writing it again gives the same bytes.
+    let signer = sig::signing_key(&a32(&from["device"]["dsk_seed"]));
+    assert_eq!(
+        sign_letter(&signer, &letter).unwrap().to_vec(),
+        hx(&v["letter"]["signed_letter"])
+    );
+
+    for r in v["rejects"].as_array().unwrap() {
+        let sealed = hx(&r["sealed"]);
+        let refused = match r["what"].as_str().unwrap() {
+            "hello" => open_hello(&axk, &a, &b, &sealed).is_err(),
+            _ => open_letter(&dxk, &envelope, &sealed)
+                .and_then(|o| o.verify(&dsk))
+                .is_err(),
+        };
+        assert!(refused, "{}", r["name"]);
+    }
+
+    for m in v["blends"].as_array().unwrap() {
+        let (id, week) = (a16(&m["blend_id"]), m["week"].as_u64().unwrap() as u32);
+        let (low, high) = (blend_sample(&m["low"]), blend_sample(&m["high"]));
+        let want: Vec<(&str, &str)> = m["songs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| (s["youtube_id"].as_str().unwrap(), s["from"].as_str().unwrap()))
+            .collect();
+        // Either side may be given first.
+        for (got, first) in [
+            (blend(&id, week, (&[1; 16], &low), (&[2; 16], &high)), "low"),
+            (blend(&id, week, (&[2; 16], &high), (&[1; 16], &low)), "high"),
+        ] {
+            let second = if first == "low" { "high" } else { "low" };
+            let songs: Vec<(&str, &str)> = got
+                .songs
+                .iter()
+                .map(|(item, whose)| {
+                    let whose = match whose {
+                        Whose::Both => "both",
+                        Whose::First => first,
+                        Whose::Second => second,
+                    };
+                    (item.youtube_id.as_str(), whose)
+                })
+                .collect();
+            assert_eq!(songs, want, "{}", m["name"]);
+            assert_eq!(u64::from(got.match_percent), m["match_percent"].as_u64().unwrap());
         }
     }
 }

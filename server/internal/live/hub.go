@@ -1,7 +1,8 @@
 // Package live is the live connection (spec/v1/live.md): one WebSocket per
 // device, which devices of an account are online, hints that something
-// changed, and self frames routed between an account's devices as opaque
-// ciphertext. Nothing a connection carries is stored.
+// changed, and frames routed as opaque ciphertext: self frames between an
+// account's devices, mls frames between a group's. Nothing a connection
+// carries is stored.
 package live
 
 import (
@@ -72,11 +73,23 @@ type Hub struct {
 	mu       sync.Mutex
 	accounts map[ids.ID]map[ids.ID]*conn
 	closing  bool
+
+	// MLS groups (groups.go), guarded by mu as well. regrouped counts
+	// changes of membership; hosts holds the accounts that may own a room.
+	groups    Groups
+	members   map[ids.ID]members
+	regrouped uint64
+	hosts     map[ids.ID]*host
+	// grace is hostGrace, shorter in tests.
+	grace time.Duration
 }
 
 // New returns a hub.
 func New(a Authenticator, l Limits, now func() time.Time) *Hub {
-	return &Hub{auth: a, limits: l, now: now, accounts: map[ids.ID]map[ids.ID]*conn{}}
+	return &Hub{
+		auth: a, limits: l, now: now, accounts: map[ids.ID]map[ids.ID]*conn{},
+		members: map[ids.ID]members{}, hosts: map[ids.ID]*host{}, grace: hostGrace,
+	}
 }
 
 // Reserve takes a place for a new connection; false when the server holds
@@ -241,6 +254,17 @@ func (c *conn) handle(ctx context.Context, f *cloudv1.LiveFrame) bool {
 		}
 		c.h.route(c, &m)
 		return true
+	case cloudv1.FrameType_FRAME_TYPE_MLS:
+		var m cloudv1.GroupFrame
+		if !decode(f.GetBody(), &m) || !validGroup(&m) {
+			c.refuse(apierr.New(apierr.Malformed, "mls"))
+			return false
+		}
+		if !c.allowFrame() {
+			return true
+		}
+		c.h.routeGroup(ctx, c, &m)
+		return true
 	default:
 		c.refuse(apierr.New(apierr.Malformed, "type"))
 		return false
@@ -317,6 +341,7 @@ func (h *Hub) join(c *conn, s auth.Session) bool {
 		old = devs[s.DeviceID]
 		devs[s.DeviceID] = c
 		c.joined = true
+		h.hostBackLocked(s.AccountID)
 	}
 	c.sess = s
 	if c.timer != nil {
@@ -370,6 +395,7 @@ func (h *Hub) dropLocked(c *conn) {
 	delete(devs, c.sess.DeviceID)
 	if len(devs) == 0 {
 		delete(h.accounts, c.sess.AccountID)
+		h.hostLeftLocked(c.sess.AccountID)
 		return
 	}
 	h.peersLocked(c.sess.AccountID, c.sess.DeviceID)
@@ -484,6 +510,7 @@ func (h *Hub) AccountDeleted(account ids.ID) {
 	// Out of the hub first, so no device hears the others leave.
 	devs := h.accounts[account]
 	delete(h.accounts, account)
+	h.forgetHostLocked(account)
 	for _, c := range devs {
 		c.byeLocked(ReasonDeviceRemoved)
 	}
@@ -511,6 +538,9 @@ func (h *Hub) Shutdown() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closing = true
+	for id := range h.hosts {
+		h.forgetHostLocked(id)
+	}
 	all := h.accounts
 	h.accounts = map[ids.ID]map[ids.ID]*conn{}
 	for _, devs := range all {

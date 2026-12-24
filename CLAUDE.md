@@ -8,7 +8,7 @@ The sync, handoff and friends service for the Koda family: Koda for Android (`Iv
 
 - `server/` - Go. Stores ciphertext, verifies device signatures, orders messages, routes live frames, enforces limits.
 - `core/` - Rust. The client side of the protocol for every app (crypto, MLS, sync log, merge types, live self messages).
-- `client/` - Rust. What the apps link: account state, the API's bodies, pairing, sync and live frames, behind a C ABI taking JSON (`koda_call`, `koda_free`). `cargo run --example e2e -- <server>` drives a real server through it.
+- `client/` - Rust. What the apps link: account state, the API's bodies, pairing, sync and live frames, behind a C ABI taking JSON (`koda_call`, `koda_free`). `cargo run --example e2e -- <server>` drives a real server through it, and `--example friends` does the same for friends.
 - `proto/` - Protobuf schema. `spec/` - versioned protocol text and test vectors; `spec/` wins over `docs/`.
 
 **The client is an API the apps build against.** The CI of Koda for Android and of iKoda builds it from this repository's `main` on every run, and Koda for Windows pins a commit in `scripts/build-cloud-client.ps1` and its `build.yml`. Change a `koda_call` method or its JSON only by adding; a rename or removal breaks an app's build or, worse, its users' sync.

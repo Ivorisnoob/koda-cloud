@@ -24,6 +24,13 @@ zeroize = "1.9.2"
 # The collections' changes are JSON (collections.md), and their merge types
 # live here (playlists).
 serde_json = "1.0.157"
+# MLS (RFC 9420) for groups of friends' devices (spec/v1/friends.md):
+# activity, rooms and shared playlists. The crypto provider is RustCrypto and
+# dalek, the versions above; the storage is a map this crate serializes.
+openmls = "0.10.0"
+openmls_basic_credential = "0.7.0"
+openmls_rust_crypto = "0.7.0"
+openmls_traits = "0.7.0"
 
 [dev-dependencies]
 hex = "0.4.3"

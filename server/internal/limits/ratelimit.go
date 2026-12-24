@@ -41,6 +41,13 @@ const (
 	AccountBlobUpload = "account_blob_upload"
 	AccountInvite     = "account_invite"
 	Mailbox           = "mailbox"
+
+	AccountUsernameLookup = "account_username_lookup"
+	IPUsernameLookup      = "ip_username_lookup"
+	AccountUsernameChange = "account_username_change"
+	AccountFriendRequest  = "account_friend_request"
+	AccountLetter         = "account_letter"
+
 	ServerAuth        = "server_auth"
 	ServerPairingOpen = "server_pairing_open"
 )
@@ -71,8 +78,9 @@ var DefaultRules = map[string]Rule{
 	IPRequest: {PerMinute: 1200, Burst: 300},
 	// Every authenticated request of one device: sync, chain, keys.
 	Device: {PerMinute: 600, Burst: 120},
-	// Clock and self frames on one device's live connection. Presence is
-	// every 30 s while playing and on each change; a held seek button or a
+	// Clock, self and mls frames on one device's live connection. Presence
+	// is every 30 s while playing and on each change, to its own devices and
+	// to friends, and a room's state every 10 s; a held seek button or a
 	// volume slider is throttled by the app.
 	LiveFrame: {PerMinute: 120, Burst: 60},
 	// Pushes are batched up to 500 ops; a busy library still pushes rarely.
@@ -81,6 +89,23 @@ var DefaultRules = map[string]Rule{
 	AccountBlobUpload: {PerMinute: 20, Burst: 20},
 	// Friends are added one by one.
 	AccountInvite: {PerMinute: 5, Burst: 10},
+	// A person types a name and maybe corrects it a few times. Names are
+	// matched exactly, so a script guessing them gets nowhere at this rate.
+	AccountUsernameLookup: {PerMinute: 10, Burst: 20},
+	// The same for one address with many accounts, with room for a
+	// household.
+	IPUsernameLookup: {PerMinute: 20, Burst: 30},
+	// Ten tries at a free name, then ten a day. Each change holds the old
+	// name for 30 days, so this is also what keeps one account from sitting
+	// on many names.
+	AccountUsernameChange: {PerMinute: 10.0 / (24 * 60), Burst: 10},
+	// Asking a few people in a row, by name or invite. Each request is put
+	// before someone else, so no more than that.
+	AccountFriendRequest: {PerMinute: 2, Burst: 20},
+	// A changed profile goes to every friend at once, one letter each, and
+	// a plan allows 200 friends by default. Apart from that people send a
+	// song now and then.
+	AccountLetter: {PerMinute: 60, Burst: 250},
 	// Posts to one mailbox. A pairing exchange is under ten messages, and
 	// a mailbox takes 16 at most.
 	Mailbox: {PerMinute: 30, Burst: 20},

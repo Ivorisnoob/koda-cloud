@@ -8,6 +8,7 @@
 pub mod account;
 pub mod api;
 pub mod codec;
+pub mod friends;
 pub mod live;
 pub mod recover;
 

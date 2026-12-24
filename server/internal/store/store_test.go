@@ -464,7 +464,20 @@ func TestAccountKeysBackfill(t *testing.T) {
 	acct, _ := newAccount(t, db, "backfill")
 	// Put the database back to version 1, as an older server left it.
 	// Migration 3 replaces its own tables, so it runs again cleanly; the
-	// column migration 4 adds and what migrations 5 to 7 add go too.
+	// column migration 4 adds and what migrations 5 to 8 add go too, and the
+	// placeholder tables migration 8 drops come back.
+	if err := db.b.q().execMigration(ctx, `
+		DROP TABLE mail; DROP TABLE mail_bodies; DROP TABLE mail_queues;
+		DROP TABLE mls_group_members; DROP TABLE mls_groups; DROP TABLE mls_key_packages;
+		DROP TABLE sent_letters; DROP TABLE friendships; DROP TABLE friend_requests;
+		DROP TABLE usernames; DROP TABLE account_cards;
+		DROP INDEX invites_inviter; DROP INDEX blocks_blocked;
+		CREATE TABLE friend_exchanges (id BLOB); CREATE TABLE friendships (id BLOB);
+		CREATE TABLE mls_key_packages (id BLOB); CREATE TABLE mls_groups (id BLOB);
+		CREATE TABLE mls_commits (id BLOB); CREATE TABLE mls_group_members (id BLOB);
+		CREATE TABLE mls_messages (id BLOB); CREATE TABLE mls_queue (id BLOB);`); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.b.q().execMigration(ctx, "DROP TABLE key_updates; DROP TABLE account_keys; ALTER TABLE accounts DROP COLUMN sync_bytes; DROP TABLE snapshot_parts; DROP TABLE snapshot_heads; DROP TABLE recovery_grants; DROP INDEX accounts_recovery_public; DELETE FROM schema_migrations WHERE version >= 2;"); err != nil {
 		t.Fatal(err)
 	}

@@ -77,11 +77,16 @@ type Limits struct {
 	OpenRooms            int   `json:"open_rooms"`
 	ServerSmartFeatures  bool  `json:"server_smart_features"`
 	UploadAlertsChannels int   `json:"upload_alerts_channels"`
+	Friends              int   `json:"friends"`
+	SharedPlaylists      int   `json:"shared_playlists"`
 }
 
 // Features are the optional features and their state.
 type Features struct {
 	Registration string `json:"registration"`
+	// Friends tells apps the server has friends, mail and groups
+	// (spec/v1/friends.md).
+	Friends bool `json:"friends"`
 }
 
 // Report is the /v1/status body.
@@ -162,9 +167,9 @@ func (s *Status) Report(ctx context.Context) Report {
 		Limits: Limits{
 			Devices: p.Devices, RestoreDays: p.RestoreDays, BlobBytes: int64(p.BlobMB) * 1024 * 1024, SyncBytes: p.SyncBytes(),
 			RoomSize: p.RoomSize, OpenRooms: p.OpenRooms, ServerSmartFeatures: p.ServerSmartFeatures,
-			UploadAlertsChannels: p.UploadAlertsChannels,
+			UploadAlertsChannels: p.UploadAlertsChannels, Friends: p.Friends, SharedPlaylists: p.SharedPlaylists,
 		},
-		Features: Features{Registration: s.info.Registration},
+		Features: Features{Registration: s.info.Registration, Friends: true},
 		Checks:   map[string]Check{"database": {Status: database}, "blob_store": {Status: blob}},
 	}
 }

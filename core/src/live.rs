@@ -35,7 +35,7 @@ pub const WINDOW_MS: i64 = 60_000;
 /// The most queue entries a handoff carries.
 pub const MAX_QUEUE: usize = 1000;
 
-const MAX_ITEM: usize = 8192;
+pub(crate) const MAX_ITEM: usize = 8192;
 
 /// `PK(e)`: one key per epoch for every self message of the account.
 pub fn presence_key(ark: &[u8; 32], account_id: &[u8; 16], epoch: u64) -> Zeroizing<[u8; 32]> {
@@ -129,7 +129,7 @@ impl ItemKind {
 }
 
 /// Requires `item`, when there is one, to be a song or video.
-fn playable(item: Option<Item>) -> Result<Option<Item>> {
+pub(crate) fn playable(item: Option<Item>) -> Result<Option<Item>> {
     match item {
         Some(i) if !i.kind.playable() => Err(Error::Malformed("an item that does not play")),
         i => Ok(i),
@@ -191,7 +191,7 @@ const ITEM: &[Field] = &[
 ];
 
 impl Item {
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         Enc::new()
             .uint(1, self.kind.number())
             .bytes(2, self.youtube_id.as_bytes())
@@ -202,7 +202,7 @@ impl Item {
             .finish()
     }
 
-    fn decode(b: &[u8]) -> Result<Item> {
+    pub(crate) fn decode(b: &[u8]) -> Result<Item> {
         let m = pb::decode(b, ITEM)?;
         if m.string(2).is_empty() {
             return Err(Error::Malformed("item without an id"));
@@ -217,7 +217,7 @@ impl Item {
         })
     }
 
-    fn optional(b: &[u8]) -> Result<Option<Item>> {
+    pub(crate) fn optional(b: &[u8]) -> Result<Option<Item>> {
         if b.is_empty() {
             Ok(None)
         } else {
@@ -226,7 +226,7 @@ impl Item {
     }
 }
 
-fn opt_item(i: &Option<Item>) -> Vec<u8> {
+pub(crate) fn opt_item(i: &Option<Item>) -> Vec<u8> {
     i.as_ref().map(Item::encode).unwrap_or_default()
 }
 
@@ -263,7 +263,7 @@ const PRESENCE: &[Field] = &[
 ];
 
 impl Presence {
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         Enc::new()
             .uint(1, self.mode.number())
             .bytes(2, &opt_item(&self.item))
@@ -276,7 +276,7 @@ impl Presence {
             .finish()
     }
 
-    fn decode(b: &[u8]) -> Result<Presence> {
+    pub(crate) fn decode(b: &[u8]) -> Result<Presence> {
         let m = pb::decode(b, PRESENCE)?;
         let volume_percent = m.u32(8);
         if volume_percent > 100 {

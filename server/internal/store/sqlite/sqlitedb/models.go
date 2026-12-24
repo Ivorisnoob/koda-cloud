@@ -23,6 +23,14 @@ type Account struct {
 	SyncBytes      int64
 }
 
+type AccountCard struct {
+	AccountID []byte
+	Card      []byte
+	Signature []byte
+	AikPublic []byte
+	UpdatedMs int64
+}
+
 type AccountKey struct {
 	AccountID []byte
 	FromSeq   int64
@@ -72,18 +80,23 @@ type Feed struct {
 	HeadSeq    int64
 }
 
-type FriendExchange struct {
+type FriendRequest struct {
 	ID            []byte
-	ToAccountID   []byte
 	FromAccountID []byte
+	ToAccountID   []byte
+	ToUsername    string
 	Sealed        []byte
 	CreatedMs     int64
+	DeclinedMs    sql.NullInt64
+	Withdrawn     int64
 }
 
 type Friendship struct {
-	AccountA  []byte
-	AccountB  []byte
-	CreatedMs int64
+	AccountID       []byte
+	FriendAccountID []byte
+	CreatedMs       int64
+	RequestID       []byte
+	Hello           []byte
 }
 
 type Invite struct {
@@ -102,47 +115,61 @@ type KeyUpdate struct {
 	Sealed    []byte
 }
 
-type MlsCommit struct {
-	GroupID        []byte
-	Epoch          int64
-	SenderDeviceID []byte
-	Body           []byte
-	CreatedMs      int64
+type Mail struct {
+	DeviceID      []byte
+	N             int64
+	Kind          int64
+	FromAccountID []byte
+	FromDeviceID  []byte
+	LetterID      []byte
+	GroupID       []byte
+	GroupKind     int64
+	Epoch         int64
+	Slot          int64
+	BodyID        []byte
+	Size          int64
+	ReceivedMs    int64
 }
 
-type MlsGroup struct {
-	GroupID   []byte
-	Epoch     int64
+type MailBody struct {
+	ID        []byte
+	Body      []byte
 	CreatedMs int64
 }
 
-type MlsGroupMember struct {
-	GroupID  []byte
+type MailQueue struct {
 	DeviceID []byte
+	LastN    int64
+	Items    int64
+	Bytes    int64
+}
+
+type MlsGroup struct {
+	GroupID        []byte
+	Kind           int64
+	OwnerAccountID []byte
+	Epoch          int64
+	CreatedMs      int64
+	ActiveMs       int64
+	CommitHash     []byte
+	CommitDeviceID []byte
+}
+
+type MlsGroupMember struct {
+	GroupID     []byte
+	DeviceID    []byte
+	AccountID   []byte
+	MessageHash []byte
 }
 
 type MlsKeyPackage struct {
-	ID         []byte
-	AccountID  []byte
 	DeviceID   []byte
+	Hash       []byte
+	AccountID  []byte
 	KeyPackage []byte
 	LastResort int64
 	CreatedMs  int64
-}
-
-type MlsMessage struct {
-	ID             []byte
-	GroupID        []byte
-	Epoch          int64
-	SenderDeviceID []byte
-	Kind           int64
-	Body           []byte
-	CreatedMs      int64
-}
-
-type MlsQueue struct {
-	DeviceID  []byte
-	MessageID []byte
+	TakenMs    sql.NullInt64
 }
 
 type Op struct {
@@ -193,6 +220,12 @@ type RegistrationCode struct {
 type SchemaMigration struct {
 	Version   int64
 	AppliedMs int64
+}
+
+type SentLetter struct {
+	AccountID []byte
+	LetterID  []byte
+	CreatedMs int64
 }
 
 type ServerSecret struct {
@@ -248,4 +281,10 @@ type SyncAck struct {
 type UsedChallenge struct {
 	NonceHash []byte
 	ExpiresMs int64
+}
+
+type Username struct {
+	Username    string
+	AccountID   []byte
+	HeldUntilMs sql.NullInt64
 }

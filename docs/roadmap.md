@@ -2,11 +2,13 @@
 
 Where the work stands and what comes next, in order. [features.md](features.md) says what each phase does for a person; this file tracks the engineering. It is updated with every step.
 
-## Where it stands (8 December 2026)
+## Where it stands (24 December 2026)
 
 Koda Cloud is in use. Koda for iPhone and Mac and Koda for Android link `client/` (iKoda `Koda/Cloud`, `CloudFFI/`, and its `docs/cloud.md` for the app side; Koda through JNI): you create an account on one device, add another by scanning a QR code and comparing six digits, the libraries merge and stay merged, and each device shows what the others are playing, controls them and can take playback over. The owner runs a public server at a permanent https address, on PostgreSQL, and both apps fill it in as their server, still editable. As of 5 December the owner and three beta testers use it through the apps, and it works. CI runs the whole flow against a real server on every push. Nothing is released.
 
-The 7 December batch is under way: its protocol half is done and on the public server, Koda for Android has all of it waiting for the owner's test on devices, and Koda for iPhone and Mac has all of it built (8 December, iKoda pull request #21; KodaCore's tests pass and both apps build), not yet tried; see "Next" below. Friends come after it.
+The 7 December batch is under way: its protocol half is done and on the public server, Koda for Android has all of it waiting for the owner's test on devices, and Koda for iPhone and Mac has all of it built (8 December, iKoda pull request #21; KodaCore's tests pass and both apps build), not yet tried; see "Next" below.
+
+Friends (phase 3) are built in the server, `core/` and `client/`, with their spec and vectors: see "Done".
 
 ## Done
 
@@ -18,6 +20,12 @@ The 7 December batch is under way: its protocol half is done and on the public s
 - The sync log: push, pull, acknowledge; snapshots in parts, restore points, compaction; sync storage limits (sync.md).
 - Recovery with the 24 words, replacing them, deleting the account (recovery.md).
 - `public_url_aliases` (22 December 2026): a server reachable at several addresses accepts signatures for any of them, and a challenge carries the identity of the address it was sent to (auth.md). It exists because both apps' 20 December release fills in the server's second address, and every sign-up through that address was refused `bad_signature`.
+
+**Friends, Phase 3** (24 December 2026; friends.md, vectors `friends.json`): usernames, invite links and QR codes, requests, profiles, letters, activity, rooms, shared playlists and blends.
+
+- The server keeps friendships, key packages, groups and mail (migration 8), orders MLS commits and routes frames (`internal/friends`, `internal/live/groups.go`). `features.friends` in `GET /v1/status` says it has them.
+- `core::friends` holds cards, sealed hellos and letters, MLS groups on OpenMLS, the decoders and the blend. `client/` runs everything else for the apps: they carry out its requests, pass live frames and draw `friends.state` (`client/README.md`, "Friends"), so no app holds protocol logic.
+- `cargo run --example friends` runs three people with five devices through all of it, and CI does so on SQLite and PostgreSQL.
 
 **Protocol written down with test vectors** (`spec/vectors/v1/`): chain links, session and recovery signatures, the pairing exchange, and the op and snapshot format (data.md). Vectors the server must not make (they need encryption) come from `spec/gen`.
 
@@ -88,7 +96,7 @@ The 7 December batch is under way: its protocol half is done and on the public s
    - **The profile's name** in the `profile` collection. No picture and no blob storage yet (the owner's decision).
    - **Playlists that merge.** The protocol half is done (below): `own_playlists`, merged in `core/`. Left: Koda for iPhone and Mac moves its playlists onto the client's `playlists.*`, converts once and writes only the new form; the owner and the beta testers update both apps together.
    Video stays out (the owner's decision, 7 December 2026): no video in presence and no `video_progress` until it is picked up again.
-2. **Phase 3, friends** (next after the batch, the owner's choice): invites, MLS groups, rooms, shared playlists.
+2. **Phase 3, friends, in the apps**: Koda for Android and Koda for iPhone and Mac on the client's `friends.*`, then tried by the owner on devices.
 3. **The rest of the first test pass on the public server.** The beta covers pairing, sync and playing across devices. Not yet reported tried on it: recovering a device with the words, restoring a new device from snapshots, removing a device, and pairing Android and iPhone in both directions.
 4. **The rest of the collections.** `subscriptions`, `blocklist`, `taste`, `search_history`, `settings`, with the merge types of protocol.md section 4. Each needs the owner's decisions where the apps differ. YouTube accounts are not synced at all (the owner's decision, 4 December 2026): the `youtube_accounts` collection is gone from the spec, `core/` and the server, and each device keeps its own sign-ins.
 5. **Koda for Windows.** It binds the same two C functions through P/Invoke; the JSON calls are in `client/README.md`. Its live connection does the WebSocket itself (connect, re-hello before the session ends, backoff, as client/README.md's "Live" says), then presence, "Take it here", remote control and send to device (protocol.md sections 3 and 5).
@@ -98,7 +106,7 @@ The 7 December batch is under way: its protocol half is done and on the public s
 
 - **Repos:** this one (`main`) and iKoda (`beta`). Pull both first.
 - **Toolchains:** Go (the version in `server/go.mod`) and Rust stable with clippy and rustfmt. On the Windows PC both work in WSL; `client/` and `core/` build and test there as they are. The iPhone and Mac apps build only in iKoda's CI, which checks out this repo's `main` and builds `client/` for each platform, so push here before pushing iKoda when both change.
-- **Checks:** the "Build and test" commands in CLAUDE.md, and the end-to-end run: start a server (`cd server && go run ./cmd/koda-cloud` with `KODA_CLOUD_LISTEN=127.0.0.1:8090 KODA_CLOUD_PUBLIC_URL=http://localhost:8090 KODA_CLOUD_DATA_DIR=/tmp/kc`), then `cd client && cargo run --example e2e -- http://localhost:8090`.
+- **Checks:** the "Build and test" commands in CLAUDE.md, and the end-to-end run: start a server (`cd server && go run ./cmd/koda-cloud` with `KODA_CLOUD_LISTEN=127.0.0.1:8090 KODA_CLOUD_PUBLIC_URL=http://localhost:8090 KODA_CLOUD_DATA_DIR=/tmp/kc`), then `cd client && cargo run --example e2e -- http://localhost:8090`, and `--example friends` with `KODA_CLOUD_PLANS_FREE_ROOM_SIZE=4` set for the server.
 - **Testing on devices:** the apps take any `https://` server address in Settings → Koda Cloud. A test server needs a public https address: any tunnel or TLS proxy in front of the server's loopback port gives one, with `trusted_proxies` naming it and `public_url` set to its address.
 
 ## Later
@@ -115,7 +123,10 @@ Things noticed and not yet fixed, so they are not lost:
 - The client puts every applied feed in each op's `seen`, not only when changed (data.md allows sending them more often than needed).
 - `pairing.json` starts its pairing at genesis; a vector for a pairing right after an AIK hand-over (the review's point on `A`) is not written yet.
 - A device's key updates are kept on the server while it is active, one per removal or rotation since it joined; nothing lets a device say it has taken them, so they are never dropped earlier.
-- A removal does not yet rotate presence or MLS memberships (security.md section 9, step 2): neither is built.
+- Whether a song a friend sent was seen is kept on each device, not synced.
+- A shared playlist whose owner has only devices that never held it (the one that made it was removed before it could add the others) cannot be recovered by the owner; a member still has a copy, but nothing asks them for it.
+- A friend's newly added device is let into activity and playlists when one of the owner's devices is next open; until then it sees nothing of them.
+- Someone who unfriends or blocks the owner of a room they are in leaves it, but two members of someone else's room who block each other both stay.
 - `client/` holds a snapshot whole in memory while it uploads or restores it, up to 64 MB.
 - The live hub is in one process's memory: a server cannot run as more than one instance. An account deleted from the operator's console, which is another process, keeps its live connections until their sessions end (at most an hour); deletion through the API ends them at once.
 - `sync_hint` follows every accepted push, including one of retries only, because the push does not report whether it stored anything new. `Hello.sync_cursor` is unused.
@@ -128,5 +139,5 @@ Things noticed and not yet fixed, so they are not lost:
 - Any request but `/ping` counts as traffic for the janitor, `/v1/status` included, so a monitor polling `/v1/status` keeps the janitor running (that endpoint wakes the database itself anyway). Monitors should call `/ping`.
 - Both apps fill in the public server's second address as the default since their 20 December release; the server accepts it only through `public_url_aliases`. The apps' default goes back to the main address in their next release.
 - `server/Dockerfile` does not stamp the version, so a container's `/v1/status` reports `commit: "unknown"`.
-- `client/examples/e2e.rs` speaks plain HTTP only; against an https server it needs a local relay in front.
+- `client/examples/` speak plain HTTP only; against an https server it needs a local relay in front.
 - Step 2's collections need the owner's decisions: subscriptions and the blocklist exist only in Koda for Android (Koda for iPhone and Mac's "Not interested" is a different thing), which settings sync and what `taste` holds. `video_progress` and `search_history` have the same shape in both apps.

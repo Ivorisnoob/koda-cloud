@@ -1,0 +1,325 @@
+// Friends, mail and groups: what the server stores and routes
+// (spec/v1/friends.md). What is inside the sealed bytes is in social.proto;
+// the server never sees it.
+syntax = "proto3";
+
+package koda.cloud.v1;
+
+option go_package = "github.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1";
+
+// How others reach an account. Strictly decoded; signed as received.
+message AccountCard {
+  // 16 bytes.
+  bytes account_id = 1;
+  // The AIK of link 0, 32 bytes. It never changes, so it names the account.
+  bytes genesis_aik = 2;
+  // The account exchange key (X25519, 32 bytes): friend hellos are sealed
+  // to it.
+  bytes axk_public = 3;
+  // The AIK in force when the card was written, and the head it was
+  // written at.
+  bytes aik = 4;
+  uint64 chain_seq = 5;
+}
+
+message SignedCard {
+  // A serialized AccountCard, exact bytes.
+  bytes card = 1;
+  // Ed25519 signature by AccountCard.aik, context
+  // koda-cloud/v1/account-card.
+  bytes signature = 2;
+}
+
+// One removal's hand-over, shown on its own (spec/v1/chain.md), so a person
+// who is not a friend yet can follow genesis_aik to aik without the chain.
+message Handover {
+  uint64 seq = 1;
+  bytes prev_hash = 2;
+  bytes old_aik = 3;
+  bytes new_aik = 4;
+  bytes handover_signature = 5;
+  bytes possession_signature = 6;
+}
+
+// PUT /v1/card
+message PutCardRequest {
+  SignedCard card = 1;
+}
+
+// GET /v1/invites/{id} and POST /v1/usernames/lookup
+message CardResponse {
+  SignedCard card = 1;
+  // Every hand-over of the account, ascending by seq.
+  repeated Handover handovers = 2;
+}
+
+// PUT /v1/username
+message SetUsernameRequest {
+  string username = 1;
+}
+
+// POST /v1/usernames/lookup
+message LookupUsernameRequest {
+  string username = 1;
+}
+
+// POST /v1/invites
+message CreateInviteRequest {
+  // 16 random bytes, chosen by the client.
+  bytes invite_id = 1;
+  // SHA-256 of the link's 32-byte secret.
+  bytes secret_hash = 2;
+  // 0 means the default, 7 days; at most 30 days.
+  int64 valid_ms = 3;
+  // 0 means the default, 1; at most 20.
+  uint32 uses = 4;
+}
+
+message Invite {
+  bytes invite_id = 1;
+  int64 created_ms = 2;
+  int64 expires_ms = 3;
+  uint32 uses_left = 4;
+}
+
+// POST /v1/friend-requests
+message FriendRequest {
+  // 16 random bytes, chosen by the client. An identical retry changes
+  // nothing.
+  bytes request_id = 1;
+  // The account asked, from its card.
+  bytes to_account_id = 2;
+  // A FriendHello sealed to that account's AXK. At most 64 KB.
+  bytes sealed = 3;
+  // How the sender reached the account: exactly one.
+  oneof by {
+    InviteProof invite = 4;
+    string username = 5;
+  }
+}
+
+message InviteProof {
+  bytes invite_id = 1;
+  // The link's 32-byte secret.
+  bytes secret = 2;
+}
+
+message FriendRequestResponse {
+  // True when the request made the friendship at once: an invite, or a
+  // request crossing one already sent the other way.
+  bool friends = 1;
+}
+
+// POST /v1/friend-requests/{id}/accept
+message AcceptFriendRequest {
+  // The accepting account's FriendHello, sealed to the asker's AXK.
+  bytes sealed = 1;
+}
+
+// GET /v1/friends
+message FriendsInfo {
+  // This account's username, or empty.
+  string username = 1;
+  // Whether the server holds a card signed by the AIK in force.
+  bool has_card = 2;
+  // The newest first.
+  repeated Friend friends = 3;
+  // The newest 100, or as many as fit in 4 MB.
+  repeated IncomingRequest incoming = 4;
+  repeated OutgoingRequest outgoing = 5;
+  repeated bytes blocked_account_ids = 6;
+  repeated Invite invites = 7;
+  // One-time key packages left for this device, and whether it has a
+  // last-resort one.
+  uint32 key_packages = 8;
+  bool last_resort = 9;
+  // The groups this device is a member of.
+  repeated GroupInfo groups = 10;
+}
+
+message Friend {
+  bytes account_id = 1;
+  int64 since_ms = 2;
+  // Its current username, or empty.
+  string username = 3;
+  // Its chain's head, to know when to fetch it again.
+  uint64 head_seq = 4;
+  // The hello it sent this account when the friendship was made; empty
+  // until it has sent one, and when the hellos of newer friends already
+  // fill 4 MB.
+  bytes sealed_hello = 5;
+}
+
+message IncomingRequest {
+  bytes request_id = 1;
+  bytes from_account_id = 2;
+  string from_username = 3;
+  bytes sealed = 4;
+  int64 created_ms = 5;
+}
+
+message OutgoingRequest {
+  bytes request_id = 1;
+  bytes to_account_id = 2;
+  // As the sender typed it, or empty for an invite.
+  string to_username = 3;
+  int64 created_ms = 4;
+}
+
+// PUT /v1/friends/{account_id}/hello: the inviter's own hello, once it has
+// seen who used its link.
+message PutHelloRequest {
+  bytes sealed = 1;
+}
+
+enum GroupKind {
+  GROUP_KIND_UNSPECIFIED = 0;
+  // What an account shares it is playing. Every device of the owner and of
+  // the friends it shares with.
+  GROUP_KIND_ACTIVITY = 1;
+  // Listening or watching together. One device per person.
+  GROUP_KIND_ROOM = 2;
+  // A playlist several people edit. Every device of every member.
+  GROUP_KIND_PLAYLIST = 3;
+}
+
+message GroupInfo {
+  // 16 bytes.
+  bytes group_id = 1;
+  GroupKind kind = 2;
+  bytes owner_account_id = 3;
+  // The epoch the next commit is for.
+  uint64 epoch = 4;
+  repeated bytes member_device_ids = 5;
+  int64 created_ms = 6;
+}
+
+// POST /v1/mls/key-packages
+message PutKeyPackagesRequest {
+  // Serialized MLS KeyPackages, each at most 4 KB; at most 100.
+  repeated bytes one_time = 1;
+  // Replaces the last-resort package when not empty.
+  bytes last_resort = 2;
+}
+
+// POST /v1/mls/key-packages/claim
+message ClaimKeyPackagesRequest {
+  // This account or a friend.
+  bytes account_id = 1;
+  // Only these of its devices; empty means every active one.
+  repeated bytes device_ids = 2;
+}
+
+message ClaimKeyPackagesResponse {
+  // One for each device that has any, in the order added. Never the
+  // caller's own device.
+  repeated ClaimedKeyPackage packages = 1;
+}
+
+message ClaimedKeyPackage {
+  bytes device_id = 1;
+  bytes key_package = 2;
+}
+
+// POST /v1/mls/groups
+message CreateGroupRequest {
+  // 16 random bytes, chosen by the client; the MLS group id.
+  bytes group_id = 1;
+  GroupKind kind = 2;
+}
+
+// POST /v1/mls/groups/{id}/commit
+message CommitRequest {
+  // The epoch the commit ends: the group's current one [epoch_conflict].
+  uint64 epoch = 1;
+  // An MLS PrivateMessage, which the server does not read. At most 256 KB.
+  bytes commit = 2;
+  // The devices the commit adds, and the Welcome for all of them with the
+  // ratchet tree inside, at most 512 KB. At most 1000 are added and 1000
+  // removed at once. Each must be active, and the owner's or a friend of
+  // the owner's [malformed]; not_found means there is no such group.
+  repeated bytes added_device_ids = 3;
+  bytes welcome = 4;
+  repeated bytes removed_device_ids = 5;
+}
+
+// POST /v1/mls/groups/{id}/messages: an application message kept for
+// members that are not connected.
+message GroupMessageRequest {
+  // At most 64 KB.
+  bytes message = 1;
+  // The group's current epoch [epoch_conflict]: members read their mail in
+  // order, so after a commit they could not open an older one.
+  uint64 epoch = 2;
+  // When not 0, replaces this device's earlier message with the same slot
+  // in this group wherever it has not been fetched yet. 1 to 15.
+  uint32 slot = 3;
+}
+
+// PUT /v1/mls/groups/{id}/owner
+message SetGroupOwnerRequest {
+  // An account with a member device.
+  bytes account_id = 1;
+}
+
+// POST /v1/letters
+message SendLetterRequest {
+  // 16 random bytes; an identical retry changes nothing.
+  bytes letter_id = 1;
+  // A friend.
+  bytes to_account_id = 2;
+  // One sealed copy per device: the friend's active devices and, for what
+  // they should show too, this account's other devices. At most 100.
+  repeated LetterCopy copies = 3;
+}
+
+message LetterCopy {
+  bytes to_device_id = 1;
+  // At most 64 KB.
+  bytes sealed = 2;
+}
+
+enum MailKind {
+  MAIL_KIND_UNSPECIFIED = 0;
+  MAIL_KIND_LETTER = 1;
+  MAIL_KIND_WELCOME = 2;
+  MAIL_KIND_COMMIT = 3;
+  MAIL_KIND_MESSAGE = 4;
+  // The group ended, or this device is out of it. No body.
+  MAIL_KIND_GROUP_ENDED = 5;
+  // Told to the owner's devices: from_device_id left. No body.
+  MAIL_KIND_MEMBER_LEFT = 6;
+  // The group's owner is now from_account_id. No body.
+  MAIL_KIND_OWNER_CHANGED = 7;
+}
+
+// One thing waiting for a device, in the order the server took it.
+message Mail {
+  // Rises by at least 1; the cursor for GET and ack.
+  uint64 n = 1;
+  MailKind kind = 2;
+  // Empty in a notice about an account that was deleted, or that the server
+  // itself gives.
+  bytes from_account_id = 3;
+  bytes from_device_id = 4;
+  // A letter's id.
+  bytes letter_id = 5;
+  bytes group_id = 6;
+  GroupKind group_kind = 7;
+  // A commit's is the epoch it ends, a Welcome's the one it leads to, a
+  // message's the one it was sent in, a notice's the current one.
+  uint64 epoch = 8;
+  bytes body = 9;
+  int64 received_ms = 10;
+}
+
+// GET /v1/mail?after=<n>
+message GetMailResponse {
+  repeated Mail mail = 1;
+  bool has_more = 2;
+}
+
+// POST /v1/mail/ack: everything up to n is handled and may be deleted.
+message AckMailRequest {
+  uint64 n = 1;
+}

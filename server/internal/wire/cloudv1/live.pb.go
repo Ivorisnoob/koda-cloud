@@ -31,13 +31,16 @@ const (
 	FrameType_FRAME_TYPE_CLOCK       FrameType = 2
 	FrameType_FRAME_TYPE_SYNC_HINT   FrameType = 3
 	FrameType_FRAME_TYPE_SELF        FrameType = 4
-	// Reserved for the MLS milestone; refused until then.
-	FrameType_FRAME_TYPE_MLS        FrameType = 5
-	FrameType_FRAME_TYPE_CHAIN_HINT FrameType = 6
-	FrameType_FRAME_TYPE_BYE        FrameType = 7
-	FrameType_FRAME_TYPE_ERROR      FrameType = 8
-	FrameType_FRAME_TYPE_WELCOME    FrameType = 9
-	FrameType_FRAME_TYPE_PEERS      FrameType = 10
+	// A GroupFrame: an MLS message passed to a group's connected members
+	// (spec/v1/friends.md). Servers without friends refuse it.
+	FrameType_FRAME_TYPE_MLS          FrameType = 5
+	FrameType_FRAME_TYPE_CHAIN_HINT   FrameType = 6
+	FrameType_FRAME_TYPE_BYE          FrameType = 7
+	FrameType_FRAME_TYPE_ERROR        FrameType = 8
+	FrameType_FRAME_TYPE_WELCOME      FrameType = 9
+	FrameType_FRAME_TYPE_PEERS        FrameType = 10
+	FrameType_FRAME_TYPE_MAIL_HINT    FrameType = 11
+	FrameType_FRAME_TYPE_FRIENDS_HINT FrameType = 12
 )
 
 // Enum value maps for FrameType.
@@ -54,19 +57,23 @@ var (
 		8:  "FRAME_TYPE_ERROR",
 		9:  "FRAME_TYPE_WELCOME",
 		10: "FRAME_TYPE_PEERS",
+		11: "FRAME_TYPE_MAIL_HINT",
+		12: "FRAME_TYPE_FRIENDS_HINT",
 	}
 	FrameType_value = map[string]int32{
-		"FRAME_TYPE_UNSPECIFIED": 0,
-		"FRAME_TYPE_HELLO":       1,
-		"FRAME_TYPE_CLOCK":       2,
-		"FRAME_TYPE_SYNC_HINT":   3,
-		"FRAME_TYPE_SELF":        4,
-		"FRAME_TYPE_MLS":         5,
-		"FRAME_TYPE_CHAIN_HINT":  6,
-		"FRAME_TYPE_BYE":         7,
-		"FRAME_TYPE_ERROR":       8,
-		"FRAME_TYPE_WELCOME":     9,
-		"FRAME_TYPE_PEERS":       10,
+		"FRAME_TYPE_UNSPECIFIED":  0,
+		"FRAME_TYPE_HELLO":        1,
+		"FRAME_TYPE_CLOCK":        2,
+		"FRAME_TYPE_SYNC_HINT":    3,
+		"FRAME_TYPE_SELF":         4,
+		"FRAME_TYPE_MLS":          5,
+		"FRAME_TYPE_CHAIN_HINT":   6,
+		"FRAME_TYPE_BYE":          7,
+		"FRAME_TYPE_ERROR":        8,
+		"FRAME_TYPE_WELCOME":      9,
+		"FRAME_TYPE_PEERS":        10,
+		"FRAME_TYPE_MAIL_HINT":    11,
+		"FRAME_TYPE_FRIENDS_HINT": 12,
 	}
 )
 
@@ -586,6 +593,147 @@ func (x *SelfFrame) GetFromDeviceId() []byte {
 	return nil
 }
 
+// One MLS message for the group's members connected now; the server keeps
+// nothing of it.
+type GroupFrame struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 16 bytes.
+	GroupId []byte `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
+	// An MLS PrivateMessage, at most 48 KB; opaque to the server.
+	Message []byte `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	// Set by the server on delivery to the sender's device id; a device
+	// leaves it empty.
+	FromDeviceId  []byte `protobuf:"bytes,3,opt,name=from_device_id,json=fromDeviceId,proto3" json:"from_device_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GroupFrame) Reset() {
+	*x = GroupFrame{}
+	mi := &file_koda_cloud_v1_live_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GroupFrame) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GroupFrame) ProtoMessage() {}
+
+func (x *GroupFrame) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_live_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GroupFrame.ProtoReflect.Descriptor instead.
+func (*GroupFrame) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_live_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *GroupFrame) GetGroupId() []byte {
+	if x != nil {
+		return x.GroupId
+	}
+	return nil
+}
+
+func (x *GroupFrame) GetMessage() []byte {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *GroupFrame) GetFromDeviceId() []byte {
+	if x != nil {
+		return x.FromDeviceId
+	}
+	return nil
+}
+
+// Mail was added for this device; fetch it (GET /v1/mail).
+type MailHint struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailHint) Reset() {
+	*x = MailHint{}
+	mi := &file_koda_cloud_v1_live_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailHint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailHint) ProtoMessage() {}
+
+func (x *MailHint) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_live_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailHint.ProtoReflect.Descriptor instead.
+func (*MailHint) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_live_proto_rawDescGZIP(), []int{10}
+}
+
+// The account's friends, requests or username changed, or a friend's chain,
+// card or username did; read GET /v1/friends.
+type FriendsHint struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FriendsHint) Reset() {
+	*x = FriendsHint{}
+	mi := &file_koda_cloud_v1_live_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FriendsHint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FriendsHint) ProtoMessage() {}
+
+func (x *FriendsHint) ProtoReflect() protoreflect.Message {
+	mi := &file_koda_cloud_v1_live_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FriendsHint.ProtoReflect.Descriptor instead.
+func (*FriendsHint) Descriptor() ([]byte, []int) {
+	return file_koda_cloud_v1_live_proto_rawDescGZIP(), []int{11}
+}
+
 type ErrorFrame struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Error         *Error                 `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`
@@ -595,7 +743,7 @@ type ErrorFrame struct {
 
 func (x *ErrorFrame) Reset() {
 	*x = ErrorFrame{}
-	mi := &file_koda_cloud_v1_live_proto_msgTypes[9]
+	mi := &file_koda_cloud_v1_live_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -607,7 +755,7 @@ func (x *ErrorFrame) String() string {
 func (*ErrorFrame) ProtoMessage() {}
 
 func (x *ErrorFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_koda_cloud_v1_live_proto_msgTypes[9]
+	mi := &file_koda_cloud_v1_live_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -620,7 +768,7 @@ func (x *ErrorFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorFrame.ProtoReflect.Descriptor instead.
 func (*ErrorFrame) Descriptor() ([]byte, []int) {
-	return file_koda_cloud_v1_live_proto_rawDescGZIP(), []int{9}
+	return file_koda_cloud_v1_live_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ErrorFrame) GetError() *Error {
@@ -665,10 +813,18 @@ const file_koda_cloud_v1_live_proto_rawDesc = "" +
 	"\n" +
 	"ciphertext\x18\x02 \x01(\fR\n" +
 	"ciphertext\x12$\n" +
-	"\x0efrom_device_id\x18\x03 \x01(\fR\ffromDeviceId\"8\n" +
+	"\x0efrom_device_id\x18\x03 \x01(\fR\ffromDeviceId\"g\n" +
+	"\n" +
+	"GroupFrame\x12\x19\n" +
+	"\bgroup_id\x18\x01 \x01(\fR\agroupId\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\fR\amessage\x12$\n" +
+	"\x0efrom_device_id\x18\x03 \x01(\fR\ffromDeviceId\"\n" +
+	"\n" +
+	"\bMailHint\"\r\n" +
+	"\vFriendsHint\"8\n" +
 	"\n" +
 	"ErrorFrame\x12*\n" +
-	"\x05error\x18\x01 \x01(\v2\x14.koda.cloud.v1.ErrorR\x05error*\x89\x02\n" +
+	"\x05error\x18\x01 \x01(\v2\x14.koda.cloud.v1.ErrorR\x05error*\xc0\x02\n" +
 	"\tFrameType\x12\x1a\n" +
 	"\x16FRAME_TYPE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10FRAME_TYPE_HELLO\x10\x01\x12\x14\n" +
@@ -681,7 +837,9 @@ const file_koda_cloud_v1_live_proto_rawDesc = "" +
 	"\x10FRAME_TYPE_ERROR\x10\b\x12\x16\n" +
 	"\x12FRAME_TYPE_WELCOME\x10\t\x12\x14\n" +
 	"\x10FRAME_TYPE_PEERS\x10\n" +
-	"BGZEgithub.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1b\x06proto3"
+	"\x12\x18\n" +
+	"\x14FRAME_TYPE_MAIL_HINT\x10\v\x12\x1b\n" +
+	"\x17FRAME_TYPE_FRIENDS_HINT\x10\fBGZEgithub.com/Ivorisnoob/koda-cloud/server/internal/wire/cloudv1;cloudv1b\x06proto3"
 
 var (
 	file_koda_cloud_v1_live_proto_rawDescOnce sync.Once
@@ -696,24 +854,27 @@ func file_koda_cloud_v1_live_proto_rawDescGZIP() []byte {
 }
 
 var file_koda_cloud_v1_live_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_koda_cloud_v1_live_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_koda_cloud_v1_live_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_koda_cloud_v1_live_proto_goTypes = []any{
-	(FrameType)(0),     // 0: koda.cloud.v1.FrameType
-	(*LiveFrame)(nil),  // 1: koda.cloud.v1.LiveFrame
-	(*Hello)(nil),      // 2: koda.cloud.v1.Hello
-	(*Welcome)(nil),    // 3: koda.cloud.v1.Welcome
-	(*Peers)(nil),      // 4: koda.cloud.v1.Peers
-	(*Clock)(nil),      // 5: koda.cloud.v1.Clock
-	(*SyncHint)(nil),   // 6: koda.cloud.v1.SyncHint
-	(*ChainHint)(nil),  // 7: koda.cloud.v1.ChainHint
-	(*Bye)(nil),        // 8: koda.cloud.v1.Bye
-	(*SelfFrame)(nil),  // 9: koda.cloud.v1.SelfFrame
-	(*ErrorFrame)(nil), // 10: koda.cloud.v1.ErrorFrame
-	(*Error)(nil),      // 11: koda.cloud.v1.Error
+	(FrameType)(0),      // 0: koda.cloud.v1.FrameType
+	(*LiveFrame)(nil),   // 1: koda.cloud.v1.LiveFrame
+	(*Hello)(nil),       // 2: koda.cloud.v1.Hello
+	(*Welcome)(nil),     // 3: koda.cloud.v1.Welcome
+	(*Peers)(nil),       // 4: koda.cloud.v1.Peers
+	(*Clock)(nil),       // 5: koda.cloud.v1.Clock
+	(*SyncHint)(nil),    // 6: koda.cloud.v1.SyncHint
+	(*ChainHint)(nil),   // 7: koda.cloud.v1.ChainHint
+	(*Bye)(nil),         // 8: koda.cloud.v1.Bye
+	(*SelfFrame)(nil),   // 9: koda.cloud.v1.SelfFrame
+	(*GroupFrame)(nil),  // 10: koda.cloud.v1.GroupFrame
+	(*MailHint)(nil),    // 11: koda.cloud.v1.MailHint
+	(*FriendsHint)(nil), // 12: koda.cloud.v1.FriendsHint
+	(*ErrorFrame)(nil),  // 13: koda.cloud.v1.ErrorFrame
+	(*Error)(nil),       // 14: koda.cloud.v1.Error
 }
 var file_koda_cloud_v1_live_proto_depIdxs = []int32{
 	0,  // 0: koda.cloud.v1.LiveFrame.type:type_name -> koda.cloud.v1.FrameType
-	11, // 1: koda.cloud.v1.ErrorFrame.error:type_name -> koda.cloud.v1.Error
+	14, // 1: koda.cloud.v1.ErrorFrame.error:type_name -> koda.cloud.v1.Error
 	2,  // [2:2] is the sub-list for method output_type
 	2,  // [2:2] is the sub-list for method input_type
 	2,  // [2:2] is the sub-list for extension type_name
@@ -733,7 +894,7 @@ func file_koda_cloud_v1_live_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koda_cloud_v1_live_proto_rawDesc), len(file_koda_cloud_v1_live_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   10,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
