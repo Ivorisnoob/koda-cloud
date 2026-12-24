@@ -652,8 +652,11 @@ fn main() {
         "room_follow",
         json!({"position_ms": at - 200, "playing": true, "item_id": "r1"}),
     );
-    assert_eq!(f["do"], "rate", "{f}");
-    assert!((1001..=1030).contains(&f["rate_permille"].as_i64().unwrap()));
+    assert_eq!(
+        (&f["do"], &f["rate_permille"]),
+        (&json!("rate"), &json!(1030)),
+        "{f}"
+    );
     w.act(
         b,
         "room_command",

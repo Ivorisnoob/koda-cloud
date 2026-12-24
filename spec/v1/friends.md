@@ -150,9 +150,11 @@ Owned by the host. A member is one device per person, the one they joined on.
 
 | Off by | It |
 |---|---|
-| under 40 ms | does nothing |
-| 40 to 500 ms | plays up to 3% faster or slower until in step |
+| under 80 ms | does nothing |
+| 80 to 500 ms | plays 3% faster or slower until it is within 20 ms |
 | over 500 ms | seeks |
+
+The rate is one steady value and not one that follows the gap, because each change of it can cost a player a moment.
 
 A member that cannot play an item says why and rejoins at the next. With `open_control`, any member's `room_command` is carried out by the host's device, which then sends the new state, so there is one order. Without it, the host's device ignores them. `reaction` and `chat` go to who is there now and are not kept.
 

@@ -238,8 +238,8 @@ RoomState {
 ```
 
 Each member's device resolves and buffers the item itself, then plays at `position + (now_server - at_server_ms)`:
-- off by under 40 ms: nothing,
-- 40 to 500 ms: adjust playback rate by up to 3% until in step,
+- off by under 80 ms: nothing,
+- 80 to 500 ms: play 3% faster or slower until within 20 ms,
 - over 500 ms: seek.
 
 A member that cannot play an item (unavailable in their country, offline) shows why and rejoins at the next item.
