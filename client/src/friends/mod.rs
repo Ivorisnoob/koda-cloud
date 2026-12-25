@@ -1081,11 +1081,15 @@ impl Friends {
             What::Commit(g) if !later => {
                 // Refused for what it holds, such as a device removed since.
                 self.groups.refused(&id(&g)?).ok();
-                if let Some(g) = self.data.groups.get_mut(&g) {
-                    g.commit = None;
-                }
+                let commit = self.data.groups.get_mut(&g).and_then(|g| g.commit.take());
+                let added = commit.map(|c| c.added).unwrap_or_default();
                 self.need_friends = true;
-                self.wait(&key, retry, now);
+                // One fewer may fit, and whoever is next must not wait for it.
+                if code == "limit_reached" && self.turn_away(&g, &added)? {
+                    self.data.backoff.remove(&key);
+                } else {
+                    self.wait(&key, retry, now);
+                }
             }
             What::Kept(g) if code == "epoch_conflict" => {
                 self.need_mail = true;

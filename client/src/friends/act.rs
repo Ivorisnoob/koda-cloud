@@ -1032,6 +1032,56 @@ impl Friends {
         json!({"do": "rate", "rate_permille": rate})
     }
 
+    /// The room is full: one of those a refused commit would have let in is
+    /// told so, and stays invited for when there is space. Whether there was
+    /// someone.
+    pub(super) fn turn_away(&mut self, g: &str, added: &[String]) -> Result<bool> {
+        let there = self.groups.members(&id(g)?).unwrap_or_default();
+        let new = |d: &String| added.contains(d) && !there.iter().any(|m| hex(&m.device_id) == *d);
+        let Some(r) = self.data.room.as_mut().filter(|r| r.id == g && r.hosting) else {
+            return Ok(false);
+        };
+        let Some((who, device)) = r.members.iter().find(|(_, d)| new(d)) else {
+            return Ok(false);
+        };
+        let (who, device) = (who.clone(), device.clone());
+        r.members.remove(&who);
+        if !r.invited.contains(&who) {
+            r.invited.push(who.clone());
+        }
+        let name = self.name(&who);
+        let body = json!({"kind": "room_join", "group": g, "join": false});
+        self.post(&who, body, vec![device], false);
+        self.event(json!({"type": "room_full", "room": g, "account_id": who, "name": name}));
+        self.changed();
+        Ok(true)
+    }
+
+    /// The room is over: whoever was asked and has not come is told, so no
+    /// invitation is left that leads nowhere.
+    fn withdraw_room(&mut self, r: &Room) {
+        let there = id(&r.id)
+            .and_then(|g| self.groups.members(&g))
+            .unwrap_or_default();
+        let waiting = r
+            .members
+            .iter()
+            .filter(|(_, d)| !there.iter().any(|m| hex(&m.device_id) == **d));
+        let mut to: Vec<String> = waiting.map(|(k, _)| k.clone()).collect();
+        to.extend(
+            r.invited
+                .iter()
+                .filter(|k| !r.members.contains_key(*k))
+                .cloned(),
+        );
+        for k in to {
+            if self.friend(&k).is_some() {
+                let body = json!({"kind": "room_join", "group": r.id, "join": false});
+                self.post(&k, body, Vec::new(), false);
+            }
+        }
+    }
+
     /// Ends this device's part in the room; `tell` when the server and the
     /// host do not know yet.
     pub(super) fn end_room(&mut self, a: &Account, reason: &str, tell: bool) -> Result<()> {
@@ -1042,7 +1092,10 @@ impl Friends {
         if tell {
             let made = self.data.groups.get(&r.id).map(|g| g.made);
             match made {
-                Some(true) if r.hosting => self.end_group(&r.id),
+                Some(true) if r.hosting => {
+                    self.end_group(&r.id);
+                    self.withdraw_room(&r);
+                }
                 Some(true) => self.leave_group(&r.id),
                 Some(false) => {
                     self.data.groups.remove(&r.id);

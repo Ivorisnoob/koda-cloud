@@ -697,7 +697,8 @@ func (x *RoomInvite) GetItem() *Item {
 type RoomJoin struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	GroupId []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3" json:"group_id,omitempty"`
-	// False when the invitation was turned down.
+	// False when the invitation was turned down; from the host, when the room
+	// is full or over.
 	Join          bool `protobuf:"varint,2,opt,name=join,proto3" json:"join,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

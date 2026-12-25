@@ -106,7 +106,7 @@ Friends (phase 3) are built in the server, `core/` and `client/`, with their spe
 
 - **Repos:** this one (`main`) and iKoda (`beta`). Pull both first.
 - **Toolchains:** Go (the version in `server/go.mod`) and Rust stable with clippy and rustfmt. On the Windows PC both work in WSL; `client/` and `core/` build and test there as they are. The iPhone and Mac apps build only in iKoda's CI, which checks out this repo's `main` and builds `client/` for each platform, so push here before pushing iKoda when both change.
-- **Checks:** the "Build and test" commands in CLAUDE.md, and the end-to-end run: start a server (`cd server && go run ./cmd/koda-cloud` with `KODA_CLOUD_LISTEN=127.0.0.1:8090 KODA_CLOUD_PUBLIC_URL=http://localhost:8090 KODA_CLOUD_DATA_DIR=/tmp/kc`), then `cd client && cargo run --example e2e -- http://localhost:8090`, and `--example friends` with `KODA_CLOUD_PLANS_FREE_ROOM_SIZE=4` set for the server.
+- **Checks:** the "Build and test" commands in CLAUDE.md, and the end-to-end run: start a server (`cd server && go run ./cmd/koda-cloud` with `KODA_CLOUD_LISTEN=127.0.0.1:8090 KODA_CLOUD_PUBLIC_URL=http://localhost:8090 KODA_CLOUD_DATA_DIR=/tmp/kc`), then `cd client && cargo run --example e2e -- http://localhost:8090`, and `--example friends` with `KODA_CLOUD_PLANS_FREE_ROOM_SIZE=3` set for the server.
 - **Testing on devices:** the apps take any `https://` server address in Settings → Koda Cloud. A test server needs a public https address: any tunnel or TLS proxy in front of the server's loopback port gives one, with `trusted_proxies` naming it and `public_url` set to its address.
 
 ## Later
@@ -124,7 +124,7 @@ Things noticed and not yet fixed, so they are not lost:
 - `pairing.json` starts its pairing at genesis; a vector for a pairing right after an AIK hand-over (the review's point on `A`) is not written yet.
 - A device's key updates are kept on the server while it is active, one per removal or rotation since it joined; nothing lets a device say it has taken them, so they are never dropped earlier.
 - Whether a song a friend sent was seen is kept on each device, not synced.
-- `room_size` counts member devices, so on the free plan (2) a room is two people with one device each: a third friend can't come in, nor can a member's second device.
+- `room_size` counts member devices, one for each person in it; the default free plan has 2, so a third friend is told the room is full. A server for more sets it higher.
 - After a pause for the whole room, a member can start up to half a second off and take about 15 seconds to close that at 3%. Seeking sooner than at 500 ms would be quicker, and heard.
 - An invite link is `koda-cloud://`, which many chat apps don't make tappable: the apps send it with a line saying to copy and paste it. A page over `https` that opens the app would end that.
 - A shared playlist whose owner has only devices that never held it (the one that made it was removed before it could add the others) cannot be recovered by the owner; a member still has a copy, but nothing asks them for it.

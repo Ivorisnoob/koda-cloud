@@ -718,6 +718,59 @@ fn main() {
     w.clear();
     println!("a room with three people, commands, chat, a new host, and its end");
 
+    // This server's rooms hold three: a fourth is told, and comes in once
+    // there is space.
+    let (dan, dan_token) = create(&w.http, &origin, "Dan's phone");
+    let d = w.add("Dan", dan, dan_token);
+    let dan_id = w.devs[d].id.clone();
+    let invite = w.act(a, "create_invite", json!({}));
+    w.settle();
+    w.act(d, "add_by_link", json!({"link": invite["link"]}));
+    w.settle();
+    w.clear();
+    let room = w.act(
+        a,
+        "room_start",
+        json!({"title": "Small", "item": song("r4"), "invite": [ben_id, cleo_id, dan_id], "open_control": false}),
+    )["room"]
+        .clone();
+    w.settle();
+    for member in [b, c] {
+        w.act(member, "room_answer", json!({"room": room, "join": true}));
+        w.settle();
+        w.event(member, "room_joined");
+    }
+    w.act(d, "room_answer", json!({"room": room, "join": true}));
+    w.settle();
+    assert_eq!(w.event(d, "room_ended")["reason"], "full");
+    assert_eq!(w.event(a, "room_full")["account_id"], *dan_id);
+    let s = w.state(d);
+    assert_eq!(s["room"], Value::Null);
+    assert_eq!(s["room_invites"][0]["room"], room, "still invited: {s}");
+    assert_eq!(w.state(a)["room"]["members"].as_array().unwrap().len(), 3);
+    w.act(c, "room_leave", json!({}));
+    w.settle();
+    w.act(d, "room_answer", json!({"room": room, "join": true}));
+    w.settle();
+    w.event(d, "room_joined");
+    // Over before Cleo answers: her invitation goes with it.
+    w.act(a, "room_invite", json!({ "invite": [cleo_id] }));
+    w.settle();
+    assert_eq!(w.state(c)["room_invites"][0]["room"], room);
+    w.act(a, "room_end", json!({}));
+    w.settle();
+    assert_eq!(w.state(c)["room_invites"], json!([]));
+    assert_eq!(w.event(d, "room_ended")["reason"], "ended");
+    w.act(
+        a,
+        "remove_friend",
+        json!({"account_id": dan_id, "block": false}),
+    );
+    w.settle();
+    w.clear();
+    w.devs.remove(d);
+    println!("a full room, a place that came free, and an invitation withdrawn");
+
     // A shared playlist, edited by two at once.
     let list = w.act(
         a,

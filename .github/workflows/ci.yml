@@ -128,10 +128,10 @@ jobs:
           cargo test --locked
 
       # On SQLite, then on PostgreSQL. Every device of both runs comes from one address, which
-      # is more than the defaults allow, and the room has three people in it.
+      # is more than the defaults allow, and its rooms hold three, with a fourth who can't come in.
       - name: End to end against the server
         env:
-          KODA_CLOUD_PLANS_FREE_ROOM_SIZE: "4"
+          KODA_CLOUD_PLANS_FREE_ROOM_SIZE: "3"
           KODA_CLOUD_RATE_LIMITS_IP_ACCOUNT_CREATE_BURST: "100"
           KODA_CLOUD_RATE_LIMITS_IP_PAIRING_BURST: "1000"
           KODA_CLOUD_RATE_LIMITS_IP_PAIRING_JOIN_BURST: "100"

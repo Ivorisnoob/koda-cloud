@@ -92,7 +92,8 @@ message RoomInvite {
 // The invited device asks the host to add it.
 message RoomJoin {
   bytes group_id = 1;
-  // False when the invitation was turned down.
+  // False when the invitation was turned down; from the host, when the room
+  // is full or over.
   bool join = 2;
 }
 

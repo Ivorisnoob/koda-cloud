@@ -141,7 +141,7 @@ One group per account that shares with anyone, owned by it: its own devices and 
 Owned by the host. A member is one device per person, the one they joined on.
 
 1. The host starts a group, and sends `room_invite` letters.
-2. A person who joins sends `room_join{join: true}` from that device. The host's device adds it if it invited that account, the room is not full, and it is still on. That answer is the only approval there is; nobody joins uninvited.
+2. A person who joins sends `room_join{join: true}` from that device. The host's device adds it if it invited that account, the room is not full, and it is still on. That answer is the only approval there is; nobody joins uninvited. When the server refuses the commit because the room is full, the host sends `room_join{join: false}` to that device, which stops waiting and may ask again later. A host that ends the room sends the same to everyone invited who has not come, and their invitation goes.
 3. The host sends `RoomState` passing, on every change and every 10 seconds, and as soon as someone joins. Each device finds and plays the item itself.
 
 `RoomState.people` names everyone in the room, for the members who are not friends of each other. Names of others are the host's word, shown and used for nothing else.

@@ -14,7 +14,7 @@ A request is `{"method": "...", "params": {...}}`; the answer is `{"ok": {...}}`
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo run --example e2e -- http://localhost:8090     # against a local server, end to end
-cargo run --example friends -- http://localhost:8090 # friends, on a server whose room_size is at least 3
+cargo run --example friends -- http://localhost:8090 # friends, on a server whose room_size is 3
 ```
 
 ## Methods
@@ -215,6 +215,6 @@ The `friends` collection is the crate's too. Give it every pulled change with `f
 
 Each has a `type`. After any event, read `friends.state` again.
 
-`changed`; `error` (`action`, `code`, `retry_after_ms` or null, and the action's ids; show it as the action's failure, whatever the code); `invite_ready` (`invite_id`); `request_sent`, `request_received` (`request_id`, `name`, `username`); `friend_added` (`account_id`, `name`); `item_received` (`letter_id`, `from`, `name`, `item`, `note`); `room_invited` (`room`, `from`, `name`, `title`); `room_joined`, `room_changed` (its state: follow it), `room_ended` (`reason`: `ended`, `left`, `lost`), `room_host` (`hosting`); `room_command` (host: `command`, its fields, `from`: carry it out, then `room_state`); `room_reaction` (`from`, `emoji`), `room_message` (`from`, `text`); `playlist_invited` (`playlist`, `from`, `name` of the playlist, `by`: the friend's name), `playlist_changed` (`playlist`), `playlist_gone` (`playlist`, `name`); `blend_invited` (`blend`, `from`, `name`), `blend_ready` (`blend`, `with`); `security_warning` (`account_id`, `name`). Every room event carries `room`.
+`changed`; `error` (`action`, `code`, `retry_after_ms` or null, and the action's ids; show it as the action's failure, whatever the code); `invite_ready` (`invite_id`); `request_sent`, `request_received` (`request_id`, `name`, `username`); `friend_added` (`account_id`, `name`); `item_received` (`letter_id`, `from`, `name`, `item`, `note`); `room_invited` (`room`, `from`, `name`, `title`); `room_joined`, `room_changed` (its state: follow it), `room_ended` (`reason`: `ended`, `left`, `lost`, or `full`: the host could not let this device in, and the invitation is there again), `room_full` (host: `account_id`, `name`: who could not come in; they stay invited), `room_host` (`hosting`); `room_command` (host: `command`, its fields, `from`: carry it out, then `room_state`); `room_reaction` (`from`, `emoji`), `room_message` (`from`, `text`); `playlist_invited` (`playlist`, `from`, `name` of the playlist, `by`: the friend's name), `playlist_changed` (`playlist`), `playlist_gone` (`playlist`, `name`); `blend_invited` (`blend`, `from`, `name`), `blend_ready` (`blend`, `with`); `security_warning` (`account_id`, `name`). Every room event carries `room`.
 
 Worth a notification while the app is in the background: `request_received`, `friend_added`, `item_received`, `room_invited`, `playlist_invited`, `blend_invited`.
