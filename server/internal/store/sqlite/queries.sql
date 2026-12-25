@@ -353,21 +353,46 @@ SELECT
 SELECT a.id, a.created_ms, a.plan, a.sync_bytes, a.blob_bytes, a.epoch, a.chain_seq,
     (SELECT count(*) FROM devices d WHERE d.account_id = a.id AND d.removed_seq IS NULL) AS active_devices,
     (SELECT count(*) FROM devices d WHERE d.account_id = a.id) AS all_devices,
-    (SELECT CAST(coalesce(max(d.last_seen_ms), 0) AS INTEGER) FROM devices d WHERE d.account_id = a.id) AS last_seen_ms
+    (SELECT CAST(coalesce(max(d.last_seen_ms), 0) AS INTEGER) FROM devices d WHERE d.account_id = a.id) AS last_seen_ms,
+    CAST(coalesce((SELECT u.username FROM usernames u WHERE u.account_id = a.id AND u.held_until_ms IS NULL), '') AS TEXT) AS username,
+    (SELECT count(*) FROM friendships f WHERE f.account_id = a.id) AS friends
 FROM accounts a
 ORDER BY a.created_ms DESC, a.id DESC
 LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip);
 
+-- Accounts whose username starts with name_start, or whose id is between two
+-- ids: the bounds of the ids that start with the same characters.
+-- name: AdminFindAccounts :many
+SELECT a.id, a.created_ms, a.plan, a.sync_bytes, a.blob_bytes, a.epoch, a.chain_seq,
+    (SELECT count(*) FROM devices d WHERE d.account_id = a.id AND d.removed_seq IS NULL) AS active_devices,
+    (SELECT count(*) FROM devices d WHERE d.account_id = a.id) AS all_devices,
+    (SELECT CAST(coalesce(max(d.last_seen_ms), 0) AS INTEGER) FROM devices d WHERE d.account_id = a.id) AS last_seen_ms,
+    CAST(coalesce((SELECT u.username FROM usernames u WHERE u.account_id = a.id AND u.held_until_ms IS NULL), '') AS TEXT) AS username,
+    (SELECT count(*) FROM friendships f WHERE f.account_id = a.id) AS friends
+FROM accounts a
+WHERE a.id BETWEEN sqlc.arg(id_from) AND sqlc.arg(id_to)
+    OR EXISTS (SELECT 1 FROM usernames n WHERE n.account_id = a.id AND n.held_until_ms IS NULL
+        AND substr(n.username, 1, length(CAST(sqlc.arg(name_start) AS TEXT))) = CAST(sqlc.arg(name_start) AS TEXT))
+ORDER BY a.created_ms DESC, a.id DESC
+LIMIT sqlc.arg(max_rows) OFFSET sqlc.arg(skip);
+
 -- name: AdminAccountDevices :many
-SELECT device_id, added_ms, removed_ms, last_seen_ms FROM devices
-WHERE account_id = sqlc.arg(account_id)
-ORDER BY added_ms, device_id
+SELECT d.device_id, d.added_ms, d.removed_ms, d.last_seen_ms,
+    (SELECT count(*) FROM mail m WHERE m.device_id = d.device_id) AS mail
+FROM devices d
+WHERE d.account_id = sqlc.arg(account_id)
+ORDER BY d.added_ms, d.device_id
 LIMIT sqlc.arg(max_rows);
 
 -- name: AdminAccountUsage :one
 SELECT
     (SELECT count(*) FROM ops o WHERE o.account_id = sqlc.arg(account_id)) AS ops,
-    (SELECT count(*) FROM snapshots n WHERE n.account_id = sqlc.arg(account_id)) AS snapshots;
+    (SELECT count(*) FROM snapshots n WHERE n.account_id = sqlc.arg(account_id)) AS snapshots,
+    CAST(coalesce((SELECT u.username FROM usernames u WHERE u.account_id = sqlc.arg(account_id) AND u.held_until_ms IS NULL), '') AS TEXT) AS username,
+    (SELECT count(*) FROM friendships f WHERE f.account_id = sqlc.arg(account_id)) AS friends,
+    (SELECT count(*) FROM friend_requests r WHERE r.to_account_id = sqlc.arg(account_id) AND r.declined_ms IS NULL) AS requests,
+    (SELECT count(*) FROM mls_groups g1 WHERE g1.owner_account_id = sqlc.arg(account_id) AND g1.kind = 2) AS rooms,
+    (SELECT count(*) FROM mls_groups g2 WHERE g2.owner_account_id = sqlc.arg(account_id) AND g2.kind = 3) AS shared_playlists;
 
 -- name: AdminSetPlan :execrows
 UPDATE accounts SET plan = sqlc.narg(plan) WHERE id = sqlc.arg(id);
@@ -397,9 +422,45 @@ GROUP BY day ORDER BY day;
 
 -- Every active device's last sighting, grouped by account, for the overview's field.
 -- name: AdminDeviceSightings :many
-SELECT account_id, last_seen_ms FROM devices
-WHERE removed_seq IS NULL
-ORDER BY account_id, added_ms, device_id
+SELECT d.account_id, d.last_seen_ms, CAST(coalesce(u.username, '') AS TEXT) AS username
+FROM devices d LEFT JOIN usernames u ON u.account_id = d.account_id AND u.held_until_ms IS NULL
+WHERE d.removed_seq IS NULL
+ORDER BY d.account_id, d.added_ms, d.device_id
+LIMIT sqlc.arg(max_rows);
+
+-- A friendship is two rows, one for each side: the caller halves the count.
+-- name: AdminFriendshipsByDay :many
+SELECT CAST(created_ms / 86400000 AS INTEGER) AS day, count(*) AS n FROM friendships
+WHERE created_ms > sqlc.arg(since_ms)
+GROUP BY day ORDER BY day;
+
+-- What friends keep on the server, counted. friendship_rows holds two rows for
+-- each friendship; friend_devices are the active devices that offered a key
+-- package, which only a version of an app with friends does.
+-- name: AdminFriends :one
+SELECT
+    (SELECT count(*) FROM usernames u1 WHERE u1.held_until_ms IS NULL) AS usernames,
+    (SELECT count(*) FROM friendships f1) AS friendship_rows,
+    (SELECT count(DISTINCT f2.account_id) FROM friendships f2) AS with_friends,
+    (SELECT count(*) FROM friend_requests r WHERE r.declined_ms IS NULL) AS requests,
+    (SELECT count(*) FROM invites i WHERE i.expires_ms > sqlc.arg(now_ms) AND i.uses_left > 0) AS invites,
+    (SELECT count(*) FROM blocks b) AS blocks,
+    (SELECT count(*) FROM mls_groups g1 WHERE g1.kind = 3) AS shared_playlists,
+    (SELECT count(DISTINCT m.account_id) FROM mls_group_members m JOIN mls_groups g2 ON g2.group_id = m.group_id WHERE g2.kind = 3) AS playlist_accounts,
+    (SELECT count(DISTINCT k.device_id) FROM mls_key_packages k JOIN devices d ON d.device_id = k.device_id WHERE d.removed_seq IS NULL) AS friend_devices,
+    (SELECT count(*) FROM mail m1) AS mail,
+    (SELECT CAST(coalesce(sum(m2.size), 0) AS INTEGER) FROM mail m2) AS mail_bytes,
+    (SELECT count(DISTINCT m3.device_id) FROM mail m3) AS mail_devices,
+    (SELECT CAST(coalesce(min(m4.received_ms), 0) AS INTEGER) FROM mail m4) AS oldest_mail_ms;
+
+-- Rooms open now, oldest first: how many are in each, never who. plan is the
+-- host's, which says how many fit.
+-- name: AdminRooms :many
+SELECT g.created_ms, a.plan,
+    (SELECT count(*) FROM mls_group_members m WHERE m.group_id = g.group_id) AS members
+FROM mls_groups g JOIN accounts a ON a.id = g.owner_account_id
+WHERE g.kind = 2
+ORDER BY g.created_ms, g.group_id
 LIMIT sqlc.arg(max_rows);
 
 -- Friends (spec/v1/friends.md). Whatever joins or parts two accounts runs

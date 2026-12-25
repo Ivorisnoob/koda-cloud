@@ -4,8 +4,9 @@
 // never part of the public server.
 //
 // It sees what the operator could read from the database anyway: counts,
-// sizes, times and plans. Nothing it serves is a ciphertext, a key or a
-// device's name.
+// sizes, times, plans and usernames. Nothing it serves is a ciphertext, a key
+// or a device's name, and it does not say who is friends or in a room with
+// whom, which the operator's work never needs.
 package admin
 
 import (
@@ -51,6 +52,7 @@ type Store interface {
 	AdminCounts(ctx context.Context, nowMs int64) (store.AdminCounts, error)
 	AdminDatabaseBytes(ctx context.Context) (int64, error)
 	AdminAccounts(ctx context.Context, limit, skip int) ([]store.AdminAccount, error)
+	AdminFindAccounts(ctx context.Context, start string, limit, skip int) ([]store.AdminAccount, error)
 	AdminAccount(ctx context.Context, id ids.ID) (store.Account, []store.AdminDevice, store.AdminUsage, error)
 	AdminSetPlan(ctx context.Context, id ids.ID, plan string) error
 	AdminDeleteAccount(ctx context.Context, id ids.ID) error
@@ -58,6 +60,8 @@ type Store interface {
 	AdminDeleteRegistrationCode(ctx context.Context, hash []byte) error
 	AdminActivity(ctx context.Context, sinceMs int64) (store.AdminActivity, error)
 	AdminDeviceSightings(ctx context.Context) ([]store.AdminSighting, error)
+	AdminFriends(ctx context.Context, nowMs int64) (store.AdminFriends, error)
+	AdminRooms(ctx context.Context) ([]store.AdminRoom, error)
 	CreateRegistrationCode(ctx context.Context, hash []byte, createdMs, expiresMs int64) error
 	Dialect() string
 }
@@ -240,6 +244,14 @@ type dayView struct {
 	Ops      int64 `json:"ops"`
 	Accounts int64 `json:"accounts"`
 	Devices  int64 `json:"devices"`
+	Friends  int64 `json:"friends"`
+}
+
+// roomView is one open room: how many are in it and how many fit, never who.
+type roomView struct {
+	CreatedMs int64 `json:"created_ms"`
+	Members   int64 `json:"members"`
+	Size      int   `json:"size"`
 }
 
 func (c *console) overview(r *http.Request) (any, error) {
@@ -275,20 +287,35 @@ func (c *console) overview(r *http.Request) (any, error) {
 	put(act.Ops, func(v *dayView, n int64) { v.Ops = n })
 	put(act.Accounts, func(v *dayView, n int64) { v.Accounts = n })
 	put(act.Devices, func(v *dayView, n int64) { v.Devices = n })
+	put(act.Friends, func(v *dayView, n int64) { v.Friends = n })
+	friends, err := c.DB.AdminFriends(ctx, now.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	open, err := c.DB.AdminRooms(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rooms := make([]roomView, len(open))
+	for i, r := range open {
+		_, plan := c.Plans.For(r.Plan)
+		rooms[i] = roomView{r.CreatedMs, r.Members, plan.RoomSize}
+	}
 	sightings, err := c.DB.AdminDeviceSightings(ctx)
 	if err != nil {
 		return nil, err
 	}
 	// The field: each account's active devices, by when each was last seen.
 	type group struct {
-		ID   string  `json:"id"`
-		Seen []int64 `json:"seen"`
+		ID       string  `json:"id"`
+		Username string  `json:"username"`
+		Seen     []int64 `json:"seen"`
 	}
 	field := []group{}
 	for _, s := range sightings {
 		id := s.AccountID.String()
 		if len(field) == 0 || field[len(field)-1].ID != id {
-			field = append(field, group{ID: id})
+			field = append(field, group{ID: id, Username: s.Username})
 		}
 		g := &field[len(field)-1]
 		g.Seen = append(g.Seen, s.LastSeenMs)
@@ -308,6 +335,14 @@ func (c *console) overview(r *http.Request) (any, error) {
 			"sessions": counts.Sessions, "pairings": counts.Mailboxes, "open_codes": counts.OpenCodes,
 			"seen_day": counts.SeenDay, "seen_week": counts.SeenWeek, "seen_month": counts.SeenMonth,
 		},
+		"friends": map[string]int64{
+			"usernames": friends.Usernames, "friendships": friends.Friendships, "with_friends": friends.WithFriends,
+			"requests": friends.Requests, "invites": friends.Invites, "blocks": friends.Blocks,
+			"shared_playlists": friends.SharedPlaylists, "playlist_accounts": friends.PlaylistAccounts,
+			"devices": friends.FriendDevices, "mail": friends.Mail, "mail_bytes": friends.MailBytes,
+			"mail_devices": friends.MailDevices, "oldest_mail_ms": friends.OldestMailMs,
+		},
+		"rooms":    rooms,
 		"activity": days,
 	}, nil
 }
@@ -338,6 +373,9 @@ func (c *console) live(r *http.Request) (any, error) {
 
 type accountView struct {
 	ID            string `json:"id"`
+	Username      string `json:"username"`
+	Friends       int64  `json:"friends"`
+	FriendLimit   int    `json:"friend_limit"`
 	CreatedMs     int64  `json:"created_ms"`
 	Plan          string `json:"plan"`
 	PlanSet       bool   `json:"plan_set"`
@@ -359,7 +397,7 @@ func (c *console) view(a store.AdminAccount) accountView {
 	name, plan := c.Plans.For(a.Plan)
 	_, known := c.Plans.ByName[a.Plan]
 	return accountView{
-		ID: a.ID.String(), CreatedMs: a.CreatedMs, Plan: name, PlanSet: a.Plan != "",
+		ID: a.ID.String(), Username: a.Username, Friends: a.Friends, FriendLimit: plan.Friends, CreatedMs: a.CreatedMs, Plan: name, PlanSet: a.Plan != "",
 		SyncBytes: a.SyncBytes, SyncLimit: plan.SyncBytes(), BlobBytes: a.BlobBytes, BlobLimit: int64(plan.BlobMB) << 20,
 		Devices: a.ActiveDevices, DeviceLimit: plan.Devices, AllDevices: a.AllDevices, LastSeenMs: a.LastSeenMs,
 		ChainSeq: a.ChainSeq, Epoch: a.Epoch, PlanInConfig: a.Plan == "" || known, StoredPlanRaw: a.Plan,
@@ -377,7 +415,17 @@ func (c *console) accounts(r *http.Request) (any, error) {
 		}
 		skip = n
 	}
-	list, err := c.DB.AdminAccounts(r.Context(), pageSize+1, skip)
+	// q finds accounts by the start of a username or of an id. Something
+	// longer than either starts none.
+	q := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))), "@")
+	var list []store.AdminAccount
+	var err error
+	switch {
+	case q == "":
+		list, err = c.DB.AdminAccounts(r.Context(), pageSize+1, skip)
+	case len(q) <= ids.TextSize:
+		list, err = c.DB.AdminFindAccounts(r.Context(), q, pageSize+1, skip)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -406,6 +454,7 @@ type deviceView struct {
 	RemovedMs  int64  `json:"removed_ms"`
 	LastSeenMs int64  `json:"last_seen_ms"`
 	ReadOnly   bool   `json:"read_only"`
+	Mail       int64  `json:"mail"`
 }
 
 func (c *console) account(r *http.Request) (any, error) {
@@ -428,17 +477,23 @@ func (c *console) account(r *http.Request) (any, error) {
 	v := c.view(store.AdminAccount{
 		ID: a.ID, CreatedMs: a.CreatedMs, Plan: a.Plan, SyncBytes: a.SyncBytes, BlobBytes: a.BlobBytes,
 		Epoch: int64(a.Epoch), ChainSeq: int64(a.ChainSeq), ActiveDevices: active, AllDevices: int64(len(devs)), LastSeenMs: last,
+		Username: usage.Username, Friends: usage.Friends,
 	})
 	dv := make([]deviceView, len(devs))
 	pos := 0
 	for i, d := range devs {
-		dv[i] = deviceView{ID: d.ID.String(), AddedMs: d.AddedMs, RemovedMs: d.RemovedMs, LastSeenMs: d.LastSeenMs}
+		dv[i] = deviceView{ID: d.ID.String(), AddedMs: d.AddedMs, RemovedMs: d.RemovedMs, LastSeenMs: d.LastSeenMs, Mail: d.Mail}
 		if d.RemovedMs == 0 {
 			dv[i].ReadOnly = pos >= v.DeviceLimit
 			pos++
 		}
 	}
-	return map[string]any{"account": v, "devices": dv, "ops": usage.Ops, "snapshots": usage.Snapshots, "plans": c.plans(), "default_plan": c.Plans.Default}, nil
+	_, plan := c.Plans.For(a.Plan)
+	return map[string]any{
+		"account": v, "devices": dv, "ops": usage.Ops, "snapshots": usage.Snapshots, "plans": c.plans(), "default_plan": c.Plans.Default,
+		"requests": usage.Requests, "rooms": usage.Rooms, "room_limit": plan.OpenRooms,
+		"shared_playlists": usage.SharedPlaylists, "shared_playlist_limit": plan.SharedPlaylists,
+	}, nil
 }
 
 func (c *console) setPlan(r *http.Request) (any, error) {

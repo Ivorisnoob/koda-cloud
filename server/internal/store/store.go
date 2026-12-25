@@ -34,6 +34,7 @@ var (
 	ErrReplay        = errors.New("store: challenge already used")
 	ErrBadCode       = errors.New("store: registration code not valid")
 	ErrTooNew        = errors.New("store: database is newer than this server")
+	ErrTooOld        = errors.New("store: database is older than this program, and only the server upgrades it")
 	ErrSessionGone   = errors.New("store: session ended")
 	ErrExpired       = errors.New("store: challenge expired")
 )

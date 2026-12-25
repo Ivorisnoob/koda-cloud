@@ -1,6 +1,7 @@
 // The operator's console (`koda-cloud admin`, docs/server.md section 7): what
-// an operator may see and change. Only counts, sizes, times and plans; no
-// method here returns a ciphertext, a key or a label.
+// an operator may see and change. Only counts, sizes, times, plans and
+// usernames; no method here returns a ciphertext, a key or a label, or says who
+// is friends or in a room with whom.
 
 package store
 
@@ -21,6 +22,8 @@ const (
 	maxAdminDevices = 2000
 	// MaxAdminCodes is the most registration codes listed.
 	MaxAdminCodes = 500
+	// MaxAdminRooms is the most open rooms listed.
+	MaxAdminRooms = 200
 )
 
 // ErrNoDatabaseSize reports a dialect that cannot measure its database.
@@ -54,7 +57,9 @@ type AdminAccount struct {
 	ChainSeq      int64
 	ActiveDevices int64
 	AllDevices    int64
-	LastSeenMs    int64 // 0 when no device has been seen
+	LastSeenMs    int64  // 0 when no device has been seen
+	Username      string // "" when it has none
+	Friends       int64
 }
 
 // AdminDevice is one device of an account: when it joined, left and was last
@@ -64,12 +69,43 @@ type AdminDevice struct {
 	AddedMs    int64
 	RemovedMs  int64 // 0 while active
 	LastSeenMs int64 // 0 when never seen
+	Mail       int64 // letters and group messages it has not fetched
 }
 
-// AdminUsage is what one account keeps on the server.
+// AdminUsage is what one account keeps on the server. Rooms and
+// SharedPlaylists are the ones it owns.
 type AdminUsage struct {
-	Ops       int64
-	Snapshots int64
+	Ops             int64
+	Snapshots       int64
+	Username        string
+	Friends         int64
+	Requests        int64 // waiting for this account's answer
+	Rooms           int64
+	SharedPlaylists int64
+}
+
+// AdminFriends is what friends keep on the server, counted.
+type AdminFriends struct {
+	Usernames        int64
+	Friendships      int64
+	WithFriends      int64 // accounts with at least one friend
+	Requests         int64 // waiting for an answer
+	Invites          int64 // invitation links that still work
+	Blocks           int64
+	SharedPlaylists  int64
+	PlaylistAccounts int64 // accounts in at least one shared playlist
+	FriendDevices    int64 // active devices whose app has friends
+	Mail             int64
+	MailBytes        int64
+	MailDevices      int64
+	OldestMailMs     int64 // 0 when nothing waits
+}
+
+// AdminRoom is one open room: how many are in it, never who.
+type AdminRoom struct {
+	CreatedMs int64
+	Plan      string // the host's; "" is the default plan
+	Members   int64
 }
 
 // AdminCode is one registration code. The code itself is never stored, only
@@ -92,12 +128,14 @@ type AdminActivity struct {
 	Ops      []AdminDay
 	Accounts []AdminDay
 	Devices  []AdminDay
+	Friends  []AdminDay // friendships made
 }
 
 type adminQueries interface {
 	adminCounts(ctx context.Context, nowMs, dayAgo, weekAgo, monthAgo int64) (AdminCounts, error)
 	adminDatabaseBytes(ctx context.Context) (int64, error)
 	adminListAccounts(ctx context.Context, maxRows, skip int32) ([]AdminAccount, error)
+	adminFindAccounts(ctx context.Context, name string, from, to []byte, maxRows, skip int32) ([]AdminAccount, error)
 	adminAccountDevices(ctx context.Context, accountID []byte, maxRows int32) ([]AdminDevice, error)
 	adminAccountUsage(ctx context.Context, accountID []byte) (AdminUsage, error)
 	adminSetPlan(ctx context.Context, accountID []byte, plan string) (int64, error)
@@ -106,13 +144,17 @@ type adminQueries interface {
 	adminOpsByDay(ctx context.Context, sinceMs int64) ([]AdminDay, error)
 	adminAccountsByDay(ctx context.Context, sinceMs int64) ([]AdminDay, error)
 	adminDevicesByDay(ctx context.Context, sinceMs int64) ([]AdminDay, error)
+	adminFriendshipsByDay(ctx context.Context, sinceMs int64) ([]AdminDay, error)
+	adminFriends(ctx context.Context, nowMs int64) (AdminFriends, error)
+	adminRooms(ctx context.Context, maxRows int32) ([]AdminRoom, error)
 	adminDeviceSightings(ctx context.Context, maxRows int32) ([]AdminSighting, error)
 }
 
 // AdminSighting is one active device's last sighting.
 type AdminSighting struct {
 	AccountID  ids.ID
-	LastSeenMs int64 // 0 when never seen
+	Username   string // the account's, "" when it has none
+	LastSeenMs int64  // 0 when never seen
 }
 
 // MaxAdminSightings bounds the overview's field of devices.
@@ -124,15 +166,15 @@ func (d *DB) AdminDeviceSightings(ctx context.Context) ([]AdminSighting, error) 
 	return d.b.q().adminDeviceSightings(ctx, MaxAdminSightings)
 }
 
-func toSightings(n int, get func(i int) ([]byte, int64)) ([]AdminSighting, error) {
+func toSightings(n int, get func(i int) ([]byte, int64, string)) ([]AdminSighting, error) {
 	out := make([]AdminSighting, n)
 	for i := range out {
-		raw, seen := get(i)
+		raw, seen, name := get(i)
 		id, err := ids.FromBytes(raw)
 		if err != nil {
 			return nil, err
 		}
-		out[i] = AdminSighting{AccountID: id, LastSeenMs: seen}
+		out[i] = AdminSighting{AccountID: id, Username: name, LastSeenMs: seen}
 	}
 	return out, nil
 }
@@ -156,6 +198,30 @@ func (d *DB) AdminAccounts(ctx context.Context, limit, skip int) ([]AdminAccount
 		return nil, ErrConflict
 	}
 	return d.b.q().adminListAccounts(ctx, int32(limit), int32(skip))
+}
+
+// AdminFindAccounts lists the accounts whose username or id starts with start,
+// newest first, from the skip-th.
+func (d *DB) AdminFindAccounts(ctx context.Context, start string, limit, skip int) ([]AdminAccount, error) {
+	if start == "" || len(start) > ids.TextSize || limit < 1 || limit > MaxAdminAccounts || skip < 0 || skip > 1<<30 {
+		return nil, ErrConflict
+	}
+	from, to, ok := ids.PrefixRange(start)
+	if !ok {
+		// No id starts so: a range that holds nothing.
+		from, to = ids.ID{1}, ids.ID{}
+	}
+	return d.b.q().adminFindAccounts(ctx, start, from[:], to[:], int32(limit), int32(skip))
+}
+
+// AdminFriends counts what friends keep on the server.
+func (d *DB) AdminFriends(ctx context.Context, nowMs int64) (AdminFriends, error) {
+	return d.b.q().adminFriends(ctx, nowMs)
+}
+
+// AdminRooms lists the rooms open now, oldest first, at most MaxAdminRooms.
+func (d *DB) AdminRooms(ctx context.Context) ([]AdminRoom, error) {
+	return d.b.q().adminRooms(ctx, MaxAdminRooms)
 }
 
 // AdminAccount reads one account with its devices and usage.
@@ -230,7 +296,7 @@ func (d *DB) AdminDeleteRegistrationCode(ctx context.Context, hash []byte) error
 }
 
 // AdminActivity counts, per UTC day since sinceMs, the ops stored, the
-// accounts created and the devices added.
+// accounts created, the devices added and the friendships made.
 func (d *DB) AdminActivity(ctx context.Context, sinceMs int64) (AdminActivity, error) {
 	q := d.b.q()
 	var a AdminActivity
@@ -241,6 +307,9 @@ func (d *DB) AdminActivity(ctx context.Context, sinceMs int64) (AdminActivity, e
 	if a.Accounts, err = q.adminAccountsByDay(ctx, sinceMs); err != nil {
 		return a, err
 	}
-	a.Devices, err = q.adminDevicesByDay(ctx, sinceMs)
+	if a.Devices, err = q.adminDevicesByDay(ctx, sinceMs); err != nil {
+		return a, err
+	}
+	a.Friends, err = q.adminFriendshipsByDay(ctx, sinceMs)
 	return a, err
 }

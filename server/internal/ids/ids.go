@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"errors"
+	"strings"
 )
 
 // Size is the length of an id in bytes.
@@ -63,6 +64,22 @@ func Parse(s string) (ID, error) {
 		return ID{}, ErrInvalid
 	}
 	return id, nil
+}
+
+// PrefixRange returns the lowest and the highest id whose text starts with
+// prefix, and false when no id's text does.
+func PrefixRange(prefix string) (from, to ID, ok bool) {
+	if len(prefix) == 0 || len(prefix) > TextSize {
+		return from, to, false
+	}
+	pad := func(id *ID, c string) bool {
+		var buf [Size + 1]byte
+		n, err := encoding.Decode(buf[:], []byte(prefix+strings.Repeat(c, TextSize-len(prefix))))
+		copy(id[:], buf[:Size])
+		return err == nil && n == Size
+	}
+	ok = pad(&from, "a") && pad(&to, "7")
+	return from, to, ok
 }
 
 // String returns the canonical text form.

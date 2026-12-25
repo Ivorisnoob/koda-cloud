@@ -21,6 +21,7 @@ import (
 
 	"github.com/Ivorisnoob/koda-cloud/server/internal/admin"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/config"
+	"github.com/Ivorisnoob/koda-cloud/server/internal/store"
 )
 
 // adminCommand serves the operator's console on a loopback address of this
@@ -57,7 +58,7 @@ func adminCommand(cfg *config.Config, args []string, stdout, stderr io.Writer) i
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	openCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	db, err := openStore(openCtx, cfg)
+	db, err := openStore(openCtx, cfg, store.KeepSchema)
 	cancel()
 	if err != nil {
 		fmt.Fprintln(stderr, "database:", err)

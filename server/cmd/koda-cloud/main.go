@@ -131,11 +131,11 @@ func run(args, environ []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func openStore(ctx context.Context, cfg *config.Config) (*store.DB, error) {
+func openStore(ctx context.Context, cfg *config.Config, opts ...store.Option) (*store.DB, error) {
 	if cfg.DatabaseURL != "" {
-		return store.OpenPostgres(ctx, cfg.DatabaseURL)
+		return store.OpenPostgres(ctx, cfg.DatabaseURL, opts...)
 	}
-	return store.OpenSQLite(ctx, cfg.DataDir)
+	return store.OpenSQLite(ctx, cfg.DataDir, opts...)
 }
 
 // quietWriter receives the http.Server's own error log. Those lines can
@@ -360,7 +360,7 @@ func registrationCode(cfg *config.Config, args []string, stdout, stderr io.Write
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	db, err := openStore(ctx, cfg)
+	db, err := openStore(ctx, cfg, store.KeepSchema)
 	if err != nil {
 		fmt.Fprintln(stderr, "database:", err)
 		return 1
