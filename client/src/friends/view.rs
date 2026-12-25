@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::data::Job;
 use super::groups::uuid;
-use super::{Friends, HOUR, letters};
+use super::{Friends, HOUR, id, letters};
 use crate::account::Account;
 use crate::codec::hex;
 use crate::live::{get_bool, get_str};
@@ -186,11 +186,16 @@ impl Friends {
         if r.joined {
             members.push(person(me, true));
         }
+        // The host knows who asked before they are in: not here until then.
+        let there = id(&r.id)
+            .and_then(|g| self.groups.members(&g))
+            .unwrap_or_default();
+        let is_in = |d: &str| there.iter().any(|m| hex(&m.device_id) == d);
         members.extend(
             r.members
-                .keys()
-                .filter(|k| **k != r.host)
-                .map(|k| person(k, false)),
+                .iter()
+                .filter(|(k, d)| **k != r.host && (!r.hosting || is_in(d)))
+                .map(|(k, _)| person(k, false)),
         );
         json!({
             "room": r.id,

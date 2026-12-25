@@ -14,7 +14,7 @@ use koda_core::live::Presence;
 use koda_core::playlists::{self, Clock};
 use serde_json::{Value, json};
 
-use super::data::{ACTIVITY, Asked, Group, Item, PLAYLIST, ROOM, Shown};
+use super::data::{ACTIVITY, Asked, Group, Item, PLAYLIST, ROOM, Room, Shown};
 use super::{DAY, Friends, LETTERS, MINUTE, Mail, clean, groups, id, letters};
 use crate::account::Account;
 use crate::codec::{array, hex, read};
@@ -646,6 +646,29 @@ impl Friends {
         }
     }
 
+    /// The host's no: the room this device asked to join is full, and the
+    /// invitation is there again for later; or one not answered yet is over.
+    fn not_let_in(&mut self, a: &Account, g: &str, host: &str, sent_ms: i64) -> Result<()> {
+        let asked = |r: &&Room| r.id == g && r.host == host && !r.joined;
+        if let Some(r) = self.data.room.as_ref().filter(asked) {
+            let again = Asked {
+                id: r.id.clone(),
+                from: r.host.clone(),
+                title: r.title.clone(),
+                sent_ms,
+                ..Asked::default()
+            };
+            ask(&mut self.data.room_invites, again);
+            self.end_room(a, "full", false)?;
+        } else {
+            self.data
+                .room_invites
+                .retain(|i| i.id != g || i.from != host);
+        }
+        self.changed();
+        Ok(())
+    }
+
     fn friends_letter(&mut self, a: &mut Account, m: &Mail, l: Letter, now: i64) -> Result<()> {
         let from = m.from.clone();
         let name = self.name(&from);
@@ -704,6 +727,9 @@ impl Friends {
             LetterBody::RoomJoin { group_id, join } => {
                 let g = hex(&group_id);
                 let Some(r) = self.data.room.as_mut().filter(|r| r.id == g && r.hosting) else {
+                    if !join {
+                        self.not_let_in(a, &g, &from, l.sent_ms)?;
+                    }
                     return Ok(());
                 };
                 if join && (r.invited.contains(&from) || r.members.contains_key(&from)) {
