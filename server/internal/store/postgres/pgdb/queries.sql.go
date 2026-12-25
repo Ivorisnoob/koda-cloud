@@ -48,9 +48,11 @@ func (q *Queries) AddSyncBytes(ctx context.Context, arg AddSyncBytesParams) (int
 }
 
 const adminAccountDevices = `-- name: AdminAccountDevices :many
-SELECT device_id, added_ms, removed_ms, last_seen_ms FROM devices
-WHERE account_id = $1
-ORDER BY added_ms, device_id
+SELECT d.device_id, d.added_ms, d.removed_ms, d.last_seen_ms,
+    (SELECT count(*) FROM mail m WHERE m.device_id = d.device_id)::bigint AS mail
+FROM devices d
+WHERE d.account_id = $1
+ORDER BY d.added_ms, d.device_id
 LIMIT $2
 `
 
@@ -64,6 +66,7 @@ type AdminAccountDevicesRow struct {
 	AddedMs    int64
 	RemovedMs  pgtype.Int8
 	LastSeenMs pgtype.Int8
+	Mail       int64
 }
 
 func (q *Queries) AdminAccountDevices(ctx context.Context, arg AdminAccountDevicesParams) ([]AdminAccountDevicesRow, error) {
@@ -80,6 +83,7 @@ func (q *Queries) AdminAccountDevices(ctx context.Context, arg AdminAccountDevic
 			&i.AddedMs,
 			&i.RemovedMs,
 			&i.LastSeenMs,
+			&i.Mail,
 		); err != nil {
 			return nil, err
 		}
@@ -94,18 +98,36 @@ func (q *Queries) AdminAccountDevices(ctx context.Context, arg AdminAccountDevic
 const adminAccountUsage = `-- name: AdminAccountUsage :one
 SELECT
     (SELECT count(*) FROM ops o WHERE o.account_id = $1)::bigint AS ops,
-    (SELECT count(*) FROM snapshots n WHERE n.account_id = $1)::bigint AS snapshots
+    (SELECT count(*) FROM snapshots n WHERE n.account_id = $1)::bigint AS snapshots,
+    coalesce((SELECT u.username FROM usernames u WHERE u.account_id = $1 AND u.held_until_ms IS NULL), '')::text AS username,
+    (SELECT count(*) FROM friendships f WHERE f.account_id = $1)::bigint AS friends,
+    (SELECT count(*) FROM friend_requests r WHERE r.to_account_id = $1 AND r.declined_ms IS NULL)::bigint AS requests,
+    (SELECT count(*) FROM mls_groups g1 WHERE g1.owner_account_id = $1 AND g1.kind = 2)::bigint AS rooms,
+    (SELECT count(*) FROM mls_groups g2 WHERE g2.owner_account_id = $1 AND g2.kind = 3)::bigint AS shared_playlists
 `
 
 type AdminAccountUsageRow struct {
-	Ops       int64
-	Snapshots int64
+	Ops             int64
+	Snapshots       int64
+	Username        string
+	Friends         int64
+	Requests        int64
+	Rooms           int64
+	SharedPlaylists int64
 }
 
 func (q *Queries) AdminAccountUsage(ctx context.Context, accountID []byte) (AdminAccountUsageRow, error) {
 	row := q.db.QueryRow(ctx, adminAccountUsage, accountID)
 	var i AdminAccountUsageRow
-	err := row.Scan(&i.Ops, &i.Snapshots)
+	err := row.Scan(
+		&i.Ops,
+		&i.Snapshots,
+		&i.Username,
+		&i.Friends,
+		&i.Requests,
+		&i.Rooms,
+		&i.SharedPlaylists,
+	)
 	return i, err
 }
 
@@ -233,15 +255,17 @@ func (q *Queries) AdminDeleteRegistrationCode(ctx context.Context, codeHash []by
 }
 
 const adminDeviceSightings = `-- name: AdminDeviceSightings :many
-SELECT account_id, last_seen_ms FROM devices
-WHERE removed_seq IS NULL
-ORDER BY account_id, added_ms, device_id
+SELECT d.account_id, d.last_seen_ms, coalesce(u.username, '')::text AS username
+FROM devices d LEFT JOIN usernames u ON u.account_id = d.account_id AND u.held_until_ms IS NULL
+WHERE d.removed_seq IS NULL
+ORDER BY d.account_id, d.added_ms, d.device_id
 LIMIT $1
 `
 
 type AdminDeviceSightingsRow struct {
 	AccountID  []byte
 	LastSeenMs pgtype.Int8
+	Username   string
 }
 
 // Every active device's last sighting, grouped by account, for the overview's field.
@@ -254,7 +278,7 @@ func (q *Queries) AdminDeviceSightings(ctx context.Context, maxRows int32) ([]Ad
 	var items []AdminDeviceSightingsRow
 	for rows.Next() {
 		var i AdminDeviceSightingsRow
-		if err := rows.Scan(&i.AccountID, &i.LastSeenMs); err != nil {
+		if err := rows.Scan(&i.AccountID, &i.LastSeenMs, &i.Username); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -296,11 +320,181 @@ func (q *Queries) AdminDevicesByDay(ctx context.Context, sinceMs int64) ([]Admin
 	return items, nil
 }
 
+const adminFindAccounts = `-- name: AdminFindAccounts :many
+SELECT a.id, a.created_ms, a.plan, a.sync_bytes, a.blob_bytes, a.epoch, a.chain_seq,
+    (SELECT count(*) FROM devices d WHERE d.account_id = a.id AND d.removed_seq IS NULL)::bigint AS active_devices,
+    (SELECT count(*) FROM devices d WHERE d.account_id = a.id)::bigint AS all_devices,
+    (SELECT coalesce(max(d.last_seen_ms), 0) FROM devices d WHERE d.account_id = a.id)::bigint AS last_seen_ms,
+    coalesce((SELECT u.username FROM usernames u WHERE u.account_id = a.id AND u.held_until_ms IS NULL), '')::text AS username,
+    (SELECT count(*) FROM friendships f WHERE f.account_id = a.id)::bigint AS friends
+FROM accounts a
+WHERE a.id BETWEEN $1 AND $2
+    OR EXISTS (SELECT 1 FROM usernames n WHERE n.account_id = a.id AND n.held_until_ms IS NULL
+        AND substr(n.username, 1, length($3::text)) = $3::text)
+ORDER BY a.created_ms DESC, a.id DESC
+LIMIT $5 OFFSET $4
+`
+
+type AdminFindAccountsParams struct {
+	IDFrom    []byte
+	IDTo      []byte
+	NameStart string
+	Skip      int32
+	MaxRows   int32
+}
+
+type AdminFindAccountsRow struct {
+	ID            []byte
+	CreatedMs     int64
+	Plan          pgtype.Text
+	SyncBytes     int64
+	BlobBytes     int64
+	Epoch         int64
+	ChainSeq      int64
+	ActiveDevices int64
+	AllDevices    int64
+	LastSeenMs    int64
+	Username      string
+	Friends       int64
+}
+
+// Accounts whose username starts with name_start, or whose id is between two
+// ids: the bounds of the ids that start with the same characters.
+func (q *Queries) AdminFindAccounts(ctx context.Context, arg AdminFindAccountsParams) ([]AdminFindAccountsRow, error) {
+	rows, err := q.db.Query(ctx, adminFindAccounts,
+		arg.IDFrom,
+		arg.IDTo,
+		arg.NameStart,
+		arg.Skip,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminFindAccountsRow
+	for rows.Next() {
+		var i AdminFindAccountsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedMs,
+			&i.Plan,
+			&i.SyncBytes,
+			&i.BlobBytes,
+			&i.Epoch,
+			&i.ChainSeq,
+			&i.ActiveDevices,
+			&i.AllDevices,
+			&i.LastSeenMs,
+			&i.Username,
+			&i.Friends,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminFriends = `-- name: AdminFriends :one
+SELECT
+    (SELECT count(*) FROM usernames u1 WHERE u1.held_until_ms IS NULL)::bigint AS usernames,
+    (SELECT count(*) FROM friendships f1)::bigint AS friendship_rows,
+    (SELECT count(DISTINCT f2.account_id) FROM friendships f2)::bigint AS with_friends,
+    (SELECT count(*) FROM friend_requests r WHERE r.declined_ms IS NULL)::bigint AS requests,
+    (SELECT count(*) FROM invites i WHERE i.expires_ms > $1 AND i.uses_left > 0)::bigint AS invites,
+    (SELECT count(*) FROM blocks b)::bigint AS blocks,
+    (SELECT count(*) FROM mls_groups g1 WHERE g1.kind = 3)::bigint AS shared_playlists,
+    (SELECT count(DISTINCT m.account_id) FROM mls_group_members m JOIN mls_groups g2 ON g2.group_id = m.group_id WHERE g2.kind = 3)::bigint AS playlist_accounts,
+    (SELECT count(DISTINCT k.device_id) FROM mls_key_packages k JOIN devices d ON d.device_id = k.device_id WHERE d.removed_seq IS NULL)::bigint AS friend_devices,
+    (SELECT count(*) FROM mail m1)::bigint AS mail,
+    (SELECT coalesce(sum(m2.size), 0) FROM mail m2)::bigint AS mail_bytes,
+    (SELECT count(DISTINCT m3.device_id) FROM mail m3)::bigint AS mail_devices,
+    (SELECT coalesce(min(m4.received_ms), 0) FROM mail m4)::bigint AS oldest_mail_ms
+`
+
+type AdminFriendsRow struct {
+	Usernames        int64
+	FriendshipRows   int64
+	WithFriends      int64
+	Requests         int64
+	Invites          int64
+	Blocks           int64
+	SharedPlaylists  int64
+	PlaylistAccounts int64
+	FriendDevices    int64
+	Mail             int64
+	MailBytes        int64
+	MailDevices      int64
+	OldestMailMs     int64
+}
+
+// What friends keep on the server, counted. friendship_rows holds two rows for
+// each friendship; friend_devices are the active devices that offered a key
+// package, which only a version of an app with friends does.
+func (q *Queries) AdminFriends(ctx context.Context, nowMs int64) (AdminFriendsRow, error) {
+	row := q.db.QueryRow(ctx, adminFriends, nowMs)
+	var i AdminFriendsRow
+	err := row.Scan(
+		&i.Usernames,
+		&i.FriendshipRows,
+		&i.WithFriends,
+		&i.Requests,
+		&i.Invites,
+		&i.Blocks,
+		&i.SharedPlaylists,
+		&i.PlaylistAccounts,
+		&i.FriendDevices,
+		&i.Mail,
+		&i.MailBytes,
+		&i.MailDevices,
+		&i.OldestMailMs,
+	)
+	return i, err
+}
+
+const adminFriendshipsByDay = `-- name: AdminFriendshipsByDay :many
+SELECT (created_ms / 86400000)::bigint AS day, count(*)::bigint AS n FROM friendships
+WHERE created_ms > $1
+GROUP BY 1 ORDER BY 1
+`
+
+type AdminFriendshipsByDayRow struct {
+	Day int64
+	N   int64
+}
+
+// A friendship is two rows, one for each side: the caller halves the count.
+func (q *Queries) AdminFriendshipsByDay(ctx context.Context, sinceMs int64) ([]AdminFriendshipsByDayRow, error) {
+	rows, err := q.db.Query(ctx, adminFriendshipsByDay, sinceMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminFriendshipsByDayRow
+	for rows.Next() {
+		var i AdminFriendshipsByDayRow
+		if err := rows.Scan(&i.Day, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const adminListAccounts = `-- name: AdminListAccounts :many
 SELECT a.id, a.created_ms, a.plan, a.sync_bytes, a.blob_bytes, a.epoch, a.chain_seq,
     (SELECT count(*) FROM devices d WHERE d.account_id = a.id AND d.removed_seq IS NULL)::bigint AS active_devices,
     (SELECT count(*) FROM devices d WHERE d.account_id = a.id)::bigint AS all_devices,
-    (SELECT coalesce(max(d.last_seen_ms), 0) FROM devices d WHERE d.account_id = a.id)::bigint AS last_seen_ms
+    (SELECT coalesce(max(d.last_seen_ms), 0) FROM devices d WHERE d.account_id = a.id)::bigint AS last_seen_ms,
+    coalesce((SELECT u.username FROM usernames u WHERE u.account_id = a.id AND u.held_until_ms IS NULL), '')::text AS username,
+    (SELECT count(*) FROM friendships f WHERE f.account_id = a.id)::bigint AS friends
 FROM accounts a
 ORDER BY a.created_ms DESC, a.id DESC
 LIMIT $2 OFFSET $1
@@ -322,6 +516,8 @@ type AdminListAccountsRow struct {
 	ActiveDevices int64
 	AllDevices    int64
 	LastSeenMs    int64
+	Username      string
+	Friends       int64
 }
 
 func (q *Queries) AdminListAccounts(ctx context.Context, arg AdminListAccountsParams) ([]AdminListAccountsRow, error) {
@@ -344,6 +540,8 @@ func (q *Queries) AdminListAccounts(ctx context.Context, arg AdminListAccountsPa
 			&i.ActiveDevices,
 			&i.AllDevices,
 			&i.LastSeenMs,
+			&i.Username,
+			&i.Friends,
 		); err != nil {
 			return nil, err
 		}
@@ -407,6 +605,43 @@ func (q *Queries) AdminOpsByDay(ctx context.Context, sinceMs int64) ([]AdminOpsB
 	for rows.Next() {
 		var i AdminOpsByDayRow
 		if err := rows.Scan(&i.Day, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminRooms = `-- name: AdminRooms :many
+SELECT g.created_ms, a.plan,
+    (SELECT count(*) FROM mls_group_members m WHERE m.group_id = g.group_id)::bigint AS members
+FROM mls_groups g JOIN accounts a ON a.id = g.owner_account_id
+WHERE g.kind = 2
+ORDER BY g.created_ms, g.group_id
+LIMIT $1
+`
+
+type AdminRoomsRow struct {
+	CreatedMs int64
+	Plan      pgtype.Text
+	Members   int64
+}
+
+// Rooms open now, oldest first: how many are in each, never who. plan is the
+// host's, which says how many fit.
+func (q *Queries) AdminRooms(ctx context.Context, maxRows int32) ([]AdminRoomsRow, error) {
+	rows, err := q.db.Query(ctx, adminRooms, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminRoomsRow
+	for rows.Next() {
+		var i AdminRoomsRow
+		if err := rows.Scan(&i.CreatedMs, &i.Plan, &i.Members); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

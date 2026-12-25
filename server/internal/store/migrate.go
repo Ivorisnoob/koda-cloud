@@ -59,9 +59,25 @@ func loadMigrations(fsys fs.FS, dir string) (bootstrap string, list []migration,
 	return bootstrap, list, nil
 }
 
+// Option changes how a database is opened.
+type Option func(*options)
+
+type options struct{ keepSchema bool }
+
+// KeepSchema opens a database without upgrading it, and refuses one older
+// than this program with ErrTooOld. It is for commands run beside a server:
+// upgrading the database under a server that does not know the new schema
+// would stop that server from starting again. An empty database is still set
+// up, since no server uses it yet.
+func KeepSchema(o *options) { o.keepSchema = true }
+
 // migrate brings the database to the newest schema, in one transaction, and
 // refuses a database newer than this server knows.
-func migrate(ctx context.Context, b backend, fsys fs.FS, dir string) (int64, error) {
+func migrate(ctx context.Context, b backend, fsys fs.FS, dir string, opts []Option) (int64, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	bootstrap, list, err := loadMigrations(fsys, dir)
 	if err != nil {
 		return 0, err
@@ -81,6 +97,9 @@ func migrate(ctx context.Context, b backend, fsys fs.FS, dir string) (int64, err
 		}
 		if current > latest {
 			return fmt.Errorf("%w: schema %d, this server knows up to %d", ErrTooNew, current, latest)
+		}
+		if o.keepSchema && current > 0 && current < latest {
+			return fmt.Errorf("%w: schema %d, this program needs %d", ErrTooOld, current, latest)
 		}
 		for _, m := range list[current:] {
 			if err := q.execMigration(ctx, m.sql); err != nil {

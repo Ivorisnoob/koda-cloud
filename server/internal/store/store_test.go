@@ -452,6 +452,27 @@ func TestMigrationsReopenAndTooNew(t *testing.T) {
 	}
 }
 
+// A command run beside the server leaves an older database as it is: the
+// server would not start again on one upgraded under it.
+func TestKeepSchema(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	db, err := OpenSQLite(ctx, dir, KeepSchema)
+	if err != nil {
+		t.Fatalf("an empty database: %v", err)
+	}
+	latest, err := db.b.q().schemaVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.b.(*sqliteBackend).db.Exec("DELETE FROM schema_migrations WHERE version = ?", latest); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, err := OpenSQLite(ctx, dir, KeepSchema); !errors.Is(err, ErrTooOld) {
+		t.Fatalf("opened an older database: %v", err)
+	}
+}
+
 // Migration 2 back-fills the AIK history of accounts created before it, so
 // they keep working: their genesis AIK is in force from seq 0.
 func TestAccountKeysBackfill(t *testing.T) {

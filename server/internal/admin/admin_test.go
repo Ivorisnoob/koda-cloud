@@ -39,6 +39,21 @@ func (f *fakeStore) AdminAccounts(_ context.Context, limit, skip int) ([]store.A
 	}
 	return out, nil
 }
+func (f *fakeStore) AdminFindAccounts(_ context.Context, start string, limit, skip int) ([]store.AdminAccount, error) {
+	var out []store.AdminAccount
+	for id, a := range f.accounts {
+		if strings.HasPrefix(id.String(), start) || strings.HasPrefix(a.Username, start) {
+			out = append(out, *a)
+		}
+	}
+	return out, nil
+}
+func (f *fakeStore) AdminFriends(context.Context, int64) (store.AdminFriends, error) {
+	return store.AdminFriends{Friendships: 3, Requests: 1}, nil
+}
+func (f *fakeStore) AdminRooms(context.Context) ([]store.AdminRoom, error) {
+	return []store.AdminRoom{{CreatedMs: 5, Members: 2}, {CreatedMs: 6, Plan: "pro", Members: 9}}, nil
+}
 func (f *fakeStore) AdminAccount(_ context.Context, id ids.ID) (store.Account, []store.AdminDevice, store.AdminUsage, error) {
 	a, ok := f.accounts[id]
 	if !ok {
@@ -301,7 +316,9 @@ func TestOverview(t *testing.T) {
 			ID   string  `json:"id"`
 			Seen []int64 `json:"seen"`
 		} `json:"field"`
-		DatabaseBytes *int64 `json:"database_bytes"`
+		DatabaseBytes *int64           `json:"database_bytes"`
+		Friends       map[string]int64 `json:"friends"`
+		Rooms         []roomView       `json:"rooms"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -312,8 +329,28 @@ func TestOverview(t *testing.T) {
 	if len(out.Field) != 1 || out.Field[0].ID != id.String() || len(out.Field[0].Seen) != 2 || out.DatabaseBytes != nil {
 		t.Fatalf("%+v", out)
 	}
+	// How many fit in a room comes from its host's plan.
+	if out.Friends["friendships"] != 3 || len(out.Rooms) != 2 || out.Rooms[0].Size != 2 || out.Rooms[1].Size != 20 {
+		t.Fatalf("friends %+v rooms %+v", out.Friends, out.Rooms)
+	}
 	if got := w.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'none'") {
 		t.Fatalf("csp %q", got)
+	}
+}
+
+func TestFindAccounts(t *testing.T) {
+	h := newHarness(t)
+	a, b := ids.New(), ids.New()
+	h.db.accounts[a] = &store.AdminAccount{ID: a, Username: "ada_l"}
+	h.db.accounts[b] = &store.AdminAccount{ID: b}
+	for q, want := range map[string]int{"": 2, "%40Ada": 1, "+ada_l+": 1, b.String(): 1, "zz_none": 0, strings.Repeat("a", 5000): 0} {
+		w := h.do("GET", "/api/accounts?q="+q, "", nil)
+		var out struct {
+			Accounts []accountView `json:"accounts"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 || len(out.Accounts) != want {
+			t.Fatalf("q %.30q: %d %s", q, w.Code, w.Body)
+		}
 	}
 }
 

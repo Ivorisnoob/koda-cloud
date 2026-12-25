@@ -6,74 +6,89 @@
 <meta name="color-scheme" content="light dark">
 <title>Koda Cloud admin</title>
 <link rel="stylesheet" href="app.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect x='1' y='1' width='3' height='3' fill='%232b59ff'/%3E%3Crect x='6' y='1' width='3' height='3' fill='%232b59ff' opacity='.5'/%3E%3Crect x='1' y='6' width='3' height='3' fill='%232b59ff' opacity='.5'/%3E%3Crect x='6' y='6' width='3' height='3' fill='%232b59ff'/%3E%3C/svg%3E">
+<link rel="icon" href="mark.svg" type="image/svg+xml">
 <script src="app.js" defer></script>
 </head>
 <body>
-<header class="bar">
-  <div class="brand">
-    <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-    <span>Koda Cloud</span>
-  </div>
+<header class="side">
+  <div class="brand"><img src="mark.svg" alt="" width="34" height="34"><span>Koda Cloud</span></div>
+  <nav aria-label="Sections">
+    <a href="#overview" data-tab="overview">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 11h5v6H3zM12 3h5v14h-5zM3 3h5v4H3z"/></svg><span>Overview</span></a>
+    <a href="#accounts" data-tab="accounts">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="6.5" r="3.5"/><path d="M3.5 17c.6-3.4 3.2-5 6.5-5s5.900 1.600 6.500 5"/></svg><span>Accounts</span><b id="n-accounts"></b></a>
+    <a href="#friends" data-tab="friends">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="7" r="3"/><path d="M1.500 16.500c.4-3 2.500-4.500 5.500-4.500s5.100 1.500 5.500 4.500M13 4.300a3 3 0 0 1 0 5.400M15 12.500c2 .6 3.200 2 3.500 4"/></svg><span>Friends</span><b id="n-rooms" title="Rooms open now"></b></a>
+    <a href="#codes" data-tab="codes">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.500 6.500h15v2.300a1.700 1.700 0 0 0 0 3.400v2.300h-15v-2.300a1.700 1.700 0 0 0 0-3.400zM12 7v1.500M12 10v1.500M12 13v1"/></svg><span>Signup codes</span></a>
+    <a href="#server" data-tab="server">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="5.500" rx="1.500"/><rect x="3" y="11.500" width="14" height="5.500" rx="1.500"/><path d="M6 5.750h.01M6 14.250h.01"/></svg><span>Server</span></a>
+  </nav>
   <div class="health" id="health" aria-live="polite">
-    <span class="dot" data-state="unknown"></span>
-    <span id="health-text">Checking the server</span>
+    <p><i class="dot" data-state="unknown"></i><span id="health-text">Checking the server</span></p>
+    <p class="fine" id="health-more"></p>
+    <button id="refresh" type="button">Refresh</button>
   </div>
 </header>
 
-<nav class="tabs" aria-label="Sections">
-  <a href="#overview" data-tab="overview">Overview</a>
-  <a href="#accounts" data-tab="accounts">Accounts</a>
-  <a href="#codes" data-tab="codes">Signup codes</a>
-  <a href="#server" data-tab="server">Server</a>
-</nav>
-
 <main id="main">
-  <section id="tab-overview" class="tab" hidden>
-    <h1 class="sentence" id="sentence">Reading the database</h1>
-    <div class="field" id="field" aria-label="Devices, one square each, brighter when seen more recently"></div>
-    <p class="legend" id="legend" hidden>
-      <span><b class="sq" data-age="day"></b>Seen today</span>
-      <span><b class="sq" data-age="week"></b>This week</span>
-      <span><b class="sq" data-age="month"></b>This month</span>
-      <span><b class="sq" data-age="old"></b>Longer ago</span>
-    </p>
+  <div id="notices"></div>
 
-    <div class="split">
-      <div class="block">
-        <h2>Last 30 days</h2>
-        <div class="chart" id="chart" role="img"></div>
-        <p class="chart-key"><span class="k ops"></span>Changes synced <span class="k acc"></span>New accounts</p>
+  <section id="tab-overview" class="tab" hidden>
+    <h1 id="sentence">Reading the database</h1>
+
+    <div class="pair">
+      <div class="panel">
+        <h2>Devices</h2>
+        <p class="sub">One square per device, grouped by account. Choose an account to open it.</p>
+        <div class="field" id="field"></div>
+        <a class="more" id="field-more" href="#accounts" hidden></a>
+        <p class="legend" id="legend" hidden>
+          <span><b class="sq" data-age="day"></b>Seen today</span>
+          <span><b class="sq" data-age="week"></b>This week</span>
+          <span><b class="sq" data-age="month"></b>This month</span>
+          <span><b class="sq" data-age="old"></b>Longer ago</span>
+        </p>
       </div>
-      <div class="block">
-        <h2>Storage</h2>
-        <div id="storage"></div>
-      </div>
+      <div class="slab" id="rooms-now"></div>
     </div>
 
-    <dl class="facts" id="facts"></dl>
+    <h2 class="gap">Last 30 days</h2>
+    <div class="charts" id="charts"></div>
+
+    <div class="lists" id="facts"></div>
   </section>
 
   <section id="tab-accounts" class="tab" hidden>
     <div class="head">
       <h1>Accounts</h1>
-      <p class="sub">Each account is a random id. The server can't see names, music or devices' names, only how much is stored and when devices were last seen.</p>
+      <div class="search">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.500"/><path d="M13.200 13.200 17 17"/></svg>
+        <input id="find" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Username or account id" aria-label="Find an account by the start of its username or id">
+      </div>
     </div>
-    <div class="table-wrap">
+    <div class="table-wrap" id="account-table">
       <table class="accounts">
-        <thead><tr><th scope="col"><span class="vh">Sigil</span></th><th scope="col">Account</th><th scope="col">Plan</th><th scope="col">Devices</th><th scope="col">Sync storage</th><th scope="col">Last seen</th><th scope="col">Created</th></tr></thead>
+        <thead><tr><th scope="col">Account</th><th scope="col">Plan</th><th scope="col">Devices</th><th scope="col">Friends</th><th scope="col">Sync storage</th><th scope="col">Last seen</th><th scope="col">Created</th></tr></thead>
         <tbody id="account-rows"></tbody>
       </table>
     </div>
-    <p class="empty" id="accounts-empty" hidden>No accounts yet. The first device to sign up creates one.</p>
+    <p class="empty" id="accounts-empty" hidden></p>
     <button class="ghost" id="more-accounts" hidden>Show more accounts</button>
+    <p class="fine">The server can't see names, music or what devices are called, so neither can this page.</p>
+  </section>
+
+  <section id="tab-friends" class="tab" hidden>
+    <h1 id="friends-sentence">Friends</h1>
+    <div class="slab wide" id="rooms-all"></div>
+    <div class="lists" id="friend-facts"></div>
+    <div class="charts one" id="friend-chart"></div>
+    <p class="fine">Counts only. This page doesn't show who is friends with whom or who is in a room, and nobody on the server can read what they say or play.</p>
   </section>
 
   <section id="tab-codes" class="tab" hidden>
-    <div class="head">
-      <h1>Signup codes</h1>
-      <p class="sub" id="codes-mode"></p>
-    </div>
+    <h1>Signup codes</h1>
+    <p class="sub" id="codes-mode"></p>
     <form class="make-code" id="make-code">
       <label for="code-days">Valid for</label>
       <select id="code-days">
@@ -84,11 +99,11 @@
       </select>
       <button type="submit" class="primary">Create a code</button>
     </form>
-    <div class="reveal" id="reveal" hidden>
-      <p class="reveal-note">Send this code to the person joining. It's shown only once: the server keeps a hash, not the code.</p>
+    <div class="slab reveal" id="reveal" hidden>
+      <p>Send this code to the person joining. It's shown only once: the server keeps a hash, not the code.</p>
       <div class="reveal-row">
         <code class="code" id="reveal-code"></code>
-        <button class="primary" id="copy-code">Copy</button>
+        <button class="lime" id="copy-code" type="button">Copy</button>
       </div>
     </div>
     <ul class="codes" id="code-list"></ul>
@@ -96,25 +111,24 @@
   </section>
 
   <section id="tab-server" class="tab" hidden>
-    <div class="head">
-      <h1>Server</h1>
-      <p class="sub" id="server-sub"></p>
-    </div>
-    <div id="live"></div>
-    <h2>Plans</h2>
-    <p class="sub">Limits come from this computer's configuration. They must match the public server's, or what you set here won't be what the apps see.</p>
-    <div class="table-wrap"><table class="plans" id="plans"></table></div>
+    <h1>Server</h1>
+    <p class="sub" id="server-sub"></p>
+    <div class="lists" id="live"></div>
+    <h2 class="gap">Limits by plan</h2>
+    <p class="sub" id="limits-sub"></p>
+    <div class="table-wrap"><table class="limits" id="limits"></table></div>
   </section>
 </main>
 
 <div class="scrim" id="scrim" hidden></div>
 <aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
-  <button class="close" id="sheet-close" aria-label="Close">
+  <button class="close" id="sheet-close" type="button" aria-label="Close">
     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
   </button>
   <div id="sheet-body"></div>
 </aside>
 
+<div class="tip" id="tip" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <div class="locked" id="locked" hidden>

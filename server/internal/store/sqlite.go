@@ -22,7 +22,7 @@ const SQLiteFile = "koda-cloud.db"
 
 // OpenSQLite opens (creating if needed) the SQLite database in dir and runs
 // the migrations.
-func OpenSQLite(ctx context.Context, dir string) (*DB, error) {
+func OpenSQLite(ctx context.Context, dir string, opts ...Option) (*DB, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("data_dir: %w", err)
 	}
@@ -61,7 +61,7 @@ func OpenSQLite(ctx context.Context, dir string) (*DB, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err := migrate(ctx, b, migrations.SQLite, "sqlite"); err != nil {
+	if _, err := migrate(ctx, b, migrations.SQLite, "sqlite", opts); err != nil {
 		db.Close()
 		return nil, err
 	}

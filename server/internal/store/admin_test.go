@@ -118,6 +118,50 @@ func TestAdmin(t *testing.T) {
 			t.Fatalf("second withdrawal: %v", err)
 		}
 
+		// Friends: counted, with names and counts on the accounts and nothing
+		// about who. Other tests may share the database, so by difference.
+		was, err := db.AdminFriends(ctx, 5000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, o := newPerson(t, db, "p"), newPerson(t, db, "o")
+		befriend(t, p, o)
+		p.group(GroupRoom)
+		p.group(GroupPlaylist)
+		if err := db.SendLetter(ctx, o.at(2000), ids.New(), p.id(), []LetterCopy{{p.dev.ID, []byte("for p")}}); err != nil {
+			t.Fatal(err)
+		}
+		is, err := db.AdminFriends(ctx, 5000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if is.Friendships != was.Friendships+1 || is.WithFriends != was.WithFriends+2 || is.SharedPlaylists != was.SharedPlaylists+1 || is.PlaylistAccounts != was.PlaylistAccounts+1 {
+			t.Fatalf("friends %+v, before %+v", is, was)
+		}
+		if is.Mail <= was.Mail || is.MailBytes <= was.MailBytes || is.MailDevices <= was.MailDevices || is.OldestMailMs == 0 {
+			t.Fatalf("mail %+v, before %+v", is, was)
+		}
+		rooms, err := db.AdminRooms(ctx)
+		if err != nil || len(rooms) == 0 || rooms[len(rooms)-1].Members < 1 {
+			t.Fatalf("rooms %+v %v", rooms, err)
+		}
+		_, devs, usage, err = db.AdminAccount(ctx, p.id())
+		if err != nil || usage.Friends != 1 || usage.Rooms != 1 || usage.SharedPlaylists != 1 || usage.Requests != 0 || len(devs) != 1 || devs[0].Mail == 0 {
+			t.Fatalf("%+v %+v %v", usage, devs, err)
+		}
+		if act, err := db.AdminActivity(ctx, 0); err != nil || len(act.Friends) == 0 || act.Friends[0].N < 1 {
+			t.Fatalf("friendships by day %+v %v", act.Friends, err)
+		}
+		for _, start := range []string{p.id().String(), p.id().String()[:9], usage.Username} {
+			found, err := db.AdminFindAccounts(ctx, start, 10, 0)
+			if err != nil || len(found) != 1 || found[0].ID != p.id() || found[0].Username != usage.Username || found[0].Friends != 1 {
+				t.Fatalf("find %q: %+v %v", start, found, err)
+			}
+		}
+		if found, err := db.AdminFindAccounts(ctx, "no_such_name", 10, 0); err != nil || len(found) != 0 {
+			t.Fatalf("found %+v %v", found, err)
+		}
+
 		// Deleting takes everything of the account and nothing of another.
 		if err := db.AdminDeleteAccount(ctx, a.ID); err != nil {
 			t.Fatal(err)

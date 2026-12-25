@@ -15,7 +15,7 @@ import (
 )
 
 // OpenPostgres connects to PostgreSQL and runs the migrations.
-func OpenPostgres(ctx context.Context, databaseURL string) (*DB, error) {
+func OpenPostgres(ctx context.Context, databaseURL string, opts ...Option) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		// pgx's parse errors can quote the URL, password included.
@@ -30,7 +30,7 @@ func OpenPostgres(ctx context.Context, databaseURL string) (*DB, error) {
 		pool.Close()
 		return nil, err
 	}
-	if _, err := migrate(ctx, b, migrations.Postgres, "postgres"); err != nil {
+	if _, err := migrate(ctx, b, migrations.Postgres, "postgres", opts); err != nil {
 		pool.Close()
 		return nil, err
 	}
