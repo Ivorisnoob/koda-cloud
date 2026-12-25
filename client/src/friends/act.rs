@@ -27,6 +27,13 @@ const KEEP_ACTIVITY: i64 = 10 * MINUTE;
 /// its place.
 const SLOT: u32 = 1;
 
+/// Off by more than this while it plays, a member's player jumps; under it, it
+/// closes the gap by its speed. Every jump is heard and seen, and the time it
+/// takes to load can leave the player behind again, so it is the last resort.
+const JUMP_MS: i64 = 2000;
+/// The same while everything stands still, when a jump disturbs nobody.
+const JUMP_PAUSED_MS: i64 = 500;
+
 /// What a member's player was last told, so it is not told again at once.
 #[derive(Debug, Default)]
 pub struct Follow {
@@ -1002,7 +1009,7 @@ impl Friends {
             return json!({"do": if plays { "play" } else { "pause" }});
         }
         let off = target - get_i64(p, "position_ms");
-        if off.abs() > 500 {
+        if off.abs() > if plays { JUMP_MS } else { JUMP_PAUSED_MS } {
             // A seek needs a moment before the position can be judged.
             if now - f.sought_ms < 3000 {
                 return nothing;
