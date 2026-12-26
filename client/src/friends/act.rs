@@ -1,6 +1,8 @@
 //! What the person does (client/README.md, "Actions"). Each action changes
 //! what is shown at once and queues what the server or friends have to hear.
 
+use std::collections::BTreeMap;
+
 use koda_core::friends::card;
 use koda_core::friends::social::{
     Activity, GroupBody, GroupPayload, MAX_BIO, MAX_CHAT, MAX_HELLO_NOTE, MAX_ITEM_NOTE, MAX_NAME,
@@ -33,6 +35,10 @@ const SLOT: u32 = 1;
 const JUMP_MS: i64 = 2000;
 /// The same while everything stands still, when a jump disturbs nobody.
 const JUMP_PAUSED_MS: i64 = 500;
+/// How far off a start may land without another jump, with room to spare.
+const LAND_MS: i64 = 1600;
+/// A start later than this says that something hung, not how long starts take.
+const START_MS: i64 = 12_000;
 
 /// What a member's player was last told, so it is not told again at once.
 #[derive(Debug, Default)]
@@ -42,6 +48,21 @@ pub struct Follow {
     sought_ms: i64,
     /// Zero until it is said: a player may have lost it since.
     rate: u32,
+    /// A load or jump whose landing has not been seen yet.
+    started: Option<Start>,
+}
+
+/// Where a load or a jump aimed, to see how far behind the room it landed.
+#[derive(Debug)]
+struct Start {
+    /// What was started, as `Data::starts` keeps them.
+    kind: String,
+    /// Where the room's song began on the server's clock: another line, and
+    /// the landing says nothing.
+    line: i64,
+    at_ms: i64,
+    /// How far ahead of the room it aimed.
+    lead: i64,
 }
 
 /// Ids given in a list, each once.
@@ -81,6 +102,10 @@ fn username_problem(u: &str) -> Option<&'static str> {
 impl Friends {
     /// Carries out an action; what it answers besides events and frames.
     pub fn act(&mut self, a: &mut Account, p: &Value, now: i64) -> Result<Value> {
+        // Asked every second and changes no group, so nothing has to settle.
+        if get_str(p, "action") == "room_follow" {
+            return Ok(self.room_follow(a, p, now));
+        }
         if matches!(
             get_str(p, "action"),
             "set_sharing" | "set_hidden" | "remove_friend" | "playlist_remove_member"
@@ -361,7 +386,6 @@ impl Friends {
                 c.check()?;
                 self.pass_room(a, GroupBody::RoomCommand(c), now)?;
             }
-            "room_follow" => return Ok(self.room_follow(a, p, now)),
             "room_react" => {
                 let emoji = cut(&clean(get_str(p, "emoji")), 32);
                 if !emoji.is_empty() {
@@ -954,6 +978,11 @@ impl Friends {
     }
 
     /// What a member's player does now to stay with the room.
+    ///
+    /// A player falls behind by the time it takes to sound after a load or a
+    /// jump, so each landing is measured and the next one aims that far ahead:
+    /// always for an app that asks for it (`leads`), and for any when a jump would
+    /// otherwise land so far behind that it only had to jump again.
     fn room_follow(&mut self, a: &Account, p: &Value, now: i64) -> Value {
         let nothing = json!({"do": "none"});
         let Some(r) = self
@@ -987,35 +1016,75 @@ impl Friends {
             return nothing;
         }
         let occurrence = get_str(current, "occurrence_id");
+        let line = get_i64(s, "position_ms") - get_i64(s, "at_server_ms") * i64::from(base) / 1000;
+        let kind = get_str(&current["item"], "kind");
+        let starts = &mut self.data.starts;
+        let leads = get_bool(p, "leads");
+        let start = |what: &str, starts: &BTreeMap<String, [i64; 2]>| {
+            let kind = format!("{what}:{kind}");
+            // The shorter of the last two, so one slow start is not taken
+            // for how it always is.
+            let took = starts.get(&kind).map_or(0, |t| t[0].min(t[1]));
+            // One that takes long lands a little behind, and one that turns
+            // out quick a little ahead: neither has to jump for it.
+            let lead = took.min(LAND_MS).max(took - LAND_MS);
+            let asked = leads || (what == "seek" && took >= JUMP_MS);
+            let lead = if plays && asked && (length == 0 || target + took < length) {
+                lead
+            } else {
+                0
+            };
+            let start = Start {
+                kind,
+                line,
+                at_ms: now,
+                lead,
+            };
+            (lead, plays.then_some(start))
+        };
         let f = &mut self.follow;
         if on != get_str(&current["item"], "youtube_id") {
             if f.occurrence == occurrence && now - f.loaded_ms < 5000 {
                 return nothing;
             }
+            let (lead, started) = start("load", starts);
             *f = Follow {
                 occurrence: occurrence.to_owned(),
                 loaded_ms: now,
                 sought_ms: now,
                 rate: 0,
+                started,
             };
-            return json!({"do": "load", "item": current["item"], "position_ms": target, "playing": plays});
+            return json!({"do": "load", "item": current["item"], "position_ms": target + lead, "playing": plays});
         }
         if f.occurrence != occurrence {
             f.occurrence = occurrence.to_owned();
             f.sought_ms = 0;
+            f.started = None;
         }
         if plays != playing {
             f.rate = 0;
+            f.started = None;
             return json!({"do": if plays { "play" } else { "pause" }});
         }
         let off = target - get_i64(p, "position_ms");
+        if let Some(s) = f.started.take()
+            && now - s.at_ms < START_MS
+            && line.abs_diff(s.line) < 1000
+        {
+            let took = (s.lead + off).clamp(0, START_MS);
+            let last = starts.entry(s.kind).or_default();
+            *last = [last[1], took];
+        }
         if off.abs() > if plays { JUMP_MS } else { JUMP_PAUSED_MS } {
             // A seek needs a moment before the position can be judged.
             if now - f.sought_ms < 3000 {
                 return nothing;
             }
             f.sought_ms = now;
-            return json!({"do": "seek", "position_ms": target});
+            let lead;
+            (lead, f.started) = start("seek", starts);
+            return json!({"do": "seek", "position_ms": target + lead});
         }
         if !plays {
             return nothing;

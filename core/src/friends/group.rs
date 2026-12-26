@@ -5,6 +5,9 @@
 //! path a leaf can come in by: that the device behind it is one the caller
 //! accepts ([`Trust`]), and that only the group's owner commits.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use ed25519_dalek::SigningKey;
 use openmls::prelude::tls_codec::{DeserializeBytes, Serialize};
 use openmls::prelude::{
@@ -167,6 +170,17 @@ fn private(message: &[u8], max: usize) -> Result<ProtocolMessage> {
 #[derive(Default)]
 pub struct Groups {
     provider: OpenMlsRustCrypto,
+    /// What a group last read as. Reading one decodes all of it, and who is in
+    /// it is asked far more often than it changes: whatever may change a group
+    /// forgets this when it is done.
+    seen: RefCell<HashMap<[u8; 16], Seen>>,
+}
+
+/// A group's epoch and devices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Seen {
+    epoch: u64,
+    members: Vec<Member>,
 }
 
 impl std::fmt::Debug for Groups {
@@ -175,7 +189,7 @@ impl std::fmt::Debug for Groups {
     }
 }
 
-type Map = std::collections::HashMap<Vec<u8>, Vec<u8>>;
+type Map = HashMap<Vec<u8>, Vec<u8>>;
 
 impl Groups {
     /// No groups.
@@ -199,6 +213,7 @@ impl Groups {
             .values
             .write()
             .unwrap_or_else(|e| e.into_inner()) = map;
+        self.changed(());
     }
 
     /// Everything, to seal and keep.
@@ -250,22 +265,53 @@ impl Groups {
         MlsGroup::load(self.provider.storage(), &GroupId::from_slice(id)).map_err(failed)
     }
 
+    /// Reads the group's epoch and devices from its state.
+    fn look(&self, id: &[u8; 16]) -> Result<Seen> {
+        let group = self.group(id)?;
+        Ok(Seen {
+            epoch: group.epoch().as_u64(),
+            members: group
+                .members()
+                .map(|m| member(&m.credential, &m.signature_key))
+                .collect::<Result<_>>()?,
+        })
+    }
+
+    /// The same, from the last time it was read while nothing changed since.
+    fn seen(&self, id: &[u8; 16]) -> Result<Seen> {
+        let kept = self.seen.borrow().get(id).cloned();
+        if let Some(kept) = kept {
+            debug_assert_eq!(
+                self.look(id).as_ref(),
+                Ok(&kept),
+                "a change did not forget what was seen"
+            );
+            return Ok(kept);
+        }
+        let seen = self.look(id)?;
+        self.seen.borrow_mut().insert(*id, seen.clone());
+        Ok(seen)
+    }
+
+    /// A group may have changed: what was read of it before no longer counts.
+    fn changed<T>(&self, done: T) -> T {
+        self.seen.borrow_mut().clear();
+        done
+    }
+
     /// Whether this device holds the group.
     pub fn has(&self, id: &[u8; 16]) -> bool {
-        matches!(self.find(id), Ok(Some(_)))
+        self.seen.borrow().contains_key(id) || matches!(self.find(id), Ok(Some(_)))
     }
 
     /// The group's epoch here.
     pub fn epoch(&self, id: &[u8; 16]) -> Option<u64> {
-        Some(self.find(id).ok()??.epoch().as_u64())
+        self.seen(id).ok().map(|s| s.epoch)
     }
 
     /// The group's devices.
     pub fn members(&self, id: &[u8; 16]) -> Result<Vec<Member>> {
-        self.group(id)?
-            .members()
-            .map(|m| member(&m.credential, &m.signature_key))
-            .collect()
+        self.seen(id).map(|s| s.members)
     }
 
     /// Whether a commit of this device waits for the server's answer.
@@ -307,7 +353,7 @@ impl Groups {
             credential(me),
         )
         .map_err(failed)?;
-        Ok(())
+        self.changed(Ok(()))
     }
 
     /// Reads a claimed key package and checks it is one of `device`'s.
@@ -377,7 +423,8 @@ impl Groups {
 
     /// The server took this device's commit: moves to the next epoch.
     pub fn committed(&self, id: &[u8; 16]) -> Result<()> {
-        self.group(id)?.merge_pending_commit(&self.provider).map_err(failed)
+        let done = self.group(id)?.merge_pending_commit(&self.provider).map_err(failed);
+        self.changed(done)
     }
 
     /// The server took another commit for the epoch: drops this device's.
@@ -433,7 +480,7 @@ impl Groups {
         if !matches!(done, Ok(Received::Committed { .. })) {
             self.restore(before);
         }
-        done
+        self.changed(done)
     }
 
     /// Encrypts a message to the group.
@@ -476,7 +523,8 @@ impl Groups {
         {
             self.restore(before);
         }
-        done
+        // A message leaves who is in the group as it was.
+        if commit { self.changed(done) } else { done }
     }
 
     fn process(
@@ -567,7 +615,8 @@ impl Groups {
     /// Drops the group's state.
     pub fn forget(&self, id: &[u8; 16]) -> Result<()> {
         if let Some(mut g) = self.find(id)? {
-            g.delete(self.provider.storage()).map_err(failed)?;
+            let done = g.delete(self.provider.storage()).map_err(failed);
+            return self.changed(done);
         }
         Ok(())
     }
