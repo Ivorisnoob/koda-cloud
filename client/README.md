@@ -17,6 +17,13 @@ cargo run --example e2e -- http://localhost:8090     # against a local server, e
 cargo run --example friends -- http://localhost:8090 # friends, on a server whose room_size is 3
 ```
 
+Two benchmarks for rooms, to run on the code before and after a change:
+
+```sh
+cargo test --release room_bench -- --ignored --nocapture # a simulated player kept with a room on slow connections
+KODA_BENCH=1 cargo run --release --example friends -- http://localhost:8090 # how long a room's calls take
+```
+
 ## Methods
 
 | Method | Params | Answer |
@@ -196,7 +203,7 @@ The `friends` collection is the crate's too. Give it every pulled change with `f
 | `room_invite`, `room_answer` | `invite` / `room`, `join` | Host only (`not_hosting`) / joining while in another room is `in_room`: leave it first |
 | `room_state` | `current`, `queue` (`occurrence_id` or null for a new one, `item`, `added_by` or null), `position_ms`, `playing`, `rate_permille`, `open_control` | Host only: on every change and every 10 seconds |
 | `room_command` | `command` (`play`, `pause`, `next`, `previous`, `seek`, `queue_add`, `queue_move`, `queue_remove`, `play_item`), and Live's fields for it | Anyone when `can_control` (else `not_allowed`). The host's app gets it as an event, its own never |
-| `room_follow` | `position_ms`, `playing`, `item_id` (the YouTube id it has on, or null) | A member's app, every second: answers `do`: `none`, `rate` (`rate_permille`, said when it changes and after a `load`, `play` or `pause`), `seek` (`position_ms`), `play`, `pause`, `load` (`item`, `position_ms`, `playing`), `stop` |
+| `room_follow` | `position_ms`, `playing`, `item_id` (the YouTube id it has on, or null), `leads` (optional: true when the app adds nothing of its own to a `load` or `seek` for the time it takes to sound) | A member's app, every second: answers `do`: `none`, `rate` (`rate_permille`, said when it changes and after a `load`, `play` or `pause`), `seek` (`position_ms`), `play`, `pause`, `load` (`item`, `position_ms`, `playing`), `stop`. With `leads`, a `position_ms` is ahead of the room by what this device's last starts took |
 | `room_react`, `room_chat` | `emoji` / `text` (500 bytes) | |
 | `room_give_host`, `room_leave`, `room_end` | `account_id` / - / - | |
 | `playlist_create` | `name`, `summary`, `songs` (as `likes` writes songs), `invite` | Answers `playlist` |

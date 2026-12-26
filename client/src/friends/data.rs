@@ -352,4 +352,7 @@ pub struct Data {
     pub mail_acked: u64,
     /// Requests to wait with: how often each failed, and until when.
     pub backoff: BTreeMap<String, (u32, i64)>,
+    /// How long this device's last two loads and jumps in a room took to
+    /// sound, by what was started (`load:song`, `seek:video`).
+    pub starts: BTreeMap<String, [i64; 2]>,
 }

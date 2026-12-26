@@ -154,7 +154,7 @@ Owned by the host. A member is one device per person, the one they joined on.
 | 80 ms to 2 seconds | plays 3% faster or slower until it is within 20 ms |
 | over 2 seconds, or over 500 ms while paused | seeks |
 
-A seek is heard, and the time it takes to load can leave a player behind again, so a player still loading after one is not corrected.
+A seek is heard, and the time it takes to load can leave a player behind again, so a player still loading after one is not corrected. A member may aim a load or a seek ahead of the room by the time its last ones took to sound, so that it lands beside the room; one that keeps landing over 2 seconds behind must, or it would seek without end.
 
 The rate is one steady value and not one that follows the gap, because each change of it can cost a player a moment.
 

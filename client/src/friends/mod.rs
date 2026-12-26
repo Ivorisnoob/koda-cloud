@@ -17,6 +17,8 @@ mod data;
 mod groups;
 mod letters;
 mod mail;
+#[cfg(test)]
+mod room_tests;
 mod view;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
