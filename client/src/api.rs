@@ -216,6 +216,7 @@ fn outcome(f: &mut Friends, mut answer: Value) -> Value {
     let o = f.take();
     answer["events"] = Value::Array(o.events);
     answer["frames"] = json!(o.frames);
+    answer["save"] = json!(o.save);
     answer["state_version"] = json!(f.version());
     answer
 }

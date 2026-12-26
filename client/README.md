@@ -137,6 +137,8 @@ One loop at a time per account, on a background thread:
 
 **Save with `friends.save` after every loop and after every `friends.act`, before the app sleeps.** The mail a loop handled is acknowledged only by a later request, so a crash repeats work and loses none.
 
+The save writes everything, pictures too, and a room says something every few seconds. So what only passes between friends (`friends` answers of `live.read`, a loop that had no request, and the actions `activity`, `room_state`, `room_command` and `room_react`) may be saved up to 30 seconds later, once for all of it, when all of this holds: an answer with `save` true is saved before its `frames` are sent (every answer with `frames` has it; it is true for the first message to a group since `friends.open`), no more than 8 frames go out between two saves, and the app saves before it goes to the background. A store that is older than the last messages sent then skips past them.
+
 Run the loop after `friends.open`, when the live connection is welcomed (`wake` `start`), on the live answers `mail_hint` (`mail`) and `friends_hint` (`friends`), after the chain or the key updates changed (`chain`), after every `friends.act` and `friends.apply`, when `wait_ms` has passed (no `wake` needed), and every 15 minutes while the app is open (`timer`).
 
 `live.read` gains three answers: `mail_hint`, `friends_hint`, and `friends` with `events` and `frames`, for a message from a friend that needed no request. When `friends` says `more: true`, run the loop as well.

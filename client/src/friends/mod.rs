@@ -57,6 +57,9 @@ const LAST_RESORT_AGE: i64 = 30 * DAY;
 const MAX_WAIT: i64 = HOUR;
 /// Letters remembered, so none is taken twice.
 const LETTERS: usize = 500;
+/// The most messages an app passes on between two saves is half of this
+/// (client/README.md, "The loop").
+const UNSAVED: u64 = 16;
 
 type Id = [u8; 16];
 
@@ -192,6 +195,9 @@ pub struct Friends {
     /// Groups this process has sent to, so a crash that lost the last
     /// counters skips past them.
     warm: HashSet<String>,
+    /// It has skipped just now: only a save keeps the next process from
+    /// skipping to the same place.
+    skipped: bool,
     /// Mail waits for this account's own chain, from this head, until then.
     own_chain: Option<(u64, i64)>,
     /// When the loop first ran, when a register was last written, and when
@@ -211,6 +217,8 @@ pub struct Outcome {
     pub events: Vec<Value>,
     /// Live frames to send, in base64.
     pub frames: Vec<String>,
+    /// The store has to be kept before the frames go out.
+    pub save: bool,
 }
 
 fn me(a: &Account) -> Me<'_> {
@@ -233,9 +241,15 @@ impl Friends {
     /// that does not open is dropped: everything in it can be fetched or
     /// made again.
     pub fn open(a: &Account, store: Option<&str>) -> Friends {
-        let (data, groups) = store
+        let (mut data, groups) = store
             .and_then(|s| Friends::unseal(a, s).ok())
             .unwrap_or_default();
+        // What a room was last told may have gone out after the last save, and
+        // its members take only a higher version: skip as many as `encrypt`
+        // does counters.
+        if let Some(r) = data.room.as_mut().filter(|r| r.hosting) {
+            r.version += UNSAVED;
+        }
         Friends {
             saved_after: data.mail_after,
             data,
@@ -252,6 +266,7 @@ impl Friends {
             looked: HashSet::new(),
             members_changed: true,
             warm: HashSet::new(),
+            skipped: false,
             own_chain: None,
             opened_ms: None,
             wrote_ms: 0,
@@ -314,6 +329,7 @@ impl Friends {
         Outcome {
             events: std::mem::take(&mut self.events),
             frames: std::mem::take(&mut self.frames),
+            save: std::mem::take(&mut self.skipped),
         }
     }
 
@@ -1716,7 +1732,8 @@ impl Friends {
         // The first message since the store was opened skips a few counters:
         // a crash may have lost the last ones used.
         if self.warm.insert(g.to_owned()) {
-            for _ in 0..16 {
+            self.skipped = true;
+            for _ in 0..UNSAVED {
                 self.groups.send(&me(a), &gid, b"")?;
             }
         }

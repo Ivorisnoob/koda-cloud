@@ -4,8 +4,11 @@
 
 use serde_json::{Value, json};
 
-use super::Friends;
+use koda_core::friends::group::{Groups, Received, Trust};
+use koda_core::friends::social::{GroupBody, GroupPayload};
+
 use super::data::Room;
+use super::{Friends, id, me};
 use crate::account::Account;
 
 const SONG: &str = "aaaaaaaaaaa";
@@ -397,6 +400,71 @@ fn room_bench() {
                 s.host(SONG, to, true, 0);
                 println!("    the host jumps, {}: {}", n + 1, measure(&mut s));
             }
+        }
+    }
+}
+
+#[test]
+fn a_host_that_was_cut_off_is_still_heard() {
+    // Eight states went out after the last save; members have seen them.
+    let mut s = Scene::new(false);
+    s.host(SONG, 1_000, true, 0);
+    s.f.data.room.as_mut().unwrap().hosting = true;
+    let store = s.f.save(&s.a).unwrap();
+    let heard = s.f.data.room.as_ref().unwrap().version + 8;
+    let f = Friends::open(&s.a, Some(&store));
+    assert!(f.data.room.unwrap().version > heard);
+}
+
+#[test]
+fn what_is_said_after_a_crash_is_heard() {
+    let yes = |_: &_| Trust::Yes;
+    let now = 1_800_000_000_000;
+    let host = Account::create("http://localhost:8090", now)
+        .unwrap()
+        .account;
+    let friend = Account::create("http://localhost:8090", now)
+        .unwrap()
+        .account;
+    let mut f = Friends::open(&host, None);
+    let g = f.new_group(&host, 1, now).unwrap();
+    let gid = id(&g).unwrap();
+    let theirs = Groups::new();
+    let package = theirs.key_package(&me(&friend), false).unwrap();
+    let who = koda_core::friends::group::Member {
+        account_id: friend.account_id(),
+        device_id: friend.device_id(),
+        dsk: friend.dsk().verifying_key().to_bytes(),
+    };
+    let c = f
+        .groups
+        .commit(&me(&host), &gid, &[(who, package)], &[])
+        .unwrap();
+    f.groups.committed(&gid).unwrap();
+    theirs
+        .join(&gid, &host.account_id(), &c.welcome, &yes)
+        .unwrap();
+    let mut store = f.save(&host).unwrap();
+
+    // Three times the app is killed after eight messages it never saved, but
+    // for the save the first one asks for.
+    let said = GroupPayload {
+        sent_ms: now,
+        body: GroupBody::Reaction("+".into()),
+    }
+    .encode()
+    .unwrap();
+    for _ in 0..3 {
+        let mut f = Friends::open(&host, Some(&store));
+        for n in 0..9 {
+            let m = f.encrypt(&host, &g, &said).unwrap();
+            let asked = f.take().save;
+            assert_eq!(asked, n == 0);
+            if asked {
+                store = f.save(&host).unwrap();
+            }
+            let got = theirs.receive(&gid, &host.account_id(), &m, &yes).unwrap();
+            assert!(matches!(got, Received::Message { .. }), "{n}: {got:?}");
         }
     }
 }
