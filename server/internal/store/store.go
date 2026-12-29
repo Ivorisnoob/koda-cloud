@@ -214,8 +214,10 @@ type queries interface {
 	setOpPos(ctx context.Context, accountID []byte, oldPos, newPos int64) (int64, error)
 	getFeedHead(ctx context.Context, accountID, deviceID []byte, collection string) (int64, error)
 	setFeedHead(ctx context.Context, accountID, deviceID []byte, collection string, head int64) error
-	insertOp(ctx context.Context, accountID []byte, pos int64, deviceID []byte, collection string, seq, epoch int64, ciphertext []byte, receivedMs int64) error
-	getOp(ctx context.Context, accountID, deviceID []byte, collection string, seq int64) (storedOpRow, error)
+	// insertOps stores ops at the positions from firstPos on.
+	insertOps(ctx context.Context, accountID, deviceID []byte, firstPos int64, ops []NewOp, receivedMs int64) error
+	// sameOps answers the numbers of the ops that are stored exactly so.
+	sameOps(ctx context.Context, accountID, deviceID []byte, ops []opRef) ([]int64, error)
 	listOpsAfter(ctx context.Context, accountID []byte, afterPos, toPos int64, reader []byte, maxRows int32) ([]opRow, error)
 	upsertAck(ctx context.Context, accountID, deviceID, feedDeviceID []byte, collection string, seq, updatedMs int64) error
 	listAcks(ctx context.Context, accountID, deviceID []byte) ([]ackRow, error)

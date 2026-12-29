@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -546,6 +547,9 @@ func readFile(t *testing.T, fs interface{ ReadFile(string) ([]byte, error) }, na
 // TestDialectParity checks the two dialects declare the same queries,
 // tables and columns.
 func TestDialectParity(t *testing.T) {
+	// PostgreSQL takes a push's ops in one statement, because it may be a
+	// network away; SQLite's file is local and it takes them one by one.
+	pushOps := map[string]string{"InsertOp": "InsertOps", "GetOp": "SameOps"}
 	names := func(path string) []string {
 		b, err := os.ReadFile(path)
 		if err != nil {
@@ -555,7 +559,7 @@ func TestDialectParity(t *testing.T) {
 		for _, m := range queryName.FindAllStringSubmatch(string(b), -1) {
 			// PostgreSQL only, documented: SQLite needs no lock, and its size is its file's.
 			if m[1] != "MigrationLock" && m[1] != "AdminDatabaseBytes" {
-				out = append(out, m[1])
+				out = append(out, cmp.Or(pushOps[m[1]], m[1]))
 			}
 		}
 		sort.Strings(out)

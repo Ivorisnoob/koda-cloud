@@ -1715,35 +1715,6 @@ func (q *Queries) GetMailboxByCode(ctx context.Context, arg GetMailboxByCodePara
 	return id, err
 }
 
-const getOp = `-- name: GetOp :one
-SELECT epoch, ciphertext FROM ops
-WHERE account_id = $1 AND device_id = $2 AND collection = $3 AND seq = $4
-`
-
-type GetOpParams struct {
-	AccountID  []byte
-	DeviceID   []byte
-	Collection string
-	Seq        int64
-}
-
-type GetOpRow struct {
-	Epoch      int64
-	Ciphertext []byte
-}
-
-func (q *Queries) GetOp(ctx context.Context, arg GetOpParams) (GetOpRow, error) {
-	row := q.db.QueryRow(ctx, getOp,
-		arg.AccountID,
-		arg.DeviceID,
-		arg.Collection,
-		arg.Seq,
-	)
-	var i GetOpRow
-	err := row.Scan(&i.Epoch, &i.Ciphertext)
-	return i, err
-}
-
 const getOpPos = `-- name: GetOpPos :one
 
 SELECT op_pos FROM accounts WHERE id = $1
@@ -2383,31 +2354,35 @@ func (q *Queries) InsertMailboxMessage(ctx context.Context, arg InsertMailboxMes
 	return err
 }
 
-const insertOp = `-- name: InsertOp :exec
+const insertOps = `-- name: InsertOps :exec
 INSERT INTO ops (account_id, pos, device_id, collection, seq, epoch, ciphertext, received_ms)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+SELECT $1::bytea, unnest($2::bigint[]), $3::bytea,
+  unnest($4::text[]), unnest($5::bigint[]), unnest($6::bigint[]),
+  unnest($7::bytea[]), $8::bigint
 `
 
-type InsertOpParams struct {
-	AccountID  []byte
-	Pos        int64
-	DeviceID   []byte
-	Collection string
-	Seq        int64
-	Epoch      int64
-	Ciphertext []byte
-	ReceivedMs int64
+type InsertOpsParams struct {
+	AccountID   []byte
+	Positions   []int64
+	DeviceID    []byte
+	Collections []string
+	Seqs        []int64
+	Epochs      []int64
+	Ciphertexts [][]byte
+	ReceivedMs  int64
 }
 
-func (q *Queries) InsertOp(ctx context.Context, arg InsertOpParams) error {
-	_, err := q.db.Exec(ctx, insertOp,
+// One statement for a whole push: the database may be a network away. The
+// arrays are read side by side, an op to each place.
+func (q *Queries) InsertOps(ctx context.Context, arg InsertOpsParams) error {
+	_, err := q.db.Exec(ctx, insertOps,
 		arg.AccountID,
-		arg.Pos,
+		arg.Positions,
 		arg.DeviceID,
-		arg.Collection,
-		arg.Seq,
-		arg.Epoch,
-		arg.Ciphertext,
+		arg.Collections,
+		arg.Seqs,
+		arg.Epochs,
+		arg.Ciphertexts,
 		arg.ReceivedMs,
 	)
 	return err
@@ -4065,6 +4040,62 @@ func (q *Queries) ReplaceRecovery(ctx context.Context, arg ReplaceRecoveryParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const sameOps = `-- name: SameOps :many
+SELECT given.n::bigint FROM (
+  SELECT unnest($1::bigint[]) AS n, unnest($2::text[]) AS collection,
+    unnest($3::bigint[]) AS seq, unnest($4::bigint[]) AS epoch,
+    unnest($5::bytea[]) AS ciphertext
+) AS given
+CROSS JOIN LATERAL (
+  SELECT ops.epoch, ops.ciphertext FROM ops
+  WHERE ops.account_id = $6 AND ops.device_id = $7
+    AND ops.collection = given.collection AND ops.seq = given.seq
+  LIMIT 1
+) AS stored
+WHERE stored.epoch = given.epoch AND stored.ciphertext = given.ciphertext
+`
+
+type SameOpsParams struct {
+	Numbers     []int64
+	Collections []string
+	Seqs        []int64
+	Epochs      []int64
+	Ciphertexts [][]byte
+	AccountID   []byte
+	DeviceID    []byte
+}
+
+// Which of the given ops are stored exactly so, by the numbers given with
+// them. LATERAL with its LIMIT looks each one up by the feed's index: joined
+// plainly, a cached plan can read the whole feed for every op instead.
+func (q *Queries) SameOps(ctx context.Context, arg SameOpsParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, sameOps,
+		arg.Numbers,
+		arg.Collections,
+		arg.Seqs,
+		arg.Epochs,
+		arg.Ciphertexts,
+		arg.AccountID,
+		arg.DeviceID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var given_n int64
+		if err := rows.Scan(&given_n); err != nil {
+			return nil, err
+		}
+		items = append(items, given_n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const schemaVersion = `-- name: SchemaVersion :one

@@ -26,19 +26,28 @@ func (s pgQueries) setFeedHead(ctx context.Context, accountID, deviceID []byte, 
 	return s.q.SetFeedHead(ctx, pgdb.SetFeedHeadParams{AccountID: accountID, DeviceID: deviceID, Collection: collection, HeadSeq: head})
 }
 
-func (s pgQueries) insertOp(ctx context.Context, accountID []byte, pos int64, deviceID []byte, collection string, seq, epoch int64, ciphertext []byte, receivedMs int64) error {
-	return s.q.InsertOp(ctx, pgdb.InsertOpParams{
-		AccountID: accountID, Pos: pos, DeviceID: deviceID, Collection: collection,
-		Seq: seq, Epoch: epoch, Ciphertext: ciphertext, ReceivedMs: receivedMs,
-	})
+func (s pgQueries) insertOps(ctx context.Context, accountID, deviceID []byte, firstPos int64, ops []NewOp, receivedMs int64) error {
+	a := pgdb.InsertOpsParams{AccountID: accountID, DeviceID: deviceID, ReceivedMs: receivedMs}
+	for i, op := range ops {
+		a.Positions = append(a.Positions, firstPos+int64(i))
+		a.Collections = append(a.Collections, op.Collection)
+		a.Seqs = append(a.Seqs, int64(op.Seq))
+		a.Epochs = append(a.Epochs, int64(op.Epoch))
+		a.Ciphertexts = append(a.Ciphertexts, op.Ciphertext)
+	}
+	return s.q.InsertOps(ctx, a)
 }
 
-func (s pgQueries) getOp(ctx context.Context, accountID, deviceID []byte, collection string, seq int64) (storedOpRow, error) {
-	r, err := s.q.GetOp(ctx, pgdb.GetOpParams{AccountID: accountID, DeviceID: deviceID, Collection: collection, Seq: seq})
-	if err != nil {
-		return storedOpRow{}, pgNotFound(err)
+func (s pgQueries) sameOps(ctx context.Context, accountID, deviceID []byte, ops []opRef) ([]int64, error) {
+	a := pgdb.SameOpsParams{AccountID: accountID, DeviceID: deviceID}
+	for _, r := range ops {
+		a.Numbers = append(a.Numbers, r.N)
+		a.Collections = append(a.Collections, r.Op.Collection)
+		a.Seqs = append(a.Seqs, int64(r.Op.Seq))
+		a.Epochs = append(a.Epochs, int64(r.Op.Epoch))
+		a.Ciphertexts = append(a.Ciphertexts, r.Op.Ciphertext)
 	}
-	return storedOpRow(r), nil
+	return s.q.SameOps(ctx, a)
 }
 
 func (s pgQueries) listOpsAfter(ctx context.Context, accountID []byte, afterPos, toPos int64, reader []byte, maxRows int32) ([]opRow, error) {
