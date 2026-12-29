@@ -321,6 +321,55 @@ fn playing(id: &str) -> Value {
            "rate_permille": 1000, "queue_length": 9, "volume_percent": 50})
 }
 
+/// How long the calls of a room take on each side, with 50 songs waiting:
+/// `KODA_BENCH=1`, and `--release` for numbers that mean something.
+fn room_timings(w: &World, host: usize, member: usize) {
+    fn time(what: &str, n: usize, mut f: impl FnMut()) {
+        let mut took: Vec<f64> = (0..n)
+            .map(|_| {
+                let start = Instant::now();
+                f();
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        took.sort_by(f64::total_cmp);
+        println!("  {what}: median {:.3} ms of {n}", took[n / 2]);
+    }
+    let (host, member) = (w.devs[host].account, w.devs[member].account);
+    let act = |account: u64, action: &str, mut params: Value| {
+        params["account"] = json!(account);
+        params["action"] = json!(action);
+        params["now_ms"] = json!(now());
+        call("friends.act", params)
+    };
+    let queue: Vec<Value> = (0..50)
+        .map(|n| json!({"occurrence_id": format!("{n:032x}"), "item": song(&format!("q{n}")), "added_by": null}))
+        .collect();
+    let state = json!({"current": {"occurrence_id": null, "item": song("r1"), "added_by": null}, "queue": queue,
+                       "position_ms": 10_000, "playing": true, "rate_permille": 1000});
+    let mut frames = Vec::new();
+    time("the host says what plays", 50, || {
+        frames.push(act(host, "room_state", state.clone())["frames"][0].clone());
+    });
+    println!("  {} bytes each", bytes(&frames[0]).len());
+    let mut frames = frames.iter();
+    time("a member hears it", 50, || {
+        let frame = frames.next();
+        let r = call(
+            "live.read",
+            json!({"account": member, "frame": frame, "now_ms": now()}),
+        );
+        assert!(!r["events"].as_array().unwrap().is_empty(), "{r}");
+    });
+    time("a member asks what to do, every second", 500, || {
+        act(
+            member,
+            "room_follow",
+            json!({"position_ms": 10_000, "playing": true, "item_id": "r1"}),
+        );
+    });
+}
+
 fn main() {
     let url = std::env::args()
         .nth(1)
@@ -672,6 +721,9 @@ fn main() {
     );
     assert_eq!(w.event(a, "room_message")["text"], "hello");
     assert_eq!(w.event(b, "room_reaction")["from"], *ada_id);
+    if std::env::var_os("KODA_BENCH").is_some() {
+        room_timings(&w, a, b);
+    }
     // Cleo and Ben are not friends: they meet here through Ada.
     w.act(a, "room_invite", json!({ "invite": [cleo_id] }));
     w.settle();

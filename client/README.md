@@ -17,6 +17,13 @@ cargo run --example e2e -- http://localhost:8090     # against a local server, e
 cargo run --example friends -- http://localhost:8090 # friends, on a server whose room_size is 3
 ```
 
+Two benchmarks for rooms, to run on the code before and after a change:
+
+```sh
+cargo test --release room_bench -- --ignored --nocapture # a simulated player kept with a room on slow connections
+KODA_BENCH=1 cargo run --release --example friends -- http://localhost:8090 # how long a room's calls take
+```
+
 ## Methods
 
 | Method | Params | Answer |
@@ -130,6 +137,8 @@ One loop at a time per account, on a background thread:
 
 **Save with `friends.save` after every loop and after every `friends.act`, before the app sleeps.** The mail a loop handled is acknowledged only by a later request, so a crash repeats work and loses none.
 
+The save writes everything, pictures too, and a room says something every few seconds. So what only passes between friends (`friends` answers of `live.read`, a loop that had no request, and the actions `activity`, `room_state`, `room_command` and `room_react`) may be saved up to 30 seconds later, once for all of it, when all of this holds: an answer with `save` true is saved before its `frames` are sent (every answer with `frames` has it; it is true for the first message to a group since `friends.open`), no more than 8 frames go out between two saves, and the app saves before it goes to the background. A store that is older than the last messages sent then skips past them.
+
 Run the loop after `friends.open`, when the live connection is welcomed (`wake` `start`), on the live answers `mail_hint` (`mail`) and `friends_hint` (`friends`), after the chain or the key updates changed (`chain`), after every `friends.act` and `friends.apply`, when `wait_ms` has passed (no `wake` needed), and every 15 minutes while the app is open (`timer`).
 
 `live.read` gains three answers: `mail_hint`, `friends_hint`, and `friends` with `events` and `frames`, for a message from a friend that needed no request. When `friends` says `more: true`, run the loop as well.
@@ -196,7 +205,7 @@ The `friends` collection is the crate's too. Give it every pulled change with `f
 | `room_invite`, `room_answer` | `invite` / `room`, `join` | Host only (`not_hosting`) / joining while in another room is `in_room`: leave it first |
 | `room_state` | `current`, `queue` (`occurrence_id` or null for a new one, `item`, `added_by` or null), `position_ms`, `playing`, `rate_permille`, `open_control` | Host only: on every change and every 10 seconds |
 | `room_command` | `command` (`play`, `pause`, `next`, `previous`, `seek`, `queue_add`, `queue_move`, `queue_remove`, `play_item`), and Live's fields for it | Anyone when `can_control` (else `not_allowed`). The host's app gets it as an event, its own never |
-| `room_follow` | `position_ms`, `playing`, `item_id` (the YouTube id it has on, or null) | A member's app, every second: answers `do`: `none`, `rate` (`rate_permille`, said when it changes and after a `load`, `play` or `pause`), `seek` (`position_ms`), `play`, `pause`, `load` (`item`, `position_ms`, `playing`), `stop` |
+| `room_follow` | `position_ms`, `playing`, `item_id` (the YouTube id it has on, or null), `leads` (optional: true when the app adds nothing of its own to a `load` or `seek` for the time it takes to sound) | A member's app, every second: answers `do`: `none`, `rate` (`rate_permille`, said when it changes and after a `load`, `play` or `pause`), `seek` (`position_ms`), `play`, `pause`, `load` (`item`, `position_ms`, `playing`), `stop`. With `leads`, a `position_ms` is ahead of the room by what this device's last starts took |
 | `room_react`, `room_chat` | `emoji` / `text` (500 bytes) | |
 | `room_give_host`, `room_leave`, `room_end` | `account_id` / - / - | |
 | `playlist_create` | `name`, `summary`, `songs` (as `likes` writes songs), `invite` | Answers `playlist` |
