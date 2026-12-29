@@ -131,6 +131,8 @@ Things noticed and not yet fixed, so they are not lost:
 - A friend's newly added device is let into activity and playlists when one of the owner's devices is next open; until then it sees nothing of them.
 - Someone who unfriends or blocks the owner of a room they are in leaves it, but two members of someone else's room who block each other both stay.
 - `client/` holds a snapshot whole in memory while it uploads or restores it, up to 64 MB.
+- A database restored from a backup knows nothing of what devices pushed after the copy was made: each of those devices gets `sequence_conflict` on its next push, and the apps do not recover from it by themselves yet.
+- How long backups are kept is not in `/v1/status` or on any status page yet, though security.md section 11 says it is stated there.
 - The live hub is in one process's memory: a server cannot run as more than one instance. An account deleted from the operator's console, which is another process, keeps its live connections until their sessions end (at most an hour); deletion through the API ends them at once.
 - `sync_hint` follows every accepted push, including one of retries only, because the push does not report whether it stored anything new. `Hello.sync_cursor` is unused.
 - Live connections are not in the metrics yet.

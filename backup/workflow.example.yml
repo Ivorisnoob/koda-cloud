@@ -1,0 +1,26 @@
+# .github/workflows/backup.yml in your private backups repository.
+name: Backup
+
+on:
+  schedule:
+    # Every day at 21:17 UTC. Off the hour, when GitHub is busiest and late.
+    - cron: "17 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write # saves the copies as releases
+  issues: write # says when a backup fails
+
+concurrency: backup
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Pinned to a commit you have read: this code is given the database's address.
+      - uses: Ivorisnoob/koda-cloud/backup@FULL_COMMIT_SHA
+        with:
+          database-url: ${{ secrets.DATABASE_URL }}
+          recipient: ${{ vars.BACKUP_RECIPIENT }}
+          keep: "30"

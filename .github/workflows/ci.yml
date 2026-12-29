@@ -154,6 +154,41 @@ jobs:
           # A throwaway database in the job's own container, not a secret.
           run 8091 "postgres://koda:koda@localhost:5432/koda_e2e?sslmode=disable"
 
+      # What the run above left in PostgreSQL is backed up by the action itself, restored with
+      # the operator's script, compared row by row, and served by a server started on it.
+      - name: Get ready to back it up
+        id: key
+        run: |
+          set -euo pipefail
+          pkill -f server/bin/koda-cloud || true
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -qy age postgresql-client-17
+          age-keygen -o "$RUNNER_TEMP/key.txt"
+          echo "recipient=$(age-keygen -y "$RUNNER_TEMP/key.txt")" >> "$GITHUB_OUTPUT"
+
+      - name: Back up
+        id: backup
+        uses: ./backup
+        with:
+          database-url: postgres://koda:koda@localhost:5432/koda_e2e?sslmode=disable
+          recipient: ${{ steps.key.outputs.recipient }}
+          publish: "false"
+
+      - name: Restore and compare
+        env:
+          FILE: ${{ steps.backup.outputs.file }}
+          DB: postgres://koda:koda@localhost:5432
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          psql "$DB/koda_e2e?sslmode=disable" -c "CREATE DATABASE restored"
+          backup/test.sh "$FILE" "$RUNNER_TEMP/key.txt" "$DB/koda_e2e?sslmode=disable" "$DB/restored?sslmode=disable"
+          KODA_CLOUD_LISTEN=127.0.0.1:8092 KODA_CLOUD_PUBLIC_URL=http://localhost:8092 \
+            KODA_CLOUD_DATABASE_URL="$DB/restored?sslmode=disable" server/bin/koda-cloud > e2e/restored.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8092/ping && break; sleep 1; done
+          curl -sf http://127.0.0.1:8092/v1/status | jq -e '.checks.database.status == "ok"' \
+            || { cat e2e/restored.log; exit 1; }
+
       - name: Check for known vulnerabilities
         working-directory: client
         run: cargo install cargo-audit --locked && cargo audit
