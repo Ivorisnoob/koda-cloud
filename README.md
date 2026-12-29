@@ -84,6 +84,7 @@ Configuration, tests and code generation: [server/README.md](server/README.md). 
 | `proto/` | Protobuf | The wire schema both sides are generated from. |
 | `spec/` | Markdown | Versioned protocol documents and test vectors. Any client that passes the vectors interoperates. |
 | `tools/` | Go | Pinned versions of the build tools (`buf`, `sqlc`, `govulncheck`). |
+| `backup/` | Shell | A GitHub action that saves an encrypted, checked copy of a server's PostgreSQL database every day, and the script that restores one. |
 
 The apps stay in their own repositories: [Koda for Android](https://github.com/Ivorisnoob/Koda), [Koda for iPhone and Mac](https://github.com/Ivorisnoob/iKoda) and [Koda for Windows](https://github.com/Ivorisnoob/koda-windows).
 

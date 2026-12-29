@@ -1,0 +1,71 @@
+name: Back up Koda Cloud
+description: Saves an encrypted, checked copy of a Koda Cloud PostgreSQL database as a release of the private repository this runs in.
+
+inputs:
+  database-url:
+    description: The database's address. A direct or session connection, never a transaction pooler.
+    required: true
+  recipient:
+    description: The age public key to encrypt to (age1...).
+    required: true
+  keep:
+    description: How many copies to keep. The oldest past it are deleted after a new one is saved.
+    default: "30"
+  publish:
+    description: Set to false to only make the file and leave it on the runner.
+    default: "true"
+  token:
+    description: Saves the release, and opens an issue when a backup fails.
+    default: ${{ github.token }}
+
+outputs:
+  file:
+    description: The encrypted file, on the runner.
+    value: ${{ steps.backup.outputs.file }}
+
+runs:
+  using: composite
+  steps:
+    # First, so nothing is read from the database when there is nowhere safe to keep it.
+    - if: inputs.publish == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        KEEP: ${{ inputs.keep }}
+      run: '"$GITHUB_ACTION_PATH/publish.sh" check'
+
+    - shell: bash
+      run: command -v age || { sudo apt-get update -q && sudo apt-get install -qy age; }
+
+    - id: backup
+      shell: bash
+      env:
+        DATABASE_URL: ${{ inputs.database-url }}
+        RECIPIENT: ${{ inputs.recipient }}
+        OUT_DIR: ${{ runner.temp }}/koda-cloud-backup
+      run: '"$GITHUB_ACTION_PATH/backup.sh"'
+
+    - if: inputs.publish == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        KEEP: ${{ inputs.keep }}
+        FILE: ${{ steps.backup.outputs.file }}
+        SUMMARY: ${{ steps.backup.outputs.summary }}
+      run: '"$GITHUB_ACTION_PATH/publish.sh" save "$FILE" "$SUMMARY"'
+
+    # GitHub's own email about a failed run can be switched off; an issue stays until it is closed.
+    - if: failure() && inputs.publish == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        issue="$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+          --jq 'map(select(.title == "Backup failed"))[0].number // empty')"
+        body="No new copy of the database was saved. The older ones are untouched. $RUN"
+        if [ -n "$issue" ]; then
+          gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "$body"
+        else
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Backup failed" --body "$body"
+        fi
