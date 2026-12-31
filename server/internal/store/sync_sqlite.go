@@ -3,7 +3,9 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"errors"
 
 	"github.com/Ivorisnoob/koda-cloud/server/internal/store/sqlite/sqlitedb"
 )
@@ -26,19 +28,36 @@ func (s sqliteQueries) setFeedHead(ctx context.Context, accountID, deviceID []by
 	return s.q.SetFeedHead(ctx, sqlitedb.SetFeedHeadParams{AccountID: accountID, DeviceID: deviceID, Collection: collection, HeadSeq: head})
 }
 
-func (s sqliteQueries) insertOp(ctx context.Context, accountID []byte, pos int64, deviceID []byte, collection string, seq, epoch int64, ciphertext []byte, receivedMs int64) error {
-	return s.q.InsertOp(ctx, sqlitedb.InsertOpParams{
-		AccountID: accountID, Pos: pos, DeviceID: deviceID, Collection: collection,
-		Seq: seq, Epoch: epoch, Ciphertext: ciphertext, ReceivedMs: receivedMs,
-	})
+func (s sqliteQueries) insertOps(ctx context.Context, accountID, deviceID []byte, firstPos int64, ops []NewOp, receivedMs int64) error {
+	// The file is right here, so an op at a time costs no trips.
+	for i, op := range ops {
+		if err := s.q.InsertOp(ctx, sqlitedb.InsertOpParams{
+			AccountID: accountID, Pos: firstPos + int64(i), DeviceID: deviceID, Collection: op.Collection,
+			Seq: int64(op.Seq), Epoch: int64(op.Epoch), Ciphertext: op.Ciphertext, ReceivedMs: receivedMs,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func (s sqliteQueries) getOp(ctx context.Context, accountID, deviceID []byte, collection string, seq int64) (storedOpRow, error) {
-	r, err := s.q.GetOp(ctx, sqlitedb.GetOpParams{AccountID: accountID, DeviceID: deviceID, Collection: collection, Seq: seq})
-	if err != nil {
-		return storedOpRow{}, notFound(err)
+func (s sqliteQueries) sameOps(ctx context.Context, accountID, deviceID []byte, ops []opRef) ([]int64, error) {
+	var same []int64
+	for _, r := range ops {
+		have, err := s.q.GetOp(ctx, sqlitedb.GetOpParams{
+			AccountID: accountID, DeviceID: deviceID, Collection: r.Op.Collection, Seq: int64(r.Op.Seq),
+		})
+		if errors.Is(notFound(err), ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if uint64(have.Epoch) == r.Op.Epoch && bytes.Equal(have.Ciphertext, r.Op.Ciphertext) {
+			same = append(same, r.N)
+		}
 	}
-	return storedOpRow(r), nil
+	return same, nil
 }
 
 func (s sqliteQueries) listOpsAfter(ctx context.Context, accountID []byte, afterPos, toPos int64, reader []byte, maxRows int32) ([]opRow, error) {

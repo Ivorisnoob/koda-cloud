@@ -63,9 +63,10 @@ type Push struct {
 	Fits func(plan string, used, added int64) error
 }
 
-type storedOpRow struct {
-	Epoch      int64
-	Ciphertext []byte
+// opRef is a pushed op under a number of the caller's.
+type opRef struct {
+	N  int64
+	Op NewOp
 }
 
 type opRow struct {
@@ -121,36 +122,62 @@ func (d *DB) PushOps(ctx context.Context, p Push) ([]FeedHead, error) {
 		if err != nil {
 			return err
 		}
+		// Everything is read before the ops are taken, and written after, each
+		// in one go: the database may be a network away, and a push holds the
+		// account's lock.
+		feed := map[string]int{} // collection -> index in heads
+		var stored []uint64      // each feed's head before this push
+		for _, op := range p.Ops {
+			if _, seen := feed[op.Collection]; seen {
+				continue
+			}
+			head, err := q.getFeedHead(ctx, p.AccountID[:], p.DeviceID[:], op.Collection)
+			if errors.Is(err, ErrNotFound) {
+				head = 0
+			} else if err != nil {
+				return err
+			}
+			feed[op.Collection] = len(heads)
+			heads = append(heads, FeedHead{DeviceID: p.DeviceID, Collection: op.Collection, Seq: uint64(head)})
+			stored = append(stored, uint64(head))
+		}
+		var again []opRef
+		for i, op := range p.Ops {
+			if op.Seq > 0 && op.Seq <= stored[feed[op.Collection]] {
+				again = append(again, opRef{N: int64(i), Op: op})
+			}
+		}
+		same := map[int64]bool{}
+		if len(again) > 0 {
+			ns, err := q.sameOps(ctx, p.AccountID[:], p.DeviceID[:], again)
+			if err != nil {
+				return err
+			}
+			for _, n := range ns {
+				same[n] = true
+			}
+		}
+
 		pos := startPos
 		var added int64
-		feed := map[string]int{} // collection -> index in heads
-		for _, op := range p.Ops {
-			i, seen := feed[op.Collection]
-			if !seen {
-				head, err := q.getFeedHead(ctx, p.AccountID[:], p.DeviceID[:], op.Collection)
-				if errors.Is(err, ErrNotFound) {
-					head = 0
-				} else if err != nil {
-					return err
-				}
-				i = len(heads)
-				feed[op.Collection] = i
-				heads = append(heads, FeedHead{DeviceID: p.DeviceID, Collection: op.Collection, Seq: uint64(head)})
-			}
+		var ops []NewOp
+		fresh := make([][]int, len(heads)) // each feed's new ops, as indexes in ops
+		for n, op := range p.Ops {
+			i := feed[op.Collection]
 			head := heads[i].Seq
-			seq, err := toInt64(op.Seq)
-			if err != nil || op.Seq == 0 {
+			if _, err := toInt64(op.Seq); err != nil || op.Seq == 0 {
 				return ErrSequence
 			}
-			if op.Seq <= head {
-				prev, err := q.getOp(ctx, p.AccountID[:], p.DeviceID[:], op.Collection, seq)
-				if errors.Is(err, ErrNotFound) {
+			if op.Seq <= stored[i] {
+				if !same[int64(n)] {
 					return ErrSequence
 				}
-				if err != nil {
-					return err
-				}
-				if uint64(prev.Epoch) != op.Epoch || !bytes.Equal(prev.Ciphertext, op.Ciphertext) {
+				continue
+			}
+			if op.Seq <= head {
+				// Twice in this push.
+				prev := ops[fresh[i][op.Seq-stored[i]-1]]
+				if prev.Epoch != op.Epoch || !bytes.Equal(prev.Ciphertext, op.Ciphertext) {
 					return ErrSequence
 				}
 				continue
@@ -165,20 +192,27 @@ func (d *DB) PushOps(ctx context.Context, p Push) ([]FeedHead, error) {
 				return ErrConflict
 			}
 			pos++
-			if err := q.setFeedHead(ctx, p.AccountID[:], p.DeviceID[:], op.Collection, seq); err != nil {
-				return err
-			}
-			if err := q.insertOp(ctx, p.AccountID[:], pos, p.DeviceID[:], op.Collection, seq, int64(op.Epoch), op.Ciphertext, p.NowMs); err != nil {
-				if d.b.isUnique(err) {
-					return ErrConflict
-				}
-				return err
-			}
+			fresh[i] = append(fresh[i], len(ops))
+			ops = append(ops, op)
 			heads[i].Seq = op.Seq
 			added += int64(len(op.Ciphertext))
 		}
-		if added > 0 {
+		if len(ops) > 0 {
 			if err := p.Fits(ar.Plan, ar.SyncBytes, added); err != nil {
+				return err
+			}
+			for i, h := range heads {
+				if h.Seq == stored[i] {
+					continue
+				}
+				if err := q.setFeedHead(ctx, p.AccountID[:], p.DeviceID[:], h.Collection, int64(h.Seq)); err != nil {
+					return err
+				}
+			}
+			if err := q.insertOps(ctx, p.AccountID[:], p.DeviceID[:], startPos+1, ops, p.NowMs); err != nil {
+				if d.b.isUnique(err) {
+					return ErrConflict
+				}
 				return err
 			}
 			n, err := q.addSyncBytes(ctx, p.AccountID[:], added)
@@ -188,9 +222,7 @@ func (d *DB) PushOps(ctx context.Context, p Push) ([]FeedHead, error) {
 			if n != 1 {
 				return ErrConflict
 			}
-		}
-		if pos != startPos {
-			n, err := q.setOpPos(ctx, p.AccountID[:], startPos, pos)
+			n, err = q.setOpPos(ctx, p.AccountID[:], startPos, pos)
 			if err != nil {
 				return err
 			}

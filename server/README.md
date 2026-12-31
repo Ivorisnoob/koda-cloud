@@ -36,6 +36,8 @@ go test ./internal/chain -run '^$' -fuzz FuzzVerifyAppend -fuzztime 30s   # one 
 
 The store tests also run against PostgreSQL when `KODA_CLOUD_TEST_DATABASE_URL` names a database they may fill, for example `postgres://koda:koda@localhost/koda_test`.
 
+`KODA_BENCH=1 go test ./internal/store -run TestPushTimings -v` prints how long full pushes take, to compare two versions. With a database a network away, the trips to it are most of the time.
+
 ## Regenerate
 
 Tool versions are pinned in [`../tools/go.mod`](../tools/go.mod); run them from `tools/`:

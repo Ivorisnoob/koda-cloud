@@ -1,10 +1,16 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"math/rand/v2"
+	"os"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Ivorisnoob/koda-cloud/server/internal/chain/chaintest"
 	"github.com/Ivorisnoob/koda-cloud/server/internal/ids"
@@ -129,10 +135,12 @@ func TestPushSequenceAndRetry(t *testing.T) {
 			t.Fatalf("retry then new: %v", err)
 		}
 		for name, ops := range map[string][]NewOp{
-			"changed retry": {op("likes", 2, "TWO")},
-			"gap":           {op("likes", 5, "five")},
-			"zero":          {op("likes", 0, "zero")},
-			"out of order":  {op("likes", 5, "five"), op("likes", 4, "four")},
+			"changed retry":  {op("likes", 2, "TWO")},
+			"gap":            {op("likes", 5, "five")},
+			"zero":           {op("likes", 0, "zero")},
+			"twice, changed": {op("likes", 4, "four"), op("likes", 4, "FOUR")},
+			"twice, epoch":   {op("likes", 4, "four"), {Collection: "likes", Seq: 4, Epoch: 1, Ciphertext: []byte("four")}},
+			"out of order":   {op("likes", 5, "five"), op("likes", 4, "four")},
 		} {
 			if _, err := a.push(ops...); !errors.Is(err, ErrSequence) {
 				t.Fatalf("%s: %v", name, err)
@@ -267,6 +275,223 @@ func TestSyncBytes(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("retry refused: %v", err)
+		}
+	})
+}
+
+func TestPushCutOff(t *testing.T) {
+	eachDialect(t, func(t *testing.T, db *DB) {
+		acct, first := newAccount(t, db, "cut")
+		a := newSyncer(t, db, acct, first)
+		ops := []NewOp{op("likes", 1, "one"), op("history", 1, "h"), op("likes", 2, "two")}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		// The request ends just as the ops are about to be written.
+		_, err := db.PushOps(ctx, Push{
+			AccountID: acct.ID, DeviceID: first.ID, SessionHash: a.tok, Ops: ops, NowMs: 2000, Allow: allowAll,
+			Fits: func(string, int64, int64) error { cancel(); return nil },
+		})
+		if err == nil {
+			t.Fatal("a push whose request ended was stored")
+		}
+		got, err := db.Account(context.Background(), acct.ID)
+		if err != nil || got.SyncBytes != 0 {
+			t.Fatalf("it left %d bytes behind: %v", got.SyncBytes, err)
+		}
+		// The device pushes again, and once more when that answer is lost.
+		for range 2 {
+			heads, err := a.push(ops...)
+			if err != nil || heads[0].Seq != 2 || heads[1].Seq != 1 {
+				t.Fatalf("again: %+v %v", heads, err)
+			}
+		}
+	})
+}
+
+// TestPushAgainstTheRules pushes at random, right and wrong, and compares
+// every answer and everything stored with the rules of spec/v1/sync.md taken
+// one op at a time.
+func TestPushAgainstTheRules(t *testing.T) {
+	eachDialect(t, func(t *testing.T, db *DB) {
+		ctx := context.Background()
+		seed := rand.Uint64()
+		t.Logf("seed %d", seed)
+		r := rand.New(rand.NewPCG(seed, 0))
+		acct, first := newAccount(t, db, "rules")
+		reader := chaintest.NewDevice(t.Name() + ids.New().String())
+		if err := appendLink(t, db, acct, first, acct.Add(reader)); err != nil {
+			t.Fatal(err)
+		}
+		a := newSyncer(t, db, acct, first)
+		collections := []string{"likes", "history", "taste"}
+		stored := map[string][]NewOp{}
+		var order []NewOp
+		size := 0
+		counts := map[string]int{}
+		for n := range 400 {
+			ops := make([]NewOp, 1+r.IntN(12))
+			head := map[string]int{}
+			for _, c := range collections {
+				head[c] = len(stored[c])
+			}
+			var made []NewOp
+			for i := range ops {
+				c := collections[r.IntN(len(collections))]
+				seq := head[c] + 1
+				body := make([]byte, 1+r.IntN(40))
+				for k := range body {
+					body[k] = byte(r.UintN(256))
+				}
+				o := NewOp{Collection: c, Seq: uint64(seq), Ciphertext: body}
+				switch k := r.IntN(40); {
+				case k < 14 && seq > 1:
+					// Again, from the store or from earlier in this push.
+					o.Seq = uint64(1 + r.IntN(seq-1))
+					if int(o.Seq) <= len(stored[c]) {
+						o = stored[c][o.Seq-1]
+					} else {
+						for _, m := range made {
+							if m.Collection == c && m.Seq == o.Seq {
+								o = m
+							}
+						}
+					}
+					o.Ciphertext = bytes.Clone(o.Ciphertext)
+					switch r.IntN(30) {
+					case 0:
+						o.Ciphertext[0] ^= 1
+					case 1:
+						o.Ciphertext = append(o.Ciphertext, 0)
+					case 2:
+						o.Epoch++
+					}
+				case k == 14:
+					o.Seq += uint64(1 + r.IntN(3))
+				case k == 15:
+					o.Epoch++
+				default:
+					head[c]++
+					made = append(made, o)
+				}
+				ops[i] = o
+			}
+
+			// The rules.
+			var want error
+			next := map[string][]NewOp{}
+			var added []NewOp
+			var named []string
+			for _, o := range ops {
+				if _, ok := next[o.Collection]; !ok {
+					next[o.Collection] = slices.Clone(stored[o.Collection])
+					named = append(named, o.Collection)
+				}
+				have := next[o.Collection]
+				if int(o.Seq) <= len(have) {
+					if p := have[o.Seq-1]; p.Epoch != o.Epoch || !bytes.Equal(p.Ciphertext, o.Ciphertext) {
+						want = ErrSequence
+						break
+					}
+					continue
+				}
+				if int(o.Seq) != len(have)+1 {
+					want = ErrSequence
+					break
+				}
+				if o.Epoch != 0 {
+					want = ErrStaleEpoch
+					break
+				}
+				next[o.Collection] = append(have, o)
+				added = append(added, o)
+			}
+
+			heads, err := a.push(ops...)
+			if !errors.Is(err, want) {
+				t.Fatalf("push %d of %+v: %v, want %v", n, ops, err, want)
+			}
+			if want != nil {
+				counts[want.Error()]++
+				continue
+			}
+			counts["stored"] += len(added)
+			counts["again"] += len(ops) - len(added)
+			if len(heads) != len(named) {
+				t.Fatalf("push %d: heads %+v", n, heads)
+			}
+			for i, c := range named {
+				if heads[i] != (FeedHead{first.ID, c, uint64(len(next[c]))}) {
+					t.Fatalf("push %d: head %+v, want %s %d", n, heads[i], c, len(next[c]))
+				}
+				stored[c] = next[c]
+			}
+			order = append(order, added...)
+			for _, o := range added {
+				size += len(o.Ciphertext)
+			}
+		}
+		t.Log(counts)
+
+		var got []PulledOp
+		for after, more := int64(0), true; more; {
+			var page []PulledOp
+			var err error
+			page, after, more, err = db.PullOps(ctx, acct.ID, reader.ID, after, 500, 1<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, page...)
+		}
+		if len(got) != len(order) {
+			t.Fatalf("%d ops stored, want %d", len(got), len(order))
+		}
+		for i, o := range order {
+			g := got[i]
+			if g.Pos != int64(i+1) || g.DeviceID != first.ID || g.Collection != o.Collection || g.Seq != o.Seq ||
+				g.Epoch != o.Epoch || !bytes.Equal(g.Ciphertext, o.Ciphertext) || g.ReceivedMs != 2000 {
+				t.Fatalf("op %d: %+v, want %+v", i, g, o)
+			}
+		}
+		if acc, err := db.Account(ctx, acct.ID); err != nil || acc.SyncBytes != int64(size) {
+			t.Fatalf("sync bytes %d, want %d: %v", acc.SyncBytes, size, err)
+		}
+	})
+}
+
+// TestPushTimings prints how long full pushes take, for comparing two versions
+// of the store. It only runs with KODA_BENCH=1. Against a database a network
+// away (KODA_CLOUD_TEST_DATABASE_URL) the trips to it are what counts.
+func TestPushTimings(t *testing.T) {
+	if os.Getenv("KODA_BENCH") == "" {
+		t.Skip("KODA_BENCH is not set")
+	}
+	eachDialect(t, func(t *testing.T, db *DB) {
+		acct, first := newAccount(t, db, "timings")
+		a := newSyncer(t, db, acct, first)
+		body := strings.Repeat("x", 1024)
+		took := map[string][]time.Duration{}
+		push := func(what string, ops ...NewOp) {
+			start := time.Now()
+			if _, err := a.push(ops...); err != nil {
+				t.Fatal(err)
+			}
+			took[what] = append(took[what], time.Since(start))
+		}
+		seq := uint64(0)
+		for range 5 {
+			ops := make([]NewOp, 500)
+			for i := range ops {
+				seq++
+				ops[i] = op("likes", seq, body)
+			}
+			push("500 new ops", ops...)
+			push("the same 500 again", ops...)
+			seq++
+			push("one new op", op("likes", seq, body))
+		}
+		for _, what := range []string{"500 new ops", "the same 500 again", "one new op"} {
+			slices.Sort(took[what])
+			t.Logf("%s: median %v of %d", what, took[what][2].Round(100*time.Microsecond), len(took[what]))
 		}
 	})
 }

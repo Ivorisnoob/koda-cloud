@@ -210,13 +210,30 @@ INSERT INTO feeds (account_id, device_id, collection, head_seq)
 VALUES (sqlc.arg(account_id), sqlc.arg(device_id), sqlc.arg(collection), sqlc.arg(head_seq))
 ON CONFLICT (account_id, device_id, collection) DO UPDATE SET head_seq = excluded.head_seq;
 
--- name: InsertOp :exec
+-- One statement for a whole push: the database may be a network away. The
+-- arrays are read side by side, an op to each place.
+-- name: InsertOps :exec
 INSERT INTO ops (account_id, pos, device_id, collection, seq, epoch, ciphertext, received_ms)
-VALUES (sqlc.arg(account_id), sqlc.arg(pos), sqlc.arg(device_id), sqlc.arg(collection), sqlc.arg(seq), sqlc.arg(epoch), sqlc.arg(ciphertext), sqlc.arg(received_ms));
+SELECT sqlc.arg(account_id)::bytea, unnest(sqlc.arg(positions)::bigint[]), sqlc.arg(device_id)::bytea,
+  unnest(sqlc.arg(collections)::text[]), unnest(sqlc.arg(seqs)::bigint[]), unnest(sqlc.arg(epochs)::bigint[]),
+  unnest(sqlc.arg(ciphertexts)::bytea[]), sqlc.arg(received_ms)::bigint;
 
--- name: GetOp :one
-SELECT epoch, ciphertext FROM ops
-WHERE account_id = sqlc.arg(account_id) AND device_id = sqlc.arg(device_id) AND collection = sqlc.arg(collection) AND seq = sqlc.arg(seq);
+-- Which of the given ops are stored exactly so, by the numbers given with
+-- them. LATERAL with its LIMIT looks each one up by the feed's index: joined
+-- plainly, a cached plan can read the whole feed for every op instead.
+-- name: SameOps :many
+SELECT given.n::bigint FROM (
+  SELECT unnest(sqlc.arg(numbers)::bigint[]) AS n, unnest(sqlc.arg(collections)::text[]) AS collection,
+    unnest(sqlc.arg(seqs)::bigint[]) AS seq, unnest(sqlc.arg(epochs)::bigint[]) AS epoch,
+    unnest(sqlc.arg(ciphertexts)::bytea[]) AS ciphertext
+) AS given
+CROSS JOIN LATERAL (
+  SELECT ops.epoch, ops.ciphertext FROM ops
+  WHERE ops.account_id = sqlc.arg(account_id) AND ops.device_id = sqlc.arg(device_id)
+    AND ops.collection = given.collection AND ops.seq = given.seq
+  LIMIT 1
+) AS stored
+WHERE stored.epoch = given.epoch AND stored.ciphertext = given.ciphertext;
 
 -- Other devices' ops after a position, up to one read first.
 -- name: ListOpsAfter :many
